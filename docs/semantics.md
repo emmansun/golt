@@ -35,7 +35,12 @@ implementation and replayed by `TestTheStockFunctionMatrix`. The arguments are b
 parsing JSON on both sides, so the matrix holds the type a loaded document gives the
 function rather than a type that is convenient to write down. The comparison is on the text
 a result prints: Integer 5 and Long 5 are the same document, and the document is what a
-caller sees. The recorded `kind` is kept for diagnosis, not asserted.
+caller sees. The recorded `kind` is kept for diagnosis, not asserted. A container is the
+one exception, and it is compared as a decoded document instead, because the reference
+implementation hands those back as a `HashMap` and the order its members come out in is not
+part of the answer. `TestContainerComparison` pins that rule directly: the corpus holds a
+single map result and that map has a single member, so the corpus alone cannot tell an
+order-blind comparison from an order-sensitive one.
 
 - [x] S1 verified (`testdata/functions.jsonl`, `internal/modifier/matrix_test.go`)
 

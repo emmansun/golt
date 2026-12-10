@@ -129,9 +129,11 @@ func matrixArgument(t *testing.T, value matrixValue) any {
 	return nil
 }
 
-// sameResult compares one result. Containers are compared as documents rather
-// than as text, because the reference implementation sorts object keys and this
-// one keeps insertion order, and neither order is part of the answer.
+// sameResult compares one result. A container is compared by value rather than as
+// text: both sides are marshalled and decoded into plain Go values first, so an
+// object arrives as a map[string]any and its member order is gone before the
+// comparison sees it. Java answers with a HashMap, whose order is not part of the
+// answer either, and the corpus records that answer with its keys sorted.
 func sameResult(t *testing.T, want matrixValue, got any) bool {
 	t.Helper()
 	switch want.Kind {
@@ -164,7 +166,13 @@ func numberText(value any) string {
 }
 
 // sameDocument compares a recorded container with a result by decoding both, so
-// that object key order and number spelling do not decide the answer.
+// that object key order and number spelling do not decide the answer. Decoding
+// into `any` is what discards the order: an object becomes a map, not a
+// doc.Object, and DeepEqual over a map does not see which member came first.
+//
+// A result that cannot encode — a container holding an intermediate number rather
+// than the json.Number the functions write — fails the comparison instead of
+// passing, which is the right outcome but an unhelpful message.
 func sameDocument(t *testing.T, want string, got any) bool {
 	t.Helper()
 	encoded, err := json.Marshal(got)
@@ -186,6 +194,78 @@ func decodeDocument(t *testing.T, text string) any {
 		t.Fatalf("decoding %s: %v", text, err)
 	}
 	return value
+}
+
+// TestContainerComparison pins the comparison itself, which the corpus cannot: it
+// holds one map result and that map has a single member, so a comparison that read
+// members in order, or rounded numbers together, would still be green.
+func TestContainerComparison(t *testing.T) {
+	ordered := func(members ...any) *doc.Object {
+		object := doc.NewObject()
+		for index := 0; index < len(members); index += 2 {
+			object.Set(members[index].(string), members[index+1])
+		}
+		return object
+	}
+
+	tests := []struct {
+		name  string
+		want  matrixValue
+		got   any
+		equal bool
+	}{
+		{
+			name:  "member order is not part of the answer",
+			want:  matrixValue{Kind: "map", Text: `{"b":2,"a":1}`},
+			got:   ordered("a", json.Number("1"), "b", json.Number("2")),
+			equal: true,
+		},
+		{
+			name:  "nested member order is not either",
+			want:  matrixValue{Kind: "map", Text: `{"a":1,"b":{"y":2,"x":3}}`},
+			got:   ordered("a", json.Number("1"), "b", ordered("x", json.Number("3"), "y", json.Number("2"))),
+			equal: true,
+		},
+		{
+			name:  "a member value is",
+			want:  matrixValue{Kind: "map", Text: `{"a":1,"b":3}`},
+			got:   ordered("a", json.Number("1"), "b", json.Number("2")),
+			equal: false,
+		},
+		{
+			name:  "a missing member is",
+			want:  matrixValue{Kind: "map", Text: `{"a":1}`},
+			got:   ordered("a", json.Number("1"), "b", json.Number("2")),
+			equal: false,
+		},
+		{
+			name:  "the literal a number prints is",
+			want:  matrixValue{Kind: "map", Text: `{"a":1.0,"b":2}`},
+			got:   ordered("a", json.Number("1"), "b", json.Number("2")),
+			equal: false,
+		},
+		{
+			name:  "the order of a list is",
+			want:  matrixValue{Kind: "list", Text: `[2,1]`},
+			got:   []any{json.Number("1"), json.Number("2")},
+			equal: false,
+		},
+		{
+			name:  "the order of a list inside a member is",
+			want:  matrixValue{Kind: "map", Text: `{"a":[2,1]}`},
+			got:   ordered("a", []any{json.Number("1"), json.Number("2")}),
+			equal: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if equal := sameResult(t, test.want, test.got); equal != test.equal {
+				t.Errorf("sameResult(%s, %s) = %t, want %t",
+					describeMatrix(test.want), describeValue(test.got), equal, test.equal)
+			}
+		})
+	}
 }
 
 func describeMatrix(value matrixValue) string {

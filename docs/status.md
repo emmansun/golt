@@ -160,10 +160,13 @@ cannot say `3` and `3L` apart, so `tools/goldengen/FunctionGen.java` calls the r
 implementation's stock functions over a typed matrix and writes `testdata/functions.jsonl`:
 1,714 records, every argument built through the JSON parser so that both sides see the value a
 loaded document holds. `TestTheStockFunctionMatrix` replays them and compares the text each
-result prints, which is the only part of a number a caller can see. The corpus caught no
-behaviour the port had wrong; it did catch a generator bug, where a one-element argument list
-was splatted as a string and the output path arrived one character at a time, and it is now the
-rule that every argument goes through the parser rather than through a hand-built type.
+result prints, which is the only part of a number a caller can see. The comparison is itself
+held by `TestContainerComparison`, because the matrix carries one map result and that map
+has one member: without that test, a comparison that read members in order would be green.
+The corpus caught no behaviour the port had wrong; it did catch a generator bug, where a
+one-element argument list was splatted as a string and the output path arrived one character
+at a time, and it is now the rule that every argument goes through the parser rather than
+through a hand-built type.
 
 S10 is the other entry a fixture cannot pin, because the fixtures use the regex features both
 dialects share. `internal/javaregex` refuses the ones they do not, and the refusal is at two
