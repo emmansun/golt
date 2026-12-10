@@ -88,7 +88,7 @@ out, err := c.Transform(input)      // input is any JSON-shaped value
 
 ## Requirements
 
-Go 1.24 or later. No cgo.
+Go 1.26 or later. No cgo.
 
 ## Contributing
 
