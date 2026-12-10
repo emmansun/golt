@@ -5,9 +5,9 @@ Reference implementation: JOLT Community Edition (99 main sources / 11,784 lines
 
 Status legend: `[ ]` not started · `[~]` in progress · `[x]` implemented and differential-green · `[-]` closed by design / out of scope
 
-`shift` is the first row to close: it is differential-green against all 63 fixtures.
-Everything else is open, and the path-element layer it needed is shared with the
-operations that follow.
+`shift` closed first, and P3 added `default`, `cardinality` and the three `modify-*`
+modes on top of the same path-element layer. Altogether they account for 164 of the 183
+records; the 19 that remain belong to `remove`, `sort` and `chainr`.
 
 ## Operations
 
@@ -16,16 +16,16 @@ operations that follow.
 | Alias | Type | Maturity | Notes |
 | --- | --- | --- | --- |
 | `shift` | Shiftr | `[x]` | Largest surface: LHS match + RHS write path, 63 fixtures |
-| `default` | Defaultr | `[ ]` | `[]` / `\|` / `*` syntax, array padding, precedence chain (13 fixtures) |
-| `modify-overwrite-beta` | Modifier.Overwritr | `[ ]` | 38 fixtures shared across the three modifier modes |
-| `modify-overwrite` | Modifier.Overwritr | `[ ]` | Same type, different alias |
-| `modify-default-beta` | Modifier.Defaultr | `[ ]` | Writes on absent or nil |
-| `modify-default` | Modifier.Defaultr | `[ ]` | Same type, different alias |
-| `modify-define-beta` | Modifier.Definr | `[ ]` | Writes only on absent; uses `CONFLICT` over array indices |
-| `modify-define` | Modifier.Definr | `[ ]` | Same type, different alias |
+| `default` | Defaultr | `[x]` | `[]` / `\|` / `*` syntax, array padding, precedence chain (13 fixtures) |
+| `modify-overwrite-beta` | Modifier.Overwritr | `[x]` | Writes on every key the spec cites (36 fixtures) |
+| `modify-overwrite` | Modifier.Overwritr | `[x]` | Same type, different alias |
+| `modify-default-beta` | Modifier.Defaultr | `[x]` | Writes on absent or nil (22 fixtures) |
+| `modify-default` | Modifier.Defaultr | `[x]` | Same type, different alias |
+| `modify-define-beta` | Modifier.Definr | `[x]` | Writes only on absent; uses `CONFLICT` over array indices (21 fixtures) |
+| `modify-define` | Modifier.Definr | `[x]` | Same type, different alias |
 | `remove` | Removr | `[ ]` | Array indices must be deleted high-to-low (11 fixtures) |
 | `sort` | Sortr | `[ ]` | No spec; `~`-prefixed keys sort first (2 fixtures) |
-| `cardinality` | CardinalityTransform | `[ ]` | ONE/MANY truth table (10 fixtures) |
+| `cardinality` | CardinalityTransform | `[x]` | ONE/MANY truth table (9 fixtures) |
 
 ## Path elements
 
@@ -53,61 +53,65 @@ side — the `Photos[&(0,1)].Url` form — is the one that matters, and it works
 
 ## Built-in functions (43)
 
-Registry lives in `Modifier.STOCK_FUNCTIONS`.
+The reference registry is `Modifier.STOCK_FUNCTIONS`, a static table with no way in, so a
+caller who wants one of its own reaches into it by reflection. golt keeps the same table
+and adds a door: `golt.RegisterFunction` names a function a spec may then call. Nothing in
+the stock set can be replaced, and a compiled spec keeps the bindings it was built with.
+The corpus's `labelsLookupTest` fixture is exactly that case — its Java test installs two
+functions — so the measurement installs them and the library does not ship them.
 
 ### Strings (11)
 
-- [ ] `toLower` `toUpper` `trim` `concat` `join`
-- [ ] `split` `substring` `replace` `replaceAll`
-- [ ] `leftPad` `rightPad`
+- [x] `toLower` `toUpper` `trim` `concat` `join`
+- [x] `split` `substring` `replace` `replaceAll`
+- [x] `leftPad` `rightPad`
 
 `split` and `replaceAll` are `java.util.regex` based — see semantics S10.
 
 ### Math (14)
 
-- [ ] `min` `max` `abs` `avg`
-- [ ] `intSum` `longSum` `doubleSum`
-- [ ] `intSubtract` `longSubtract` `doubleSubtract`
-- [ ] `divide` `divideAndRound` `multiply` `multiplyAndRound`
+- [x] `min` `max` `abs` `avg`
+- [x] `intSum` `longSum` `doubleSum`
+- [x] `intSubtract` `longSubtract` `doubleSubtract`
+- [x] `divide` `divideAndRound` `multiply` `multiplyAndRound`
 
 All 14 depend on the numeric type-tag model — see semantics S1 and S13. `Math.java` is
 559 lines and is the single largest function file.
 
 ### Objects (6)
 
-- [ ] `toInteger` `toLong` `toDouble` `toBoolean` `toString` `size`
+- [x] `toInteger` `toLong` `toDouble` `toBoolean` `toString` `size`
 
 `toString` depends on JVM number formatting — see semantics S2.
 
 ### Squash (3)
 
-- [ ] `squashNulls` `recursivelySquashNulls` `squashDuplicates`
+- [x] `squashNulls` `recursivelySquashNulls` `squashDuplicates`
 
 `squashDuplicates` depends on Java deep equality — see semantics S3.
 
 ### Function base (4)
 
-- [ ] `noop` `isPresent` `notNull` `isNull`
+- [x] `noop` `isPresent` `notNull` `isNull`
 
 ### Lists (5)
 
-- [ ] `firstElement` `lastElement` `elementAt` `toList` `sort`
+- [x] `firstElement` `lastElement` `elementAt` `toList` `sort`
 
 ## Execution strategies (6)
 
-Four of the six are reachable from `shift`; the two `ALL_LITERALS` variants serve
-`default` / `modify-*` and land with P3. golt splits `CONFLICT` out under its own name
-because that is the strategy Shiftr actually selects when a computed key could otherwise
-shadow a literal one.
+All six are now reachable: `shift` selects four of them, `default` and `modify-*` the two
+`ALL_LITERALS` variants. golt splits `CONFLICT` out under its own name because that is the
+strategy Shiftr actually selects when a computed key could otherwise shadow a literal one.
 
 | Strategy | Used by | Maturity |
 | --- | --- | --- |
 | `AVAILABLE_LITERALS` | Shiftr | `[x]` |
-| `ALL_LITERALS` | Modifier | `[ ]` |
+| `ALL_LITERALS` | Modifier | `[x]` |
 | `COMPUTED` | Shiftr / Modifier | `[x]` |
 | `CONFLICT` | Shiftr (literal shadows computed) | `[x]` |
 | `AVAILABLE_LITERALS_WITH_COMPUTED` | Shiftr | `[x]` |
-| `ALL_LITERALS_WITH_COMPUTED` | Modifier | `[ ]` |
+| `ALL_LITERALS_WITH_COMPUTED` | Modifier | `[x]` |
 
 ## Surrounding packages
 
@@ -126,9 +130,14 @@ shadow a literal one.
 | P0 | `testdata/golden.jsonl` — 183 records over 141 fixtures, produced by the Java reference | `[x]` |
 | P1 | `cmd/goltdiff` reports pass / mismatch / unimplemented for every record, as JSON | `[x]` |
 | P2 | `shift` green on all 63 shiftr fixtures and the path-element unit tests | `[x]` |
-| P3 | `default` / `cardinality` / three modifier modes green (61 fixtures) | `[ ]` |
-| P4 | All 11 operations and all 43 functions green | `[ ]` |
+| P3 | `default` / `cardinality` / three modifier modes green (61 fixtures) | `[x]` |
+| P4 | All 11 operations green; `remove` and `sort` are what is left (all 43 functions landed with P3) | `[ ]` |
 | P5 | Semantics S1–S16 all `[x]` except S10, whose residual set is published | `[ ]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
+
+P3 closed with 164 passing and 19 still unimplemented — 11 `remove`, 7 `chainr` and 1
+`sort`. `TestModifyIsGreen` and `TestDefaultAndCardinalityAreGreen` hold that position, and
+`internal/modifier` carries the unit tests for the modes, the function call paths, the spec
+errors and function registration.

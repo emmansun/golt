@@ -42,8 +42,24 @@ type Star interface {
 	StringMatch(literal string) bool
 }
 
+// Indexed marks the "[...]" element, the third kind of key a modifier may use on
+// the left hand side besides a literal and a star.
+type Indexed interface {
+	Matchable
+	// IsExplicitIndex reports whether the element names one index, as "[3]"
+	// does, rather than "[]", "[&1]" or "[#2]".
+	IsExplicitIndex() bool
+	// ExplicitIndex returns the index the element names.
+	ExplicitIndex() (int, bool)
+}
+
 // KeyData marks "#", whose data is the key that matched rather than the value.
 type KeyData interface{ isKeyData() }
+
+// AnyKey marks the lone "*", the only computed element that can address both a
+// member of an object and an index of an array. A modifier reads this to decide
+// what shape of input its spec allows.
+type AnyKey interface{ isAnyKey() }
 
 // KeyReference marks "$", the other element whose data is a key. It is separate
 // from KeyData because "$" may not carry children, and "#" may.

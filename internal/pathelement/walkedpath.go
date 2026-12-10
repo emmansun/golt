@@ -10,11 +10,24 @@ type MatchedElement struct {
 	key       string
 	subKeys   []string
 	hashCount int
+
+	// origSize is the size an array had when the walk entered it. A modifier
+	// needs it to tell "this index was in the input" from "this index was
+	// padded on to the end", which is the whole difference between the
+	// operations that may add a value and the ones that may only overwrite.
+	origSize int
+	isArray  bool
 }
 
 // NewMatched returns a match for key with no captured sub keys.
 func NewMatched(key string) *MatchedElement {
 	return &MatchedElement{key: key, subKeys: []string{key}}
+}
+
+// NewArrayMatched returns the match of one index of an array, remembering the
+// size the array had when it was entered.
+func NewArrayMatched(key string, origSize int) *MatchedElement {
+	return &MatchedElement{key: key, subKeys: []string{key}, origSize: origSize, isArray: true}
 }
 
 // NewMatchedWithSubKeys returns a match for key whose wildcard captured subKeys.
@@ -28,6 +41,15 @@ func NewMatchedWithSubKeys(key string, subKeys []string) *MatchedElement {
 
 // Key is the key that matched.
 func (m *MatchedElement) Key() string { return m.key }
+
+// OrigSize returns the size the array had when it was entered, and whether this
+// match is an array index at all.
+func (m *MatchedElement) OrigSize() (int, bool) {
+	if m == nil || !m.isArray {
+		return 0, false
+	}
+	return m.origSize, true
+}
 
 // SubKeyRef returns sub key index: "tag-Foo-Bar" matched by "tag-*-*" has
 // sub key 0 "tag-Foo-Bar", 1 "Foo" and 2 "Bar".

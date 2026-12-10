@@ -103,9 +103,11 @@ pass over the whole input.
 `OVERWRITR` always, `DEFAULTR` only when nil, `DEFINER` only when absent.
 
 **golt:** `val struct { v any; present bool }`. Collapsing this into `any == nil` breaks
-`modify-default` on real data.
+`modify-default` on real data. The modifier keeps the three states as `optional`, and a
+checkValue sibling (`key?`) makes the third state observable: the node claims the key but
+writes nothing.
 
-- [ ] S6 open
+- [x] S6 implemented (`internal/modifier`)
 
 ### S7. `origSize` and `hashCount`
 
@@ -117,12 +119,19 @@ nulls that golt itself inserted are distinguishable from nulls that were always 
 consequences of the same code are worth writing down: a matched element created for a star
 or array element also carries the parent's `origSize`, and the only elements that create an
 `ArrayMatchedElement` are those two. Since the root of a walk is a plain `MatchedElement`,
-no `ArrayMatchedElement` is ever reachable, so an array key such as `[0]` on the left-hand
-side of a shift spec never matches anything. golt reproduces that — `array.Match` returns
-nil and says why — rather than fixing a case no spec can depend on and every future test
-would have to be reconciled with.
+no `ArrayMatchedElement` is ever reachable in a shift walk, so an array key such as `[0]` on
+the left-hand side of a shift spec never matches anything. golt reproduces that —
+`array.Match` returns nil and says why — rather than fixing a case no spec can depend on
+and every future test would have to be reconciled with.
 
-- [x] S7 implemented (`internal/pathelement`, `internal/shift`)
+The modifier is where the other side of this shows. Its composite re-matches a level it
+walks into as an `ArrayMatchedElement` whenever the value is a list, carrying the size the
+list had before the spec padded it. A leaf that writes without an `origSize` writes
+nothing, so this is what makes `*` and `[2]` write into a list at all; a spec that only
+finds an `ArrayMatchedElement` above it, but writes below through a plain match, silently
+drops the write.
+
+- [x] S7 implemented (`internal/pathelement`, `internal/shift`, `internal/modifier`)
 
 ### S8. Two different unescape functions
 
@@ -205,9 +214,18 @@ Grep-able rule: no `for k := range` over a spec container or over an object's va
 `Math.divideAndRound` uses `new BigDecimal(double)` (exact binary expansion). They differ by
 up to 1 ulp on the same input and must not be unified.
 
-**golt:** two distinct rounding helpers, each named after the Java call it reproduces.
+**golt:** two distinct rounding helpers, each named after the Java call it reproduces:
+`decimalFromDouble` for the exact binary expansion, `decimalValueOf` for the shortest
+form. A `BigInteger` multiplied by a `Double` widens the double with `decimalValueOf`,
+which is the pairing `Math.multiply` itself chooses, rather than falling through to the
+`long` branch and saturating.
 
-- [ ] S13 open
+One visible consequence: the corpus records what Jackson writes, and
+`JsonNodeFactory.numberNode(BigDecimal)` strips trailing zeros unless configured otherwise.
+So a product keeps 46 digits in golt and loses its trailing zero in the corpus text — the
+same number, and the comparison is by value, not by spelling.
+
+- [x] S13 implemented (`internal/modifier/number.go`)
 
 ### S14. Transpose path element truncates non-integers
 

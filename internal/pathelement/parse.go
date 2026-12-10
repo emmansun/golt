@@ -25,6 +25,30 @@ func ParseMatchable(rawKey string) (Matchable, error) {
 	return matchable, nil
 }
 
+// ParseCardinalityKey parses a cardinality spec key.
+//
+// Cardinality understands a smaller language than shift, and it is its own
+// language rather than an earlier version of it: there are no escapes, no
+// references and no array suffixes, a "*" is only ever a whole key or a plain
+// star, and "@" is matched anywhere in the key rather than only at the front.
+func ParseCardinalityKey(rawKey string) (Matchable, error) {
+	switch {
+	case strings.Contains(rawKey, "@"):
+		if rawKey != "@" {
+			return nil, specError("'References Input' key '@', can only be a single '@'.  Offending key : " + rawKey)
+		}
+		return &at{raw: rawKey}, nil
+	case rawKey == "*":
+		return &starAll{}, nil
+	case strings.Contains(rawKey, "*"):
+		if countMatches(rawKey, "*") == 1 {
+			return newStarSingle(rawKey)
+		}
+		return newStarRegex(rawKey)
+	}
+	return newLiteral(rawKey), nil
+}
+
 // parseDotNotationRHS parses the dot notation of the right hand side of a spec
 // into its elements.
 func parseDotNotationRHS(dotNotation string) ([]Element, error) {

@@ -21,8 +21,10 @@ const (
 	arrayTranspose
 )
 
-// array is the "[...]" element. It is only meaningful on the right hand side:
-// input arrays are matched by their index as if they were object keys.
+// array is the "[...]" element. Shift only uses it on the right hand side,
+// where an input array is matched by its index as if the index were an object
+// key; a modifier may also use one on the left, which is the only spec that can
+// name an index it wants to write.
 type array struct {
 	raw       string
 	canonical string
@@ -102,12 +104,41 @@ func (a *array) Evaluate(walked *WalkedPath) (string, bool) {
 	}
 }
 
-// Match never matches, and that is faithful: the reference implementation only
-// matches an array element when the level above it was itself matched as an
-// array element, and that flag can never be set, because nothing sets it at the
-// root. An index on the left is therefore dead spec, which the reference
-// silently ignores rather than reporting.
-func (a *array) Match(string, *WalkedPath) *MatchedElement { return nil }
+// IsExplicitIndex reports whether the element names one index, as "[3]" does.
+// A modifier rejects "[&1]" and "[]" on the left hand side.
+func (a *array) IsExplicitIndex() bool { return a.kind == arrayExplicit }
+
+// ExplicitIndex returns the index an explicit element names.
+func (a *array) ExplicitIndex() (int, bool) {
+	if a.kind != arrayExplicit {
+		return 0, false
+	}
+	index, err := strconv.Atoi(a.index)
+	if err != nil {
+		return 0, false
+	}
+	return index, true
+}
+
+// Match matches one index of an array. It only succeeds when the level above was
+// itself matched as an array index, because that is the only level that knows
+// how many elements the array had on entry, and a modifier cannot write past
+// that size without knowing it.
+func (a *array) Match(key string, walked *WalkedPath) *MatchedElement {
+	evaluated, ok := a.Evaluate(walked)
+	if !ok || evaluated != key {
+		return nil
+	}
+	last, ok := walked.Last()
+	if !ok {
+		return nil
+	}
+	origSize, ok := last.Matched.OrigSize()
+	if !ok {
+		return nil
+	}
+	return NewArrayMatched(evaluated, origSize)
+}
 
 // nonNegativeInteger returns the text of a non-negative integer, so that "007"
 // survives as written, or false when the text is not one.

@@ -258,6 +258,33 @@ func DecodeReader(r io.Reader) (any, error) {
 	return Decode(data)
 }
 
+// Clone returns a deep copy. Scalars are immutable and are returned as they
+// are; objects and arrays are copied so that the same value from a spec can be
+// written in more than one place without the places becoming one.
+func Clone(value any) any {
+	switch typed := value.(type) {
+	case *Object:
+		if typed == nil {
+			return typed
+		}
+		cloned := NewObject()
+		for _, key := range typed.keys {
+			cloned.Set(key, Clone(typed.values[key]))
+		}
+		return cloned
+	case *Array:
+		if typed == nil {
+			return typed
+		}
+		cloned := NewArray()
+		for _, item := range typed.items {
+			cloned.Append(Clone(item))
+		}
+		return cloned
+	}
+	return value
+}
+
 // decodeValue reads one value, building Objects and Arrays rather than maps and
 // slices so that member order survives.
 func decodeValue(dec *json.Decoder) (any, error) {

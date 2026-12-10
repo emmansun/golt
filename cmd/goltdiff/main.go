@@ -40,6 +40,10 @@ func run() int {
 		return 2
 	}
 
+	// The corpus contains one fixture whose spec calls functions its own Java
+	// test installs, so the measurement installs them too.
+	harness.InstallFixtureFunctions()
+
 	report := harness.Run(records, harness.RegistryProducer(golt.StandardRegistry()), harness.Options{MaxDiffs: *maxDiffs})
 	report.Golden = *goldenPath
 

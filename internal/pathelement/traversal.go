@@ -58,6 +58,18 @@ func NewTraversal(dotNotation string, strategy traversr.Strategy) (*Traversal, e
 // element.
 func (t *Traversal) CanonicalForm() string { return t.canonical }
 
+// LastTransposer returns the last element when it looks its data up elsewhere in
+// the document. A modifier function argument written "@(1,value)" is only a
+// value if that is what it ends with: "@" alone copies a matched element and has
+// nothing to evaluate.
+func (t *Traversal) LastTransposer() (Transposer, bool) {
+	if len(t.elements) == 0 {
+		return nil, false
+	}
+	transposer, ok := t.elements[len(t.elements)-1].(Transposer)
+	return transposer, ok
+}
+
 // Write stores data at the path, resolved against walked.
 //
 // A path that cannot be resolved is not written at all: the reference

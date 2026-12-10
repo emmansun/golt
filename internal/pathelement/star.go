@@ -11,9 +11,22 @@ type starAll struct{}
 func (s *starAll) RawKey() string        { return "*" }
 func (s *starAll) CanonicalForm() string { return "*" }
 
+func (s *starAll) isAnyKey() {}
+
 func (s *starAll) StringMatch(string) bool { return true }
 
-func (s *starAll) Match(key string, _ *WalkedPath) *MatchedElement {
+func (s *starAll) Match(key string, walked *WalkedPath) *MatchedElement {
+	// Matching a member of a list is a write to an index, and only an array
+	// matched element carries the size the list had on entry, which is what a
+	// default or a define needs to decide. An object member has no such size, so
+	// the plain match is right there.
+	if walked != nil {
+		if last, ok := walked.Last(); ok {
+			if size, isArray := last.Matched.OrigSize(); isArray {
+				return NewArrayMatched(key, size)
+			}
+		}
+	}
 	return NewMatched(key)
 }
 

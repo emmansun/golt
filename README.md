@@ -1,9 +1,10 @@
 # golt
 
-**Status: pre-alpha. One operation works.** `shift` is implemented and green on every
-shiftr fixture in the differential corpus; the other ten operations are not built yet.
-There is no tagged release and no compatibility guarantee. The public API and the package
-layout will change without notice until `v0.1.0`.
+**Status: pre-alpha. Four operation types work.** `shift`, `default`, `cardinality` and the
+six `modify-*` aliases are implemented and green on every fixture in the differential
+corpus, which is 164 of its 183 records; `remove` and `sort` are not built yet. There is no
+tagged release and no compatibility guarantee. The public API and the package layout will
+change without notice until `v0.1.0`.
 
 `golt` is a Go implementation of [JOLT](https://github.com/bazaarvoice/jolt) — spec-driven
 JSON-to-JSON transformation, where the transformation rules are themselves a JSON document.
@@ -51,8 +52,8 @@ testability, not by feature count:
 - [x] P0 — Java golden generator: 183 records over 141 fixtures, committed as `testdata/golden.jsonl`
 - [x] P1 — Go differential runner (`cmd/goltdiff`): diffs golt against the corpus, writes a JSON report
 - [x] P2 — Core: dot-notation parser, 11 path elements, `TraversalStep` chain, `shift` (63/63 fixtures green)
-- [ ] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`
-- [ ] P4 — Remaining operations (`remove`, `sort`), remaining 33 functions
+- [x] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`, plus all 43 built-in functions
+- [ ] P4 — Remaining operations (`remove`, `sort`)
 - [ ] P5 — Compatibility hardening: JVM numeric semantics, regex dialect allow-list
 
 P0 covers every fixture that describes a transform. The 22 that do not — spec-loading
@@ -60,7 +61,7 @@ assertions, Java API helpers, and two negative cases — are enumerated in
 [tools/goldengen/README.md](tools/goldengen/README.md#what-is-not-covered); widening the
 rejection coverage is the next piece of work.
 
-P1 is the measuring instrument, not a result. Of the 183 records, 63 pass and 120 are
+P1 is the measuring instrument, not a result. Of the 183 records, 164 pass and 19 are
 still reported unimplemented because the operation they exercise is not built yet;
 [docs/runner.md](docs/runner.md) describes the comparison rules and the report format.
 That unimplemented count is the coverage figure, and it is the number that has to fall.
@@ -81,7 +82,8 @@ The effort model for the full-parity target is roughly 9,500 to 9,900 lines of G
 
 ## Usage
 
-`shift` is the only operation compiled into `StandardRegistry` so far:
+`shift`, `default`, `cardinality` and the three `modify-*` modes are compiled into
+`StandardRegistry`; `remove` and `sort` are not there yet:
 
 ```go
 raw, err := os.ReadFile("spec.json")
@@ -116,6 +118,12 @@ A compiled `Transform` is reused across documents and is not safe for concurrent
 because a transform writes its output into the containers it is handed. Documents are
 `*golt.Object` / `*golt.Array` rather than `map[string]any` / `[]any`: JOLT keeps object
 member order and grows arrays in place, so neither Go built-in can carry the contract.
+
+A spec cannot call a function the library does not know, unless the caller says so:
+`golt.RegisterFunction(name, fn)` adds one to the table a `modify-*` spec may call, for a
+case where the reference implementation expects its test to reach in by reflection.
+Registration belongs in `init`; a stock name cannot be replaced, and a spec compiled
+before the call keeps the bindings it was built with.
 
 ## Requirements
 

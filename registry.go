@@ -35,7 +35,15 @@ func NewRegistry() *Registry {
 // implements.
 func StandardRegistry() *Registry {
 	reg := NewRegistry()
+	reg.Register("cardinality", newCardinality)
+	reg.Register("default", newDefault)
 	reg.Register("shift", newShift)
+	reg.Register("modify-overwrite-beta", newModifyOverwrite)
+	reg.Register("modify-overwrite", newModifyOverwrite)
+	reg.Register("modify-default-beta", newModifyDefault)
+	reg.Register("modify-default", newModifyDefault)
+	reg.Register("modify-define-beta", newModifyDefine)
+	reg.Register("modify-define", newModifyDefine)
 	return reg
 }
 
