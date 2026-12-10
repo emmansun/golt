@@ -6,8 +6,8 @@ Reference implementation: JOLT Community Edition (99 main sources / 11,784 lines
 Status legend: `[ ]` not started · `[~]` in progress · `[x]` implemented and differential-green · `[-]` closed by design / out of scope
 
 `shift` closed first, and P3 added `default`, `cardinality` and the three `modify-*`
-modes on top of the same path-element layer. Altogether they account for 164 of the 183
-records; the 19 that remain belong to `remove`, `sort` and `chainr`.
+modes on top of the same path-element layer. P4 added `remove`, `sort` and the `chainr` that
+runs them, which closes the corpus: 183 of its 183 records pass, none unimplemented.
 
 ## Operations
 
@@ -23,8 +23,8 @@ records; the 19 that remain belong to `remove`, `sort` and `chainr`.
 | `modify-default` | Modifier.Defaultr | `[x]` | Same type, different alias |
 | `modify-define-beta` | Modifier.Definr | `[x]` | Writes only on absent; uses `CONFLICT` over array indices (21 fixtures) |
 | `modify-define` | Modifier.Definr | `[x]` | Same type, different alias |
-| `remove` | Removr | `[ ]` | Array indices must be deleted high-to-low (11 fixtures) |
-| `sort` | Sortr | `[ ]` | No spec; `~`-prefixed keys sort first (2 fixtures) |
+| `remove` | Removr | `[x]` | Walks the spec, not the input; array indices are collected, then deleted high-to-low (11 fixtures) |
+| `sort` | Sortr | `[x]` | No spec; `~`-prefixed keys first, then UTF-16 code-unit order (1 fixture) |
 | `cardinality` | CardinalityTransform | `[x]` | ONE/MANY truth table (9 fixtures); a leaf that matches inside a list fails, as in the reference (S17) |
 
 ## Path elements
@@ -117,7 +117,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 
 | Package | Java size | Planned | Notes |
 | --- | --- | --- | --- |
-| `chainr` | 433 lines | `[~]` | Spec compilation and the operation registry exist; chained multi-step specs and context plumbing do not |
+| `chainr` | 433 lines | `[x]` | Compiles an array of entries and runs them in order, each step receiving the last one's output; the registry is the instantiator |
 | `json` | 1,025 lines (`json-utils`) | `[ ]` | Only if a first-class JSON helper is needed; `encoding/json` covers most of it |
 | `chainr/instantiator` equivalent | 88 lines (`guice`) | `[-]` | Closed by design: explicit registry replaces DI, nothing to port |
 | CLI | 499 lines | `[-]` | Out of scope; a `cmd/` binary may follow, not a library concern |
@@ -131,8 +131,8 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P1 | `cmd/goltdiff` reports pass / mismatch / unimplemented for every record, as JSON | `[x]` |
 | P2 | `shift` green on all 63 shiftr fixtures and the path-element unit tests | `[x]` |
 | P3 | `default` / `cardinality` / three modifier modes green (61 fixtures) | `[x]` |
-| P4 | All 11 operations green; `remove` and `sort` are what is left (all 43 functions landed with P3) | `[ ]` |
-| P5 | Semantics S1–S16 all `[x]` except S10, whose residual set is published | `[ ]` |
+| P4 | All 11 operations green: `remove`, `sort` and `chainr` added, 183 of 183 records | `[x]` |
+| P5 | Semantics S1–S19 all `[x]` except S10, whose residual set is published | `[ ]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -141,3 +141,12 @@ P3 closed with 164 passing and 19 still unimplemented — 11 `remove`, 7 `chainr
 `sort`. `TestModifyIsGreen` and `TestDefaultAndCardinalityAreGreen` hold that position, and
 `internal/modifier` carries the unit tests for the modes, the function call paths, the spec
 errors and function registration.
+
+P4 closed with 183 of 183 records passing and nothing unimplemented, held by
+`TestEveryOperationIsGreen` — the whole exit criterion, not one operation's share of it. The
+corpus cannot prove two things the unit tests cover instead. `sort` has a single record and the
+diff deliberately ignores member order, so `internal/sortr` compares serialised output and pins
+the collation to UTF-16 code units. And `remove`'s ordering hazard — a level has to have all of
+its indices collected before any of them is deleted — only shows with a spec that names two
+indices of the same list, which no fixture does; `internal/removr` covers it directly, along
+with the spec forms the reference implementation rejects.

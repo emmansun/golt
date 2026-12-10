@@ -88,3 +88,22 @@ func TestDefaultAndCardinalityAreGreen(t *testing.T) {
 	checkOp(t, report, "cardinality", 9)
 	checkNoMismatch(t, report)
 }
+
+// TestEveryOperationIsGreen is the exit criterion of the last milestone: the
+// whole corpus passes and nothing is left unimplemented. The earlier milestone
+// tests only had to hold their own operation still; this one holds all of them.
+func TestEveryOperationIsGreen(t *testing.T) {
+	report := runCorpus(t)
+
+	checkOp(t, report, "remove", 11)
+	checkOp(t, report, "sort", 1)
+	checkOp(t, report, "chainr", 7)
+	checkNoMismatch(t, report)
+
+	if report.Totals.Unimplemented != 0 {
+		t.Errorf("%d of %d records are unimplemented", report.Totals.Unimplemented, report.Totals.Records)
+	}
+	if report.Totals.Pass != report.Totals.Records {
+		t.Errorf("%d of %d records pass", report.Totals.Pass, report.Totals.Records)
+	}
+}

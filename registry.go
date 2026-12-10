@@ -35,9 +35,14 @@ func NewRegistry() *Registry {
 // implements.
 func StandardRegistry() *Registry {
 	reg := NewRegistry()
+	// A chain needs a registry to compile its steps, so the entry is registered
+	// with this one captured rather than being a fixed factory.
+	reg.Register(ChainrOp, func(spec any) (Transform, error) { return reg.Chain(spec) })
 	reg.Register("cardinality", newCardinality)
 	reg.Register("default", newDefault)
+	reg.Register("remove", newRemove)
 	reg.Register("shift", newShift)
+	reg.Register("sort", newSort)
 	reg.Register("modify-overwrite-beta", newModifyOverwrite)
 	reg.Register("modify-overwrite", newModifyOverwrite)
 	reg.Register("modify-default-beta", newModifyDefault)
@@ -79,6 +84,11 @@ func (r *Registry) New(op string, spec any) (Transform, error) {
 	if err != nil {
 		var specErr *SpecError
 		if errors.As(err, &specErr) {
+			return nil, err
+		}
+		// A chain that names an unregistered step is not a malformed spec: the
+		// operation simply is not there, and the caller may register it.
+		if errors.Is(err, ErrUnknownOp) {
 			return nil, err
 		}
 		return nil, &SpecError{Reason: err.Error()}

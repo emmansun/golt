@@ -279,6 +279,46 @@ here means a document a JOLT user cannot migrate.
 
 - [x] S17 implemented and pinned by a test (`internal/cardinality`)
 
+### S18. `remove` collects array indices, then deletes them high-to-low
+
+**Java:** `RemovrCompositeSpec.processChildren` gathers the indices every child wants gone into
+a `HashSet`, sorts them with `Comparator.reverseOrder()`, and only then calls `remove(index)`.
+A leaf reads its key as an index with `Integer.parseInt`; a negative number or a
+`NumberFormatException` yields null, so `{"a":""}` against `[1,2]` removes nothing instead of
+failing, and an index past the end is dropped at the same place. Against a list only a literal
+index and the lone `*` mean anything — `tuna*` is a key of an object and has nothing to say about
+a list — and a composite never deletes anything itself: it changes the list below it and
+returns an empty answer.
+
+**golt:** the same three-part shape, in `composite.processChildren`: collect, dedupe, sort
+descending, delete. `arrayIndex` reproduces the `parseInt`/non-negative rule. Deleting index 0
+then index 3 removes the original 0 and 4 instead, and that error is invisible in every fixture,
+because each one names a single index at a level; the tests name two.
+
+A second detail of the same constructor: Java splits a spec key on `"\\|"` with `String.split`'s
+default limit, so trailing empty alternatives go and a leading one stays — `"a|"` is `a`, while
+`""` is one empty literal key rather than none.
+
+- [x] S18 implemented and pinned by a test (`internal/removr`)
+
+### S19. `sort` orders keys by UTF-16 code unit
+
+**Java:** `Sortr.JsonKeyComparator` returns -1 when only `a` starts with `~` and otherwise
+returns `a.compareTo(b)`, which compares UTF-16 code units. The tilde test comes before the
+comparison of the keys themselves, so `~` sorts before `~a`, and both sort before `""`. `sortJson`
+copies every `Map` into a new `LinkedHashMap` and every `List` into a new `ArrayList` without
+reordering it: the order of a list is intent, the order of a map is not.
+
+**golt:** `sortr.Sort` returns a copy, applies the same comparator, and recurses through list
+elements without moving them. Comparing bytes would look right on ASCII and be wrong on exactly
+the keys this is for: a supplementary character is a surrogate pair (0xD83D…) there, so it sorts
+before U+E000, while its UTF-8 encoding (0xF0 0x9F…) sorts after. `utf16.Encode` follows the JVM.
+
+Note that `diff.Compare` ignores member order, deliberately, because no other operation promises
+it — so this operation's correctness is asserted on the serialised document, not on the diff.
+
+- [x] S19 implemented and pinned by a test (`internal/sortr`)
+
 ---
 
 ## Notes on what is *not* in this contract

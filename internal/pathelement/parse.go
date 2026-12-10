@@ -49,6 +49,27 @@ func ParseCardinalityKey(rawKey string) (Matchable, error) {
 	return newLiteral(rawKey), nil
 }
 
+// ParseRemovrKey parses a removr spec key: either a literal or one of the star
+// forms, and nothing else.
+//
+// Removr has its own parse in the reference implementation, which is why a key
+// that shift reads as an array reference ("[0]") is a plain member name here,
+// and why "@" and "$" carry no meaning: a spec that uses them removes nothing.
+func ParseRemovrKey(rawKey string) (Matchable, error) {
+	switch countMatches(rawKey, "*") {
+	case 0:
+		return newLiteral(rawKey), nil
+	case 1:
+		if rawKey == "*" {
+			return &starAll{}, nil
+		}
+		return newStarSingle(rawKey)
+	case 2:
+		return newStarDouble(rawKey)
+	}
+	return newStarRegex(rawKey)
+}
+
 // parseDotNotationRHS parses the dot notation of the right hand side of a spec
 // into its elements.
 func parseDotNotationRHS(dotNotation string) ([]Element, error) {

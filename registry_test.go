@@ -110,14 +110,26 @@ func TestRegistryOpsAreSorted(t *testing.T) {
 }
 
 // TestStandardRegistryHoldsWhatIsImplemented keeps the standard registry honest
-// in both directions: an operation that has landed has to be reachable, and one
-// that has not must not appear to be.
+// in both directions: every operation and alias the reference implementation
+// knows has to be reachable, and the chain that runs them has to be too.
 func TestStandardRegistryHoldsWhatIsImplemented(t *testing.T) {
 	ops := StandardRegistry().Ops()
-	if !slices.Contains(ops, "shift") {
-		t.Fatalf("Ops() = %v, want it to hold shift", ops)
-	}
-	if slices.Contains(ops, "chainr") {
-		t.Fatalf("Ops() = %v, want it to hold nothing that is not implemented yet", ops)
+	for _, op := range []string{
+		"chainr",
+		"cardinality",
+		"default",
+		"modify-default",
+		"modify-default-beta",
+		"modify-define",
+		"modify-define-beta",
+		"modify-overwrite",
+		"modify-overwrite-beta",
+		"remove",
+		"shift",
+		"sort",
+	} {
+		if !slices.Contains(ops, op) {
+			t.Errorf("Ops() = %v, want it to hold %s", ops, op)
+		}
 	}
 }
