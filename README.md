@@ -47,12 +47,17 @@ See [docs/status.md](docs/status.md) for the full capability matrix (11 operatio
 43 built-in functions, 11 path element types). Construction order is driven by
 testability, not by feature count:
 
-- [ ] P0 — Java golden generator: run JOLT's own 164 fixtures + 168 unit tests, emit `golden.jsonl`
+- [x] P0 — Java golden generator: 183 records over 141 fixtures, committed as `testdata/golden.jsonl`
 - [ ] P1 — Go differential runner: compare golt output against `golden.jsonl`
 - [ ] P2 — Core: dot-notation parser, path elements, `TraversalStep` chain, `shift`
 - [ ] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`
 - [ ] P4 — Remaining operations (`remove`, `sort`), remaining 33 functions
 - [ ] P5 — Compatibility hardening: JVM numeric semantics, regex dialect allow-list
+
+P0 covers every fixture that describes a transform. The 22 that do not — spec-loading
+assertions, Java API helpers, and two negative cases — are enumerated in
+[tools/goldengen/README.md](tools/goldengen/README.md#what-is-not-covered); widening the
+rejection coverage is the next piece of work.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 

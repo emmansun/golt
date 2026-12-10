@@ -10,9 +10,9 @@
 coverage.txt
 coverage.html
 
-# Generator output (see docs/semantics.md S2)
-/golden/*.jsonl
-/golden/*.actual.json
+# Generator build output
+/tools/goldengen/target/
+/tools/goldengen/build/
 
 # Editors
 .idea/
