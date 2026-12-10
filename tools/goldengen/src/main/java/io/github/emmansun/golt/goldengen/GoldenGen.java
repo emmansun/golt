@@ -43,6 +43,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 
 /**
@@ -449,13 +450,30 @@ public final class GoldenGen {
      * would therefore make this corpus irreproducible, and key order is not part of the
      * contract a port has to honour. Keys are sorted so that regenerating gives byte-identical
      * output.
+     *
+     * <p>Sorting happens on the object graph rather than by re-parsing JSON. Jackson reads an
+     * untyped floating point literal back as a double unless USE_BIG_DECIMAL_FOR_FLOATS is
+     * enabled, so a round trip silently rounds {@code 1.5241578753238836886145403688599298
+     * 7901082152E+58} to {@code 1.5241578753238838E58} — the exact digits a port has to
+     * reproduce to stay faithful to JOLT's BigDecimal arithmetic.
      */
     private static JsonNode canonicalTree(Object value) {
-        try {
-            return MAPPER.readTree(CANONICAL.writeValueAsString(value));
-        } catch (IOException e) {
-            return MAPPER.valueToTree(value);
+        return MAPPER.valueToTree(sortKeys(value));
+    }
+
+    /** Copies a value, replacing every map with a key-sorted one. Scalars pass through. */
+    private static Object sortKeys(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> sorted = new TreeMap<>();
+            map.forEach((key, child) -> sorted.put(String.valueOf(key), sortKeys(child)));
+            return sorted;
         }
+        if (value instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            list.forEach(child -> copy.add(sortKeys(child)));
+            return copy;
+        }
+        return value;
     }
 
     /** Copies a spec so that a constructor cannot mutate what the record reports. */

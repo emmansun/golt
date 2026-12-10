@@ -76,8 +76,14 @@ Key order is therefore not part of the contract, and the corpus must not record 
 otherwise a correct port would fail on a difference JOLT itself does not guarantee.
 Value order inside arrays is preserved untouched — that *is* observable.
 
+Sorting happens on the object graph, not by re-parsing the JSON. Round-tripping through
+`readTree` looks equivalent and is not: Jackson reads an untyped floating point literal
+back as a `double`, so it silently rounds JOLT's `BigDecimal` output to double precision
+and erases exactly the digits the corpus exists to capture. If this is ever refactored
+into a serializer plus a parser, check `bigIntMulBigDec` in `mathTests.overwrite` first.
+
 With keys sorted, both dependency paths produce byte-identical output, which is how the
-generator is checked before a commit.
+generator is checked before a commit (`-UseJar` selects the other path).
 
 ## Coverage
 

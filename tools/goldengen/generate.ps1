@@ -26,6 +26,11 @@
 .PARAMETER Out
     Output file. Defaults to <repo root>/testdata/golden.jsonl.
 
+.PARAMETER UseJar
+    Use the installed jolt-community-core jar even when the checkout has target/classes.
+    Generating both ways and comparing the output is how the corpus is checked for
+    reproducibility.
+
 .EXAMPLE
     ./generate.ps1 -JoltHome D:\github\jolt-community
 #>
@@ -33,7 +38,8 @@ param(
     [Parameter(Mandatory = $true)][string] $JoltHome,
     [string] $JavaHome = $env:JAVA_HOME,
     [string] $Repository = (Join-Path $env:USERPROFILE '.m2\repository'),
-    [string] $Out
+    [string] $Out,
+    [switch] $UseJar
 )
 
 $ErrorActionPreference = 'Stop'
@@ -79,10 +85,10 @@ if (-not (Test-Path $fixtures)) {
 }
 
 $joltClasses = Join-Path $JoltHome 'jolt-core\target\classes'
-if (Test-Path $joltClasses) {
-    $jolt = $joltClasses
-} else {
+if ($UseJar -or -not (Test-Path $joltClasses)) {
     $jolt = Resolve-Artifact 'io\github\jolt-community\jolt' 'jolt-community-core'
+} else {
+    $jolt = $joltClasses
 }
 
 $deps = @(
@@ -105,8 +111,19 @@ if (-not $Out) {
 }
 
 $sources = (Get-ChildItem $srcDir -Recurse -Filter *.java).FullName
+
+# javac and the generator both report through stderr, which PowerShell turns into error
+# records; with $ErrorActionPreference = 'Stop' that aborts the script before it can read
+# the exit code. Relax it around the two native calls and restore it afterwards.
+$ErrorActionPreference = 'Continue'
+
 & $javac -encoding UTF-8 -cp $classpath -d $classes $sources
-if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
+$javacExit = $LASTEXITCODE
+if ($javacExit -ne 0) { throw 'javac failed' }
 
 & $java -cp "$classes;$classpath" io.github.emmansun.golt.goldengen.GoldenGen $fixtures $Out
-if ($LASTEXITCODE -ne 0) { throw 'GoldenGen failed' }
+$generatorExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($generatorExit -ne 0) { throw 'GoldenGen failed' }
+
+Write-Host "wrote $Out"
