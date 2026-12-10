@@ -111,7 +111,7 @@ All 14 depend on the numeric type-tag model — see semantics S1 and S13. `Math.
 | Milestone | Exit criterion |
 | --- | --- |
 | P0 | `testdata/golden.jsonl` — 183 records over 141 fixtures, produced by the Java reference |
-| P1 | Go runner diffs golt output against `golden.jsonl`; report is machine-readable |
+| P1 | `cmd/goltdiff` reports pass / mismatch / unimplemented for every record, as JSON |
 | P2 | `shift` green on all 63 shiftr fixtures and the path-element unit tests |
 | P3 | `default` / `cardinality` / three modifier modes green (61 fixtures) |
 | P4 | All 11 operations and all 43 functions green |
