@@ -10,6 +10,7 @@ against prose.
 ## Prerequisites
 
 - JDK 21 or newer. JOLT is compiled for a recent JDK, so an older one cannot load it.
+- Maven 3.9 or newer: `pom.xml` is where this tool's dependency versions live.
 - A `jolt-community` checkout.
 - The dependencies in the local Maven repository: `jolt-community-core` (or its
   `target/classes`), Jackson, commons-lang3, jakarta.inject. Running `mvn install` in
@@ -21,11 +22,24 @@ against prose.
 ./generate.ps1 -JoltHome D:\github\jolt-community
 ```
 
-`-JavaHome` defaults to `JAVA_HOME`. `-Repository` defaults to `~/.m2/repository`.
-`-Out` defaults to `<repo root>/testdata/golden.jsonl`.
+`-JavaHome` defaults to `JAVA_HOME`. `-Out` defaults to `<repo root>/testdata/golden.jsonl`.
 
-The script prefers `<JoltHome>/jolt-core/target/classes` over an installed jar, so the
-corpus tracks the checkout you built rather than whichever version was published last.
+Dependency versions are declared in `pom.xml` beside the script and nowhere else: the
+script asks Maven for the classpath rather than picking the newest jar in the local
+repository. That is the difference between a corpus you can reproduce and one that
+quietly changes when the machine is upgraded.
+
+Maven can run the generator itself, which is the shortest path:
+
+```powershell
+mvn -q compile exec:java -Djolt.home=D:\github\jolt-community
+```
+
+The script prefers `<JoltHome>/jolt-core/target/classes` over the installed jar, so the
+corpus tracks the checkout you built rather than whichever version was published last;
+`-UseJar` selects the other path. All three — the checkout, the jar, and `mvn exec:java`
+— produce `testdata/golden.jsonl` byte for byte, which is how the corpus is checked
+before a commit.
 
 ## Record format
 

@@ -14,14 +14,15 @@
     (preferred, keeps the corpus in step with the checkout you built) or from a
     jolt-community-core jar already installed in the local Maven repository.
 
+    The versions of every dependency come from pom.xml beside this script, not from
+    whatever the local repository happens to hold, so that two machines generate the
+    same corpus. Maven is therefore required.
+
 .PARAMETER JoltHome
     Path to a jolt-community checkout, i.e. the directory containing jolt-core.
 
 .PARAMETER JavaHome
     JDK 21+ home directory. Defaults to JAVA_HOME.
-
-.PARAMETER Repository
-    Local Maven repository. Defaults to ~/.m2/repository.
 
 .PARAMETER Out
     Output file. Defaults to <repo root>/testdata/golden.jsonl.
@@ -37,38 +38,11 @@
 param(
     [Parameter(Mandatory = $true)][string] $JoltHome,
     [string] $JavaHome = $env:JAVA_HOME,
-    [string] $Repository = (Join-Path $env:USERPROFILE '.m2\repository'),
     [string] $Out,
     [switch] $UseJar
 )
 
 $ErrorActionPreference = 'Stop'
-
-function Resolve-Artifact {
-    param(
-        [Parameter(Mandatory = $true)][string] $GroupPath,
-        [Parameter(Mandatory = $true)][string] $ArtifactId
-    )
-    $dir = Join-Path $Repository (Join-Path $GroupPath $ArtifactId)
-    if (-not (Test-Path $dir)) {
-        throw "not found in the local Maven repository: $GroupPath/$ArtifactId. Build jolt-community first (mvn install)."
-    }
-    $versions = Get-ChildItem $dir -Directory | Where-Object { $_.Name -notmatch '^\.' }
-    if (-not $versions) {
-        throw "no versions under $dir. Build jolt-community first (mvn install)."
-    }
-    $picked = $versions |
-        Sort-Object -Property @{ Expression = { try { [version]$_.Name } catch { [version]'0.0' } } } -Descending |
-        Select-Object -First 1
-    $jar = Get-ChildItem $picked.FullName -Filter *.jar |
-        Where-Object { $_.Name -notmatch 'sources|javadoc' } |
-        Select-Object -First 1
-    if (-not $jar) {
-        throw "no jar under $($picked.FullName)"
-    }
-    Write-Verbose "using $($jar.Name)"
-    return $jar.FullName
-}
 
 if (-not $JavaHome) {
     throw 'set JAVA_HOME or pass -JavaHome; a JDK 21 or newer is required'
@@ -85,26 +59,38 @@ if (-not (Test-Path $fixtures)) {
 }
 
 $joltClasses = Join-Path $JoltHome 'jolt-core\target\classes'
-if ($UseJar -or -not (Test-Path $joltClasses)) {
-    $jolt = Resolve-Artifact 'io\github\jolt-community\jolt' 'jolt-community-core'
-} else {
-    $jolt = $joltClasses
-}
-
-$deps = @(
-    $jolt
-    (Resolve-Artifact 'com\fasterxml\jackson\core' 'jackson-databind')
-    (Resolve-Artifact 'com\fasterxml\jackson\core' 'jackson-core')
-    (Resolve-Artifact 'com\fasterxml\jackson\core' 'jackson-annotations')
-    (Resolve-Artifact 'org\apache\commons' 'commons-lang3')
-    (Resolve-Artifact 'jakarta\inject' 'jakarta.inject-api')
-)
-$classpath = $deps -join ';'
 
 $here = $PSScriptRoot
 $srcDir = Join-Path $here 'src\main\java'
 $classes = Join-Path $here 'target\classes'
 New-Item -ItemType Directory -Force -Path $classes | Out-Null
+$classpathFile = Join-Path $here 'target\classpath.txt'
+
+$mvn = Get-Command mvn.cmd -ErrorAction SilentlyContinue
+if (-not $mvn) { $mvn = Get-Command mvn -ErrorAction SilentlyContinue }
+if (-not $mvn) {
+    throw 'Maven 3.9 or newer is required: pom.xml is where the dependency versions live'
+}
+
+# Maven resolves the versions in pom.xml, so this classpath and a plain `mvn compile`
+# cannot drift apart. The generator is still compiled and run with javac/java, so that
+# -JavaHome decides the JDK rather than Maven's own guess.
+$previousJavaHome = $env:JAVA_HOME
+$env:JAVA_HOME = $JavaHome
+$ErrorActionPreference = 'Continue'
+& $mvn.Source -q -B -f (Join-Path $here 'pom.xml') -DincludeScope=runtime "-Dmdep.outputFile=$classpathFile" dependency:build-classpath
+$mvnExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+$env:JAVA_HOME = $previousJavaHome
+if ($mvnExit -ne 0) { throw 'mvn dependency:build-classpath failed' }
+
+$entries = @((Get-Content $classpathFile -Raw).Trim() -split ';' | Where-Object { $_ })
+if (-not $UseJar -and (Test-Path $joltClasses)) {
+    # The checkout wins over the installed jar, so the corpus tracks the code being
+    # ported rather than whichever build was published last.
+    $entries = @($joltClasses) + @($entries | Where-Object { $_ -notmatch 'jolt-community-core.*\.jar$' })
+}
+$classpath = $entries -join ';'
 
 if (-not $Out) {
     $Out = Join-Path (Resolve-Path (Join-Path $here '..\..')).Path 'testdata\golden.jsonl'

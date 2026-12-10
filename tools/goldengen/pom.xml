@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The generator's build, and the one place its dependency versions are written down.
+
+  The corpus is only reproducible if the versions that produced it are fixed, and a
+  script that scans ~/.m2 for the newest jar is not fixed: it silently changes what
+  the corpus means whenever anything else on the machine is upgraded. So the versions
+  live here, and generate.ps1 asks Maven for the classpath instead of guessing.
+
+  jolt-community-core is not on Maven Central; `mvn install` in the JOLT checkout puts
+  it in the local repository, which is the same prerequisite the script always had.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>io.github.emmansun.golt</groupId>
+    <artifactId>goldengen</artifactId>
+    <version>0.0.0</version>
+    <packaging>jar</packaging>
+    <name>golt golden generator</name>
+    <description>Runs JOLT's own fixtures through JOLT and records what came out.</description>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <!-- JOLT is compiled for Java 17, so the generator has to be at least that. -->
+        <maven.compiler.release>17</maven.compiler.release>
+
+        <!-- The versions jolt-community 1.0.0 builds against. -->
+        <jolt.version>1.0.0</jolt.version>
+        <jackson.version>2.20.0</jackson.version>
+        <commons-lang3.version>3.18.0</commons-lang3.version>
+        <jakarta-inject.version>2.0.1.MR</jakarta-inject.version>
+
+        <!--
+          Where the fixtures live and where the corpus goes, for `mvn exec:java`.
+          Run it as: mvn -q compile exec:java -Djolt.home=D:\github\jolt-community
+        -->
+        <jolt.home>${project.basedir}/../..</jolt.home>
+        <jolt.fixtures>${jolt.home}/jolt-core/src/test/resources/json</jolt.fixtures>
+        <golden.out>${project.basedir}/../../testdata/golden.jsonl</golden.out>
+    </properties>
+
+    <dependencies>
+        <!--
+          The reference implementation, from the local repository. A checkout with a
+          target/classes directory is preferred by generate.ps1; Maven cannot see that
+          directory, so this entry is the fallback.
+        -->
+        <dependency>
+            <groupId>io.github.jolt-community.jolt</groupId>
+            <artifactId>jolt-community-core</artifactId>
+            <version>${jolt.version}</version>
+        </dependency>
+
+        <!--
+          Jackson is what the generator uses to read fixtures and to write values in
+          JOLT's own rendering: a different minor version can render a number
+          differently, which is exactly what the corpus records. jackson-annotations
+          is left to databind: its own release numbering drifted from the other two
+          (2.20.0 there, 2.20 here), so pinning it by hand would pin it wrong.
+        -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>${jackson.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-core</artifactId>
+            <version>${jackson.version}</version>
+        </dependency>
+
+        <!-- Both are loaded by JOLT at runtime rather than only by its tests. -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-lang3</artifactId>
+            <version>${commons-lang3.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.inject</groupId>
+            <artifactId>jakarta.inject-api</artifactId>
+            <version>${jakarta-inject.version}</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.14.0</version>
+            </plugin>
+            <plugin>
+                <!-- generate.ps1 asks this plugin for the classpath. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.8.1</version>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.0.0</version>
+                <configuration>
+                    <mainClass>io.github.emmansun.golt.goldengen.GoldenGen</mainClass>
+                    <arguments>
+                        <argument>${jolt.fixtures}</argument>
+                        <argument>${golden.out}</argument>
+                    </arguments>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
