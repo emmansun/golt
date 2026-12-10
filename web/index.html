@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Try JOLT transformations in your browser. The engine is golt, a Go implementation, compiled to WebAssembly — the spec and the document never leave the page.">
+<title>golt · JOLT playground</title>
+<link rel="stylesheet" href="./style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232b6cb0'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' fill='white' text-anchor='middle'%3Eg%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="mark">golt</span>
+    <span class="sub">JOLT in Go</span>
+  </div>
+  <div class="controls">
+    <label class="field">
+      <span>Example</span>
+      <select id="example" aria-label="Load an example"></select>
+    </label>
+    <button id="run" class="primary" disabled title="Ctrl+Enter">Run <kbd>Ctrl</kbd><kbd>↵</kbd></button>
+    <button id="share" title="Put this spec and input in the address bar">Share link</button>
+    <button id="theme" title="Cycle colour scheme">Theme</button>
+  </div>
+</header>
+
+<p id="status" class="status" role="status" aria-live="polite">Loading the Go engine…</p>
+
+<main class="grid">
+  <section class="pane">
+    <header>
+      <h2>Spec</h2>
+      <span class="hint">a chainr: an array of operations</span>
+    </header>
+    <textarea id="spec" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="chainr spec"></textarea>
+    <p id="specNote" class="note" aria-live="polite"></p>
+  </section>
+
+  <section class="pane">
+    <header>
+      <h2>Input</h2>
+      <span class="hint">any JSON document</span>
+    </header>
+    <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="input document"></textarea>
+    <p id="inputNote" class="note" aria-live="polite"></p>
+  </section>
+
+  <section class="pane">
+    <header>
+      <h2>Output</h2>
+      <span class="hint"><button id="view" class="link" type="button">show raw</button></span>
+    </header>
+    <div id="output" class="output" aria-live="polite" tabindex="0"></div>
+    <p id="outputNote" class="note">Member order is the engine's. Switch to raw for the exact bytes, number literals included.</p>
+  </section>
+</main>
+
+<footer>
+  <p><strong>golt</strong> <span id="version">…</span> compiled to WebAssembly: the spec and the document never leave this tab, and no request is made with them.</p>
+  <p><a href="https://github.com/emmansun/golt">Source</a> · Apache-2.0 · a Go implementation of the behaviour documented in <a href="https://github.com/bazaarvoice/jolt">bazaarvoice/jolt</a></p>
+</footer>
+
+<script src="./wasm_exec.js"></script>
+<script src="./examples.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,255 @@
+// The examples are data, not code: the page sends the spec and input strings to
+// the Go engine untouched, so what ships here is exactly what the engine sees.
+// Every entry is exercised by a build script before deploy, because a playground
+// whose own examples do not run is worse than no playground.
+window.GOLT_EXAMPLES = [
+	{
+		group: "shift",
+		name: "Rename two fields",
+		note: "In a shift spec the left key is the input path and the right value is the output path. Writing them the other way round is the first mistake everyone makes.",
+		spec: `[
+  {
+    "operation": "shift",
+    "spec": {
+      "customer": { "name": "clientName" },
+      "order": { "amount": "total" }
+    }
+  }
+]`,
+		input: `{
+  "customer": { "name": "ACME" },
+  "order": { "amount": 42 }
+}`
+	},
+	{
+		group: "shift",
+		name: "Keep only what the spec names",
+		note: "A shift is a whitelist: anything the spec does not mention is dropped, which is how a document is trimmed before it leaves the service.",
+		spec: `[
+  {
+    "operation": "shift",
+    "spec": {
+      "id": "id",
+      "name": "name"
+    }
+  }
+]`,
+		input: `{
+  "id": 7,
+  "name": "ACME",
+  "secret": "do not ship this"
+}`
+	},
+	{
+		group: "shift",
+		name: "Pass a document through unchanged",
+		note: "The & on the right means the key that matched on the left, so a single wildcard copies a document while still going through the shift.",
+		spec: `[
+  {
+    "operation": "shift",
+    "spec": {
+      "*": "&"
+    }
+  }
+]`,
+		input: `{
+  "a": 1,
+  "b": { "c": 2 }
+}`
+	},
+	{
+		group: "default",
+		name: "Fill in missing values",
+		note: "default writes a value only where the document has none, so a field the caller supplied is never overwritten.",
+		spec: `[
+  {
+    "operation": "default",
+    "spec": {
+      "currency": "USD",
+      "status": "new"
+    }
+  }
+]`,
+		input: `{
+  "status": "accepted"
+}`
+	},
+	{
+		group: "default",
+		name: "Create a nested branch",
+		note: "A default can build a branch that does not exist yet, which is how optional sections of a message get their shape.",
+		spec: `[
+  {
+    "operation": "default",
+    "spec": {
+      "audit": { "source": "api", "version": 1 }
+    }
+  }
+]`,
+		input: `{
+  "id": 7
+}`
+	},
+	{
+		group: "remove",
+		name: "Drop a credential",
+		note: "An empty string on the right removes the key that matched. This is the usual last step before a document is logged or forwarded.",
+		spec: `[
+  {
+    "operation": "remove",
+    "spec": {
+      "password": ""
+    }
+  }
+]`,
+		input: `{
+  "user": "acme",
+  "password": "s3cret"
+}`
+	},
+	{
+		group: "remove",
+		name: "Drop a nested field",
+		note: "The path is written as nested objects, and the leaf carries the empty string.",
+		spec: `[
+  {
+    "operation": "remove",
+    "spec": {
+      "customer": { "token": "" }
+    }
+  }
+]`,
+		input: `{
+  "customer": { "name": "ACME", "token": "abc" }
+}`
+	},
+	{
+		group: "sort",
+		name: "Sort members alphabetically",
+		note: "Member order is part of the answer in JOLT, so a sort is a real transform rather than a formatting choice.",
+		spec: `[
+  {
+    "operation": "sort",
+    "spec": {}
+  }
+]`,
+		input: `{
+  "zebra": 1,
+  "apple": 2,
+  "mango": 3
+}`
+	},
+	{
+		group: "cardinality",
+		name: "Wrap a scalar in an array",
+		note: "MANY normalises a value that may be either a scalar or a list into a list, which spares the receiver a branch.",
+		spec: `[
+  {
+    "operation": "cardinality",
+    "spec": {
+      "tags": "MANY"
+    }
+  }
+]`,
+		input: `{
+  "tags": "urgent"
+}`
+	},
+	{
+		group: "cardinality",
+		name: "Unwrap a one-element array",
+		note: "ONE is the other direction: a list of one becomes the value itself.",
+		spec: `[
+  {
+    "operation": "cardinality",
+    "spec": {
+      "tag": "ONE"
+    }
+  }
+]`,
+		input: `{
+  "tag": ["urgent"]
+}`
+	},
+	{
+		group: "modify-overwrite-beta",
+		name: "Normalise a string",
+		note: "Functions are written with a leading =, and @(1,field) reads a field from one level up. The result replaces whatever was there.",
+		spec: `[
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "email": "=toLower(@(1,email))",
+      "name": "=trim(@(1,name))"
+    }
+  }
+]`,
+		input: `{
+  "email": "ACME@Example.COM",
+  "name": "  ACME  "
+}`
+	},
+	{
+		group: "modify-overwrite-beta",
+		name: "Join a list into one string",
+		note: "join takes the separator first and the list second, which is the shape most spec-driven string building ends up needing.",
+		spec: `[
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "label": "=join('-',@(1,parts))"
+    }
+  }
+]`,
+		input: `{
+  "parts": ["ACME", "2026", "07"]
+}`
+	},
+	{
+		group: "modify-default-beta",
+		name: "Compute only when absent",
+		note: "The default variant of modify leaves an existing value alone and only fills a gap, so a caller-supplied value always wins.",
+		spec: `[
+  {
+    "operation": "modify-default-beta",
+    "spec": {
+      "displayName": "=concat(@(1,first),' ',@(1,last))"
+    }
+  }
+]`,
+		input: `{
+  "first": "Ada",
+  "last": "Lovelace"
+}`
+	},
+	{
+		group: "chainr",
+		name: "Shift, then default, then modify",
+		note: "A chainr spec is an array: each step receives what the previous one produced, which is how a real conversion rule set is assembled.",
+		spec: `[
+  {
+    "operation": "shift",
+    "spec": {
+      "customer": { "name": "clientName" },
+      "order": { "amount": "total" }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "currency": "USD"
+    }
+  },
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "clientName": "=toUpper(@(1,clientName))"
+    }
+  }
+]`,
+		input: `{
+  "customer": { "name": "acme" },
+  "order": { "amount": 42 }
+}`
+	}
+];

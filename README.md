@@ -17,6 +17,9 @@ It targets drop-in compatibility with
 [JOLT Community Edition](https://github.com/jolt-community/jolt-community), so an existing
 JOLT chainr spec can be executed from Go without hand-converting it.
 
+Try it in the browser: **[playground](https://emmansun.github.io/golt/)** — the same library
+compiled to WebAssembly, so the spec and the document never leave the page.
+
 > **Unofficial.** golt is not affiliated with, endorsed by, or sponsored by Bazaarvoice, Inc.
 > or the Jolt Community project. The names "JOLT" and "Jolt" are used only to state which
 > specification dialect this project implements. See [NOTICE](NOTICE).
