@@ -17,7 +17,7 @@ JOLT chainr spec can be executed from Go without hand-converting it.
 ## Why
 
 JOLT is widely used to reshape JSON at the edge of systems that were never designed to know
-about each other — mapping carrier EDI-ish payloads, normalising document schemas, reshaping
+about each other — mapping partner-specific payloads, normalising document schemas, reshaping
 events before they hit a search index. Its specs are configuration, often written by people
 who are not programmers, and often maintained long after the code that originally consumed
 them is gone.
@@ -54,8 +54,7 @@ testability, not by feature count:
 - [ ] P4 — Remaining operations (`remove`, `sort`), remaining 33 functions
 - [ ] P5 — Compatibility hardening: JVM numeric semantics, regex dialect allow-list
 
-Design work is documented in the authoring project; the effort model puts the full-parity
-target at roughly 9,500–9,900 lines of Go.
+The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
 ## Design principles
 
