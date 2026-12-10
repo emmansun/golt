@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/emmansun/golt/internal/doc"
 )
 
 // Kind classifies a difference.
@@ -68,25 +70,27 @@ func Compare(want, got any) []Difference {
 
 func compare(path string, want, got any, out *[]Difference) {
 	switch w := want.(type) {
-	case map[string]any:
-		g, ok := got.(map[string]any)
+	case *doc.Object:
+		g, ok := got.(*doc.Object)
 		if !ok {
 			add(out, path, KindType, "object", typeName(got))
 			return
 		}
 		compareObjects(path, w, g, out)
-	case []any:
-		g, ok := got.([]any)
+	case *doc.Array:
+		g, ok := got.(*doc.Array)
 		if !ok {
 			add(out, path, KindType, "array", typeName(got))
 			return
 		}
-		if len(w) != len(g) {
-			add(out, path, KindLength, strconv.Itoa(len(w)), strconv.Itoa(len(g)))
+		if w.Len() != g.Len() {
+			add(out, path, KindLength, strconv.Itoa(w.Len()), strconv.Itoa(g.Len()))
 			return
 		}
-		for i := range w {
-			compare(element(path, i), w[i], g[i], out)
+		for i := 0; i < w.Len(); i++ {
+			elementWant, _ := w.At(i)
+			elementGot, _ := g.At(i)
+			compare(element(path, i), elementWant, elementGot, out)
 		}
 	case string:
 		g, ok := got.(string)
@@ -127,14 +131,14 @@ func compare(path string, want, got any, out *[]Difference) {
 	}
 }
 
-func compareObjects(path string, want, got map[string]any, out *[]Difference) {
-	keys := make([]string, 0, len(want)+len(got))
-	seen := make(map[string]struct{}, len(want))
-	for key := range want {
+func compareObjects(path string, want, got *doc.Object, out *[]Difference) {
+	seen := make(map[string]struct{}, want.Len())
+	keys := make([]string, 0, want.Len()+got.Len())
+	for _, key := range want.Keys() {
 		keys = append(keys, key)
 		seen[key] = struct{}{}
 	}
-	for key := range got {
+	for _, key := range got.Keys() {
 		if _, ok := seen[key]; !ok {
 			keys = append(keys, key)
 		}
@@ -142,8 +146,8 @@ func compareObjects(path string, want, got map[string]any, out *[]Difference) {
 	sort.Strings(keys)
 
 	for _, key := range keys {
-		w, inWant := want[key]
-		g, inGot := got[key]
+		w, inWant := want.Get(key)
+		g, inGot := got.Get(key)
 		switch {
 		case !inGot:
 			add(out, member(path, key), KindMissing, describe(w), "")
@@ -276,9 +280,9 @@ func typeName(v any) string {
 	switch v.(type) {
 	case nil:
 		return "null"
-	case map[string]any:
+	case *doc.Object:
 		return "object"
-	case []any:
+	case *doc.Array:
 		return "array"
 	case string:
 		return "string"

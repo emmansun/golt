@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/emmansun/golt/internal/doc"
 )
 
 // Failure is the error the reference implementation produced for a case that was
@@ -66,11 +68,11 @@ func (r *Record) ContextValue() (map[string]any, error) {
 	if err != nil || value == nil {
 		return nil, err
 	}
-	ctx, ok := value.(map[string]any)
+	ctx, ok := value.(*doc.Object)
 	if !ok {
 		return nil, fmt.Errorf("golden: %s: context is %T, not an object", r.ID, value)
 	}
-	return ctx, nil
+	return ctx.Map(), nil
 }
 
 // Decode turns raw JSON into the document shape the rest of the module uses:
@@ -79,10 +81,8 @@ func Decode(raw json.RawMessage) (any, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var value any
-	if err := dec.Decode(&value); err != nil {
+	value, err := doc.Decode(raw)
+	if err != nil {
 		return nil, fmt.Errorf("golden: %w", err)
 	}
 	return value, nil

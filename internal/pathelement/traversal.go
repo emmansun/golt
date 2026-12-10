@@ -1,0 +1,92 @@
+package pathelement
+
+import (
+	"strings"
+
+	"github.com/emmansun/golt/internal/doc"
+	"github.com/emmansun/golt/internal/traversr"
+)
+
+// Traversal is a parsed dot notation path: the elements that have to be evaluated,
+// and the tree walk they drive.
+//
+// The same parsed path is reused for every match, which is the point of parsing
+// it once: "Photos[&1].Url" is turned into steps and elements at spec build time,
+// and each match only has to resolve &1.
+type Traversal struct {
+	elements  []Evaluatable
+	canonical string
+	path      *traversr.Traversr
+}
+
+// NewTraversal parses dotNotation into a path walked with strategy.
+func NewTraversal(dotNotation string, strategy traversr.Strategy) (*Traversal, error) {
+	if (strings.Contains(dotNotation, "*") && !strings.Contains(dotNotation, "\\*")) ||
+		(strings.Contains(dotNotation, "$") && !strings.Contains(dotNotation, "\\$")) {
+		return nil, specError("DotNotation (write key) can not contain '*' or '$' : write key: " + dotNotation)
+	}
+	if strings.TrimSpace(dotNotation) == "" {
+		return nil, specError("dot notation path is empty")
+	}
+	parts, err := parseDotNotationRHS(dotNotation)
+	if err != nil {
+		return nil, err
+	}
+	elements := make([]Evaluatable, len(parts))
+	steps := make([]string, len(parts))
+	var canonical strings.Builder
+	for i, part := range parts {
+		element, ok := part.(Evaluatable)
+		if !ok {
+			return nil, specError("RHS key=" + part.RawKey() + " is not a valid RHS key.")
+		}
+		elements[i] = element
+		steps[i] = part.CanonicalForm()
+		if i > 0 {
+			canonical.WriteByte('.')
+		}
+		canonical.WriteString(part.CanonicalForm())
+	}
+	return &Traversal{
+		elements:  elements,
+		canonical: canonical.String(),
+		path:      traversr.New(steps, strategy),
+	}, nil
+}
+
+// CanonicalForm is the fully expanded path, used in the identity of a transpose
+// element.
+func (t *Traversal) CanonicalForm() string { return t.canonical }
+
+// Write stores data at the path, resolved against walked.
+//
+// A path that cannot be resolved is not written at all: the reference
+// implementation abandons it, because writing it would mean inventing a key.
+func (t *Traversal) Write(data any, out *doc.Object, walked *WalkedPath) {
+	keys, ok := t.evaluate(walked)
+	if !ok {
+		return
+	}
+	t.path.Set(out, keys, data)
+}
+
+// Read follows the path from tree, resolved against walked.
+func (t *Traversal) Read(tree any, walked *WalkedPath) (any, bool) {
+	keys, ok := t.evaluate(walked)
+	if !ok {
+		return nil, false
+	}
+	return t.path.Get(tree, keys)
+}
+
+func (t *Traversal) evaluate(walked *WalkedPath) ([]string, bool) {
+	keys := make([]string, len(t.elements))
+	for i, element := range t.elements {
+		value, ok := element.Evaluate(walked)
+		if !ok {
+			return nil, false
+		}
+		keys[i] = value
+	}
+	return keys, true
+}

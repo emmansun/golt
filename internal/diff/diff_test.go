@@ -4,14 +4,14 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/emmansun/golt/internal/doc"
 )
 
 func decode(t *testing.T, raw string) any {
 	t.Helper()
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.UseNumber()
-	var value any
-	if err := dec.Decode(&value); err != nil {
+	value, err := doc.Decode([]byte(raw))
+	if err != nil {
 		t.Fatalf("decoding %s: %v", raw, err)
 	}
 	return value

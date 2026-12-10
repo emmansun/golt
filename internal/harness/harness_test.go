@@ -77,7 +77,8 @@ func TestLostPrecisionIsCaught(t *testing.T) {
 			return nil, err
 		}
 		// Round the BigDecimal the way a double would.
-		value.(map[string]any)["data7"].(map[string]any)["bigIntMulBigDec"] = json.Number("1.5241578753238838E58")
+		data7, _ := value.(*golt.Object).Get("data7")
+		data7.(*golt.Object).Set("bigIntMulBigDec", json.Number("1.5241578753238838E58"))
 		return value, nil
 	}
 
@@ -100,7 +101,7 @@ func TestLostPrecisionIsCaught(t *testing.T) {
 func TestDifferencesAreTruncated(t *testing.T) {
 	record := record(t, `{"id":"a","op":"shift","fixture":"f","input":{},"spec":{},"expected":{"a":1,"b":2,"c":3}}`)
 	report := Run([]*golden.Record{record}, func(*golden.Record) (any, error) {
-		return map[string]any{}, nil
+		return golt.NewObject(), nil
 	}, Options{MaxDiffs: 2})
 
 	result := report.Results[0]
@@ -119,7 +120,7 @@ func TestFailures(t *testing.T) {
 
 	specFailure := func(*golden.Record) (any, error) { return nil, &golt.SpecError{Reason: "bad RHS"} }
 	transformFailure := func(*golden.Record) (any, error) { return nil, errors.New("boom") }
-	succeeds := func(*golden.Record) (any, error) { return map[string]any{}, nil }
+	succeeds := func(*golden.Record) (any, error) { return golt.NewObject(), nil }
 
 	tests := []struct {
 		name      string

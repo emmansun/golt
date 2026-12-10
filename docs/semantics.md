@@ -68,21 +68,33 @@ and list comparison order-sensitive. `reflect.DeepEqual` is not a substitute (it
 directly; already a `[]any` → append; already a scalar → replace with `[]any{old, new}`.
 
 **golt:** identical three-state rule in the final step of the write path. Order of the
-resulting array is observable, so it must not be produced by map iteration.
+resulting array is observable, so it must not be produced by map iteration. Arrays are
+`*doc.Array`, a pointer, because appending to a `[]any` field would replace the header the
+parent container holds.
 
-- [ ] S4 open
+- [x] S4 implemented (`internal/traversr`, `internal/doc`)
 
 ### S5. Literal children win; computed children do not retry
 
 **Java:** `ExecutionStrategy.applyKeyToLiteralAndComputed` applies the literal match and stops;
 only when no literal matched does it walk the sorted computed list, breaking on the first
-success. `CONFLICT` (used by `modify-define` over array indices) never backtracks.
+success. This is the `CONFLICT` strategy, which both Shiftr (when a literal could be
+shadowed) and `modify-define` over array indices select, and it never backtracks.
 
 **golt:** same short-circuit. Sorted computed list uses `ComputedKeysComparator`: type order
-`Array(1) < StarRegex(2) < StarDouble(3) < StarSingle(4) < StarAll(5)`, then canonical-form
-length descending, then lexical.
+comes from the order map of the spec that uses it — Shiftr ranks `Amp(1) < StarRegex(2) <
+StarDouble(3) < StarSingle(4) < StarAll(5)`, Modifier puts `Array` first and shifts the rest
+down by one — then canonical-form length descending, then lexical. Ties keep spec order
+(`sort.SliceStable`), because Java's `List.sort` is stable.
 
-- [ ] S5 open
+`ShiftrCompositeSpec.determineExecutionStrategy` returns `CONFLICT` — not merely
+"literals with computed" — as soon as a computed child is not a star, or a star's
+`stringMatch` accepts one of the literal keys. golt keeps that distinction as a separate
+strategy because it changes the loop shape: `CONFLICT` tries the literal first per input
+key and stops there, the with-computed variant runs the literal pass and then the computed
+pass over the whole input.
+
+- [x] S5 implemented (`internal/shift/strategy.go`)
 
 ### S6. Three-state optional: absent vs present-but-nil
 
@@ -101,9 +113,16 @@ length descending, then lexical.
 nulls that golt itself inserted are distinguishable from nulls that were always there.
 `MatchedElement.hashCount` is mutable: `[#n]` reads the cumulative match count of an ancestor.
 
-**golt:** both fields on the matched element, mutated in the same order as Java.
+**golt:** both fields on the matched element, mutated in the same order as Java. Two
+consequences of the same code are worth writing down: a matched element created for a star
+or array element also carries the parent's `origSize`, and the only elements that create an
+`ArrayMatchedElement` are those two. Since the root of a walk is a plain `MatchedElement`,
+no `ArrayMatchedElement` is ever reachable, so an array key such as `[0]` on the left-hand
+side of a shift spec never matches anything. golt reproduces that — `array.Match` returns
+nil and says why — rather than fixing a case no spec can depend on and every future test
+would have to be reconciled with.
 
-- [ ] S7 open
+- [x] S7 implemented (`internal/pathelement`, `internal/shift`)
 
 ### S8. Two different unescape functions
 
@@ -114,7 +133,7 @@ simple keys and wrong output for every key containing a backslash.
 
 **golt:** two functions with the same split of responsibility.
 
-- [ ] S8 open
+- [x] S8 implemented (`internal/pathelement/parse.go`)
 
 ### S9. Exception boundaries
 
@@ -126,9 +145,11 @@ catch, so the whole function yields empty rather than applying a partial value.
 
 **golt:** identical split — errors returned during construction, errors tolerated at transform
 time, with the same granularity. Swallowing more than Java does hides real bugs; swallowing
-less changes output.
+less changes output. Construction-time rejection is in place for `shift`; nothing yet needs
+the transform-time half, so it is not written.
 
-- [ ] S9 open
+- [~] S9 first half: `shift` rejects at construction; no operation has a path that has to
+tolerate an error mid-transform yet
 
 ---
 
@@ -172,10 +193,11 @@ construction. Documented as not supported in README.
 `ExecutionStrategy.ALL_LITERALS` applies *every* literal child, including ones whose key is
 absent — so iteration order affects output when literals interact.
 
-**golt:** every ordering-bearing container is an explicit slice of `{key string, spec Spec}`.
-Grep-able rule: no `for k := range` over a spec container.
+**golt:** every ordering-bearing container is an explicit slice of `{key string, spec Spec}`, and
+a document object keeps its member order in a `keys` slice next to its value map (S15).
+Grep-able rule: no `for k := range` over a spec container or over an object's values.
 
-- [ ] S12 open
+- [x] S12 implemented (`internal/doc`, `internal/shift`)
 
 ### S13. `BigDecimal` has two incompatible construction paths in JOLT
 
@@ -194,7 +216,34 @@ up to 1 ulp on the same input and must not be unified.
 
 **golt:** reproduce, with a test, and note it as intentional in the function's doc comment.
 
-- [ ] S14 open
+- [x] S14 implemented (`internal/pathelement/transpose.go`)
+
+### S15. Object member order is part of the output contract
+
+**Java:** documents are `LinkedHashMap`, so an input object's members keep their document
+order, and a wildcard that turns an object into an array produces that order. `set` on an
+existing key keeps its position; a new key is appended. Reordering members is therefore not
+a cosmetic difference — it is a different output.
+
+**golt:** `doc.Object` holds `values map[string]any` plus `keys []string`; `Set` keeps the
+position of an existing key, `Delete` removes it from the slice, and `MarshalJSON` writes in
+`keys` order. Decoding goes through `json.Decoder` token by token for the same reason: a
+`map[string]any` would lose the order before the transform ever sees it.
+
+- [x] S15 implemented (`internal/doc`)
+
+### S16. `&x` is two path elements, not one
+
+**Java:** `AmpPathElement.findEndOfReference` stops at the first character that is not a
+digit, `,`, `(` or `)`, and returns `0` when that character is the one right after `&`. So
+`&x` parses as the reference `&(0,0)` followed by the literal text `x` — it is accepted, it
+canonicalises to `&(0,0)x`, and it means "the matched key, then the character x". `&()` and
+`&(1,2,3)` are the ones that throw.
+
+**golt:** the same split, kept deliberately. A port that treats `&` followed by a
+non-reference as a single malformed element rejects specs the reference implementation runs.
+
+- [x] S16 implemented and pinned by a parse test (`internal/pathelement`)
 
 ---
 

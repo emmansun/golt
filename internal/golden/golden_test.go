@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/emmansun/golt/internal/doc"
 )
 
 // corpusPath is the committed corpus, relative to this package.
@@ -49,7 +51,7 @@ func TestLoadDecodesNumbersWithoutRounding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := input.(map[string]any)["n"]; got != json.Number("123456789012345678901234567890") {
+	if got, _ := input.(*doc.Object).Get("n"); got != json.Number("123456789012345678901234567890") {
 		t.Errorf("input number = %#v, want the literal as a json.Number", got)
 	}
 
@@ -57,7 +59,7 @@ func TestLoadDecodesNumbersWithoutRounding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := want.(map[string]any)["n"]; got != json.Number("1.52415787532388368861454036885992987901082152E+58") {
+	if got, _ := want.(*doc.Object).Get("n"); got != json.Number("1.52415787532388368861454036885992987901082152E+58") {
 		t.Errorf("expected number = %#v, want the literal as a json.Number", got)
 	}
 }
@@ -71,13 +73,13 @@ func TestEachDecodeIsIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.(map[string]any)["n"] = "mutated"
+	first.(*doc.Object).Set("n", "mutated")
 
 	second, err := record.InputValue()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := second.(map[string]any)["n"]; got != json.Number("1") {
+	if got, _ := second.(*doc.Object).Get("n"); got != json.Number("1") {
 		t.Errorf("second decode = %#v, want a fresh copy", got)
 	}
 }
@@ -228,12 +230,13 @@ func writeCorpus(t *testing.T, lines ...string) string {
 func numberLiterals(value any) []string {
 	var out []string
 	switch typed := value.(type) {
-	case map[string]any:
-		for _, child := range typed {
+	case *doc.Object:
+		for _, key := range typed.Keys() {
+			child, _ := typed.Get(key)
 			out = append(out, numberLiterals(child)...)
 		}
-	case []any:
-		for _, child := range typed {
+	case *doc.Array:
+		for _, child := range typed.Items() {
 			out = append(out, numberLiterals(child)...)
 		}
 	case json.Number:

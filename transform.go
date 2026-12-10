@@ -2,11 +2,12 @@
 //
 // # Documents
 //
-// A document is the shape encoding/json produces with UseNumber enabled: objects
-// are map[string]any, arrays are []any, and scalars are string, bool, nil or
-// json.Number. Numbers have to stay json.Number. The literal text is part of the
-// contract: the reference implementation writes 2 for an Integer and 2.0 for a
-// Double, and a float64 cannot carry that distinction.
+// A document is a tree of *Object, *Array, string, bool, nil and json.Number.
+// Neither objects nor arrays are the Go built-ins, for two reasons: JOLT keeps
+// the order of the members of an object, and it grows arrays in place. Numbers
+// are json.Number because the literal text is part of the contract: the
+// reference implementation writes 2 for an Integer and 2.0 for a Double, and a
+// float64 cannot carry that distinction. Decode turns JSON into this shape.
 //
 // # Specs
 //

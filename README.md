@@ -1,8 +1,9 @@
 # golt
 
-**Status: pre-alpha. Nothing works yet.** There is no transform implementation in this
-repository, no tagged release, and no compatibility guarantee. The public API and the
-package layout will change without notice until `v0.1.0`.
+**Status: pre-alpha. One operation works.** `shift` is implemented and green on every
+shiftr fixture in the differential corpus; the other ten operations are not built yet.
+There is no tagged release and no compatibility guarantee. The public API and the package
+layout will change without notice until `v0.1.0`.
 
 `golt` is a Go implementation of [JOLT](https://github.com/bazaarvoice/jolt) — spec-driven
 JSON-to-JSON transformation, where the transformation rules are themselves a JSON document.
@@ -49,7 +50,7 @@ testability, not by feature count:
 
 - [x] P0 — Java golden generator: 183 records over 141 fixtures, committed as `testdata/golden.jsonl`
 - [x] P1 — Go differential runner (`cmd/goltdiff`): diffs golt against the corpus, writes a JSON report
-- [ ] P2 — Core: dot-notation parser, path elements, `TraversalStep` chain, `shift`
+- [x] P2 — Core: dot-notation parser, 11 path elements, `TraversalStep` chain, `shift` (63/63 fixtures green)
 - [ ] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`
 - [ ] P4 — Remaining operations (`remove`, `sort`), remaining 33 functions
 - [ ] P5 — Compatibility hardening: JVM numeric semantics, regex dialect allow-list
@@ -59,10 +60,10 @@ assertions, Java API helpers, and two negative cases — are enumerated in
 [tools/goldengen/README.md](tools/goldengen/README.md#what-is-not-covered); widening the
 rejection coverage is the next piece of work.
 
-P1 is the measuring instrument, not a result. Every record is currently reported
-unimplemented because no operation is built yet; [docs/runner.md](docs/runner.md) describes
-the comparison rules and the report format. That unimplemented count is the coverage figure,
-and it is the number that has to fall.
+P1 is the measuring instrument, not a result. Of the 183 records, 63 pass and 120 are
+still reported unimplemented because the operation they exercise is not built yet;
+[docs/runner.md](docs/runner.md) describes the comparison rules and the report format.
+That unimplemented count is the coverage figure, and it is the number that has to fall.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
@@ -80,21 +81,41 @@ The effort model for the full-parity target is roughly 9,500 to 9,900 lines of G
 
 ## Usage
 
-Not implemented yet. The intended shape, subject to change:
+`shift` is the only operation compiled into `StandardRegistry` so far:
 
 ```go
-spec, err := os.ReadFile("chainr.json")
+raw, err := os.ReadFile("spec.json")
 if err != nil {
-    return err
+	return err
 }
 
-c, err := chainr.New(spec)          // spec compiled once, reused across requests
+spec, err := golt.Decode(raw)        // *golt.Object: member order is kept
 if err != nil {
-    return err                        // SpecError: malformed spec, unknown operation
+	return err
 }
 
-out, err := c.Transform(input)      // input is any JSON-shaped value
+shift, err := golt.StandardRegistry().New("shift", spec)
+if err != nil {
+	return err                       // *golt.SpecError: malformed spec
+}
+
+document, err := golt.Decode(input)  // any JSON-shaped input
+if err != nil {
+	return err
+}
+
+out, err := shift.Transform(document, nil)  // *golt.Object, *golt.Array, json.Number
+if err != nil {
+	return err
+}
+
+return json.Marshal(out)
 ```
+
+A compiled `Transform` is reused across documents and is not safe for concurrent use,
+because a transform writes its output into the containers it is handed. Documents are
+`*golt.Object` / `*golt.Array` rather than `map[string]any` / `[]any`: JOLT keeps object
+member order and grows arrays in place, so neither Go built-in can carry the contract.
 
 ## Requirements
 

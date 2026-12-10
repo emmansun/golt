@@ -32,9 +32,10 @@ func NewRegistry() *Registry {
 }
 
 // StandardRegistry returns a registry holding every operation this package
-// implements. It is empty so far; operations are added here as they land.
+// implements.
 func StandardRegistry() *Registry {
 	reg := NewRegistry()
+	reg.Register("shift", newShift)
 	return reg
 }
 

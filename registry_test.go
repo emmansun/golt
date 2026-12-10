@@ -3,6 +3,7 @@ package golt
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -108,8 +109,15 @@ func TestRegistryOpsAreSorted(t *testing.T) {
 	}
 }
 
-func TestStandardRegistryIsEmptyForNow(t *testing.T) {
-	if ops := StandardRegistry().Ops(); len(ops) != 0 {
-		t.Fatalf("Operations are registered as they land, but found %v", ops)
+// TestStandardRegistryHoldsWhatIsImplemented keeps the standard registry honest
+// in both directions: an operation that has landed has to be reachable, and one
+// that has not must not appear to be.
+func TestStandardRegistryHoldsWhatIsImplemented(t *testing.T) {
+	ops := StandardRegistry().Ops()
+	if !slices.Contains(ops, "shift") {
+		t.Fatalf("Ops() = %v, want it to hold shift", ops)
+	}
+	if slices.Contains(ops, "chainr") {
+		t.Fatalf("Ops() = %v, want it to hold nothing that is not implemented yet", ops)
 	}
 }
