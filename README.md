@@ -4,12 +4,12 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Status: pre-alpha. Every operation works.** All 11 spec aliases — `shift`, `default`,
+**Status: release candidate for `v0.1.0`.** All 11 spec aliases — `shift`, `default`,
 `remove`, `sort`, `cardinality` and the six `modify-*` names — plus the `chainr` that runs
 them in sequence are implemented, and the differential corpus is green in full: 183 of its
-183 records, none unimplemented. There is no tagged release and no compatibility
-guarantee. The public API and the package layout will change without notice until
-`v0.1.0`.
+183 records, none unimplemented. The tag freezes the exported names listed under
+[Versioning](#versioning); what is still missing is listed in
+[docs/status.md](docs/status.md) rather than left to be discovered.
 
 `golt` is a Go implementation of [JOLT](https://github.com/bazaarvoice/jolt) — spec-driven
 JSON-to-JSON transformation, where the transformation rules are themselves a JSON document.
@@ -149,11 +149,27 @@ before the call keeps the bindings it was built with.
 
 Go 1.26 or later. No cgo.
 
+## Versioning
+
+`v0.1.0` is the first tag, so it is also the first promise. It is deliberately narrow.
+
+- The exported names of the root package — `Decode`, `NewObject`, `NewArray`, `Object`,
+  `Array`, `Transform`, `Context`, `SpecError`, `Factory`, `Registry`, `NewRegistry`,
+  `StandardRegistry`, `ErrUnknownOp`, `ChainrOp`, `RegisterFunction` and `Function` — do not
+  change within `0.x`. One may be added in a minor release; one may be removed or renamed
+  only by raising the minor version.
+- `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
+  writes.
+- Behaviour is promised by [docs/semantics.md](docs/semantics.md). Its deviation list may
+  shrink; widening one is a breaking change and needs a minor version.
+- A spec the reference implementation accepts will not start failing at spec-construction
+  time in a patch release.
+
 ## Contributing
 
-Outside contributions are welcome once `v0.1.0` exists. Until then the fastest way to help is
-an issue containing a JOLT spec plus input/output that golt gets wrong — a failing case is
-worth more than a patch, because it becomes a permanent differential test.
+The most useful thing to send is an issue containing a JOLT spec plus the input and output
+golt gets wrong — a failing case is worth more than a patch, because it becomes a permanent
+differential test.
 
 ## License
 

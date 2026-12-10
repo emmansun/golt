@@ -15,9 +15,13 @@ from JOLT (https://github.com/bazaarvoice/jolt).
 Both are licensed under the Apache License, Version 2.0. The full license text
 is in the LICENSE file distributed with this product.
 
-Individual Go source files that are ports of JOLT Java sources retain the
-original copyright notice in their file header, followed by a line indicating
-the port. New files authored for golt carry only the golt copyright.
+golt is a reimplementation rather than a copy: a package restates the JOLT
+behaviour it follows in Go, and the correspondence is recorded where a reader
+needs it — the "Java size" column of docs/status.md names, package by package,
+the JOLT source each one follows. Individual source files carry no separate
+JOLT notice for that reason; the attribution above applies to the work as a
+whole, and it travels with the LICENSE file in every distribution, as Apache
+License 2.0, Section 4 requires of a derived work.
 
 ================================================================================
 Trademarks
