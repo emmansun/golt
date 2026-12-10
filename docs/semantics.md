@@ -263,6 +263,22 @@ non-reference as a single malformed element rejects specs the reference implemen
 
 - [x] S16 implemented and pinned by a parse test (`internal/pathelement`)
 
+### S17. Cardinality writes only into objects
+
+**Java:** `CardinalityLeafSpec.performCardinalityAdjustment` takes the parent container as a
+`Map`, and the cast happens before the relationship is looked at. A leaf that matches inside a
+list therefore throws `ClassCastException` whether or not it would have written anything:
+`{"payload":{"*":"ONE"}}` over `{"payload":[1,2]}` fails even though `ONE` leaves a scalar
+alone. The same cast is a legal no-op at the root, where the parent is `null`; there the
+failure, if any, arrives later as a `NullPointerException` when a value has to be written.
+
+**golt:** the same boundary, expressed as an error: `checkContainer` rejects any container that
+is neither `nil` nor `*doc.Object`, before the adjustment is worked out. Rewriting the element
+in place instead would be an improvement on the reference implementation — and an improvement
+here means a document a JOLT user cannot migrate.
+
+- [x] S17 implemented and pinned by a test (`internal/cardinality`)
+
 ---
 
 ## Notes on what is *not* in this contract

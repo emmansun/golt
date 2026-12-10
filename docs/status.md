@@ -25,7 +25,7 @@ records; the 19 that remain belong to `remove`, `sort` and `chainr`.
 | `modify-define` | Modifier.Definr | `[x]` | Same type, different alias |
 | `remove` | Removr | `[ ]` | Array indices must be deleted high-to-low (11 fixtures) |
 | `sort` | Sortr | `[ ]` | No spec; `~`-prefixed keys sort first (2 fixtures) |
-| `cardinality` | CardinalityTransform | `[x]` | ONE/MANY truth table (9 fixtures) |
+| `cardinality` | CardinalityTransform | `[x]` | ONE/MANY truth table (9 fixtures); a leaf that matches inside a list fails, as in the reference (S17) |
 
 ## Path elements
 

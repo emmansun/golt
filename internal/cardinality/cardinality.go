@@ -296,6 +296,15 @@ func (l *leaf) apply(inputKey string, input any, walked *pathelement.WalkedPath,
 // caller needs to know, because a composite with an "@" child keeps walking the
 // replacement rather than the value it came in with.
 func (l *leaf) adjustToParent(inputKey string, input any, thisLevel *pathelement.MatchedElement, walked *pathelement.WalkedPath, parent any) (any, error) {
+	// The container is checked before the adjustment is worked out, because the
+	// reference implementation hands it to the leaf as a Map and fails the cast
+	// there. A leaf that matches inside a list therefore fails even when it
+	// would have written nothing; accepting that document would be a way of
+	// being more tolerant than the implementation golt is measured against.
+	if err := checkContainer(inputKey, parent); err != nil {
+		return nil, err
+	}
+
 	// The level is on the walked path while the adjustment happens, the same way
 	// shift keeps the level it is writing, so that nothing downstream sees a
 	// level that was never completed.
@@ -334,6 +343,21 @@ func (l *leaf) makeOne(inputKey string, input any, parent any) (any, error) {
 		first, _ = array.At(0)
 	}
 	return first, replace(inputKey, parent, first)
+}
+
+// checkContainer reports why parent cannot be written to, and nil when it can.
+//
+// A nil parent is the root of the walk: the reference implementation passes
+// null there, which casts cleanly, and any failure comes later when there is a
+// value to write. Anything that is not an object has no key to write to, which
+// is why the reference implementation crashes on a list rather than adjusting
+// the element in place.
+func checkContainer(inputKey string, parent any) error {
+	switch parent.(type) {
+	case nil, *doc.Object:
+		return nil
+	}
+	return fmt.Errorf("cardinality: cannot adjust %q, its container is %T and not an object", inputKey, parent)
 }
 
 // replace writes value back into the container the key came from.
