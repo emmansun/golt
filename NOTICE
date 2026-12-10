@@ -1,0 +1,32 @@
+golt
+Copyright 2026 The golt Authors
+
+================================================================================
+Attribution
+================================================================================
+
+This product includes software derived from JOLT Community Edition
+(https://github.com/jolt-community/jolt-community), which is itself derived
+from JOLT (https://github.com/bazaarvoice/jolt).
+
+    Copyright 2013-2023 Bazaarvoice, Inc.
+    Copyright 2025 Jolt Community
+
+Both are licensed under the Apache License, Version 2.0. The full license text
+is in the LICENSE file distributed with this product.
+
+Individual Go source files that are ports of JOLT Java sources retain the
+original copyright notice in their file header, followed by a line indicating
+the port. New files authored for golt carry only the golt copyright.
+
+================================================================================
+Trademarks
+================================================================================
+
+Apache License 2.0, Section 6 does not grant trademark rights. golt is an
+independent, unofficial reimplementation in Go. It is not affiliated with,
+endorsed by, or sponsored by Bazaarvoice, Inc. or the Jolt Community project.
+
+The names "JOLT" and "Jolt" are used solely to identify the compatibility target
+of this software (i.e. to state which specification dialect golt implements).
+No JOLT logo, icon, or other project branding is used or implied.

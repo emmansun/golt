@@ -1,0 +1,105 @@
+# golt
+
+**Status: pre-alpha. Nothing works yet.** There is no transform implementation in this
+repository, no tagged release, and no compatibility guarantee. The public API and the
+package layout will change without notice until `v0.1.0`.
+
+`golt` is a Go implementation of [JOLT](https://github.com/bazaarvoice/jolt) — spec-driven
+JSON-to-JSON transformation, where the transformation rules are themselves a JSON document.
+It targets drop-in compatibility with
+[JOLT Community Edition](https://github.com/jolt-community/jolt-community), so an existing
+JOLT chainr spec can be executed from Go without hand-converting it.
+
+> **Unofficial.** golt is not affiliated with, endorsed by, or sponsored by Bazaarvoice, Inc.
+> or the Jolt Community project. The names "JOLT" and "Jolt" are used only to state which
+> specification dialect this project implements. See [NOTICE](NOTICE).
+
+## Why
+
+JOLT is widely used to reshape JSON at the edge of systems that were never designed to know
+about each other — mapping carrier EDI-ish payloads, normalising document schemas, reshaping
+events before they hit a search index. Its specs are configuration, often written by people
+who are not programmers, and often maintained long after the code that originally consumed
+them is gone.
+
+Rewriting the surrounding service in Go currently means one of three bad options: keep a JVM
+sidecar, maintain a second parallel rule set, or discover that the Go replacement silently
+diverges on the edge cases the original handled. golt exists to remove that last risk, by
+making "does the Go port produce the same document" a testable question instead of a hope.
+
+## Compatibility contract
+
+This is what golt promises, and what it explicitly does not. The detailed, testable form of
+this contract lives in [docs/semantics.md](docs/semantics.md).
+
+| Level | Meaning |
+| --- | --- |
+| **Guaranteed** | Given the same spec and the same input document, golt produces the same JSON *structure* (same keys, same array order, same nesting) as JOLT Community Edition. Every guarantee here is backed by a differential test against the Java implementation. |
+| **Best effort** | Number-to-text rendering, `java.util.regex` dialect coverage, and JVM-specific numeric type dispatch. golt reproduces the JVM behaviour by default, but the residual deviation list is finite, published, and will never silently change. |
+| **Not supported** | The `"operation": "some.pkg.CustomTransform"` reflective loading path. Go has no equivalent of loading an arbitrary class by fully-qualified name. Custom operations are registered explicitly instead. |
+
+Two things golt will never do: invent DSL extensions that JOLT does not have, and silently
+accept a spec that JOLT would reject.
+
+## Status
+
+See [docs/status.md](docs/status.md) for the full capability matrix (11 operations,
+43 built-in functions, 11 path element types). Construction order is driven by
+testability, not by feature count:
+
+- [ ] P0 — Java golden generator: run JOLT's own 164 fixtures + 168 unit tests, emit `golden.jsonl`
+- [ ] P1 — Go differential runner: compare golt output against `golden.jsonl`
+- [ ] P2 — Core: dot-notation parser, path elements, `TraversalStep` chain, `shift`
+- [ ] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`
+- [ ] P4 — Remaining operations (`remove`, `sort`), remaining 33 functions
+- [ ] P5 — Compatibility hardening: JVM numeric semantics, regex dialect allow-list
+
+Design work is documented in the authoring project; the effort model puts the full-parity
+target at roughly 9,500–9,900 lines of Go.
+
+## Design principles
+
+1. **Semantics before performance.** A fast wrong answer is worse than a slow right one.
+   Optimisation happens only after the differential suite is green.
+2. **Every behaviour has a Java counterpart test.** If a behaviour cannot be pinned to a
+   fixture or a unit test from the Java project, it is a design decision that must be
+   written down in [docs/semantics.md](docs/semantics.md) before it is coded.
+3. **No silent fallbacks.** Unsupported syntax fails at spec-construction time, not at
+   transform time on production data.
+4. **Explicit iteration order.** Go map iteration is randomised; every internal container
+   that carries ordering semantics uses an explicit slice.
+
+## Usage
+
+Not implemented yet. The intended shape, subject to change:
+
+```go
+spec, err := os.ReadFile("chainr.json")
+if err != nil {
+    return err
+}
+
+c, err := chainr.New(spec)          // spec compiled once, reused across requests
+if err != nil {
+    return err                        // SpecError: malformed spec, unknown operation
+}
+
+out, err := c.Transform(input)      // input is any JSON-shaped value
+```
+
+## Requirements
+
+Go 1.24 or later. No cgo.
+
+## Contributing
+
+Outside contributions are welcome once `v0.1.0` exists. Until then the fastest way to help is
+an issue containing a JOLT spec plus input/output that golt gets wrong — a failing case is
+worth more than a patch, because it becomes a permanent differential test.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+golt is a derivative work of JOLT and JOLT Community Edition, both Apache-2.0:
+Copyright 2013-2023 Bazaarvoice, Inc., Copyright 2025 Jolt Community.

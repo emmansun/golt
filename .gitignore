@@ -1,0 +1,25 @@
+# Build output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Test artifacts
+/testdata/out/
+coverage.txt
+coverage.html
+
+# Generator output (see docs/semantics.md S2)
+/golden/*.jsonl
+/golden/*.actual.json
+
+# Editors
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local-only workspace files
+go.work
+go.work.sum
