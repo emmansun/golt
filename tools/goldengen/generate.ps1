@@ -1,13 +1,14 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Regenerates testdata/golden.jsonl from a JOLT checkout.
+    Regenerates testdata/golden.jsonl or testdata/functions.jsonl from JOLT itself.
 
 .DESCRIPTION
-    Compiles GoldenGen.java against the reference JOLT implementation and runs it
-    over JOLT's own test fixtures. The result is committed, so that consumers of
-    this repository never need a JVM; this script exists only to refresh it when
-    JOLT changes or when the generator itself is extended.
+    Compiles the generators against the reference JOLT implementation and runs one
+    of them: GoldenGen walks JOLT's own test fixtures, and FunctionGen calls the
+    stock functions over a typed matrix of arguments. Either result is committed,
+    so that consumers of this repository never need a JVM; this script exists only
+    to refresh them when JOLT changes or when a generator is extended.
 
     JOLT is compiled for a recent JDK, so a JDK 21 or newer is required. The
     transformers themselves come either from <JoltHome>/jolt-core/target/classes
@@ -20,26 +21,36 @@
 
 .PARAMETER JoltHome
     Path to a jolt-community checkout, i.e. the directory containing jolt-core.
+    Required for -Corpus golden, which reads JOLT's fixtures; optional for
+    -Corpus functions, which only needs the classes or the jar.
 
 .PARAMETER JavaHome
     JDK 21+ home directory. Defaults to JAVA_HOME.
 
 .PARAMETER Out
-    Output file. Defaults to <repo root>/testdata/golden.jsonl.
+    Output file. Defaults to <repo root>/testdata/golden.jsonl, or functions.jsonl
+    when -Corpus functions is selected.
 
 .PARAMETER UseJar
     Use the installed jolt-community-core jar even when the checkout has target/classes.
     Generating both ways and comparing the output is how the corpus is checked for
     reproducibility.
 
+.PARAMETER Corpus
+    Which corpus to generate: golden (the default) or functions.
+
 .EXAMPLE
     ./generate.ps1 -JoltHome D:\github\jolt-community
+
+.EXAMPLE
+    ./generate.ps1 -Corpus functions -JoltHome D:\github\jolt-community
 #>
 param(
-    [Parameter(Mandatory = $true)][string] $JoltHome,
+    [string] $JoltHome,
     [string] $JavaHome = $env:JAVA_HOME,
     [string] $Out,
-    [switch] $UseJar
+    [switch] $UseJar,
+    [ValidateSet('golden', 'functions')][string] $Corpus = 'golden'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,12 +64,18 @@ foreach ($exe in @($javac, $java)) {
     if (-not (Test-Path $exe)) { throw "not a JDK: $exe" }
 }
 
-$fixtures = Join-Path $JoltHome 'jolt-core\src\test\resources\json'
-if (-not (Test-Path $fixtures)) {
-    throw "no JOLT fixtures under $fixtures; is -JoltHome pointing at a jolt-community checkout?"
+$fixtures = $null
+if ($Corpus -eq 'golden') {
+    if (-not $JoltHome) {
+        throw 'set -JoltHome to a jolt-community checkout; the document corpus is JOLT''s own fixtures'
+    }
+    $fixtures = Join-Path $JoltHome 'jolt-core\src\test\resources\json'
+    if (-not (Test-Path $fixtures)) {
+        throw "no JOLT fixtures under $fixtures; is -JoltHome pointing at a jolt-community checkout?"
+    }
 }
 
-$joltClasses = Join-Path $JoltHome 'jolt-core\target\classes'
+$joltClasses = if ($JoltHome) { Join-Path $JoltHome 'jolt-core\target\classes' } else { $null }
 
 $here = $PSScriptRoot
 $srcDir = Join-Path $here 'src\main\java'
@@ -85,7 +102,7 @@ $env:JAVA_HOME = $previousJavaHome
 if ($mvnExit -ne 0) { throw 'mvn dependency:build-classpath failed' }
 
 $entries = @((Get-Content $classpathFile -Raw).Trim() -split ';' | Where-Object { $_ })
-if (-not $UseJar -and (Test-Path $joltClasses)) {
+if (-not $UseJar -and $joltClasses -and (Test-Path $joltClasses)) {
     # The checkout wins over the installed jar, so the corpus tracks the code being
     # ported rather than whichever build was published last.
     $entries = @($joltClasses) + @($entries | Where-Object { $_ -notmatch 'jolt-community-core.*\.jar$' })
@@ -93,7 +110,8 @@ if (-not $UseJar -and (Test-Path $joltClasses)) {
 $classpath = $entries -join ';'
 
 if (-not $Out) {
-    $Out = Join-Path (Resolve-Path (Join-Path $here '..\..')).Path 'testdata\golden.jsonl'
+    $name = if ($Corpus -eq 'golden') { 'golden.jsonl' } else { 'functions.jsonl' }
+    $Out = Join-Path (Resolve-Path (Join-Path $here '..\..')).Path "testdata\$name"
 }
 
 $sources = (Get-ChildItem $srcDir -Recurse -Filter *.java).FullName
@@ -107,9 +125,15 @@ $ErrorActionPreference = 'Continue'
 $javacExit = $LASTEXITCODE
 if ($javacExit -ne 0) { throw 'javac failed' }
 
-& $java -cp "$classes;$classpath" io.github.emmansun.golt.goldengen.GoldenGen $fixtures $Out
+# Kept as an array in both branches: splatting a single string is not splatting a
+# one-element list, and the generator would read the path one character at a time.
+$generator = if ($Corpus -eq 'golden') { 'GoldenGen' } else { 'FunctionGen' }
+$generatorArgs = @($Out)
+if ($Corpus -eq 'golden') { $generatorArgs = @($fixtures, $Out) }
+
+& $java -cp "$classes;$classpath" "io.github.emmansun.golt.goldengen.$generator" @generatorArgs
 $generatorExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
-if ($generatorExit -ne 0) { throw 'GoldenGen failed' }
+if ($generatorExit -ne 0) { throw "$generator failed" }
 
 Write-Host "wrote $Out"

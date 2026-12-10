@@ -1,10 +1,11 @@
 # goldengen
 
-Produces `testdata/golden.jsonl`: JOLT's own behaviour, captured as data.
+Produces the two corpora `testdata/golden.jsonl` and `testdata/functions.jsonl`: JOLT's own
+behaviour, captured as data.
 
-A Go port cannot ask the reference implementation what a spec should do. This tool
-answers that question once by running every JOLT test fixture through JOLT itself and
-writing down what came out. The port is then tested against that file instead of
+A Go port cannot ask the reference implementation what a spec should do, or which JVM number
+type it works in. This tool answers both questions by running the reference implementation
+and writing down what came out. The port is then tested against those files instead of
 against prose.
 
 ## Prerequisites
@@ -22,7 +23,15 @@ against prose.
 ./generate.ps1 -JoltHome D:\github\jolt-community
 ```
 
-`-JavaHome` defaults to `JAVA_HOME`. `-Out` defaults to `<repo root>/testdata/golden.jsonl`.
+`-JavaHome` defaults to `JAVA_HOME`. `-Out` defaults to `<repo root>/testdata/golden.jsonl`,
+or `functions.jsonl` for `-Corpus functions`:
+
+```powershell
+./generate.ps1 -Corpus functions -JoltHome D:\github\jolt-community
+```
+
+`-Corpus functions` does not read the fixtures, so `-JoltHome` is optional for it; the
+classes or the installed jar are enough.
 
 Dependency versions are declared in `pom.xml` beside the script and nowhere else: the
 script asks Maven for the classpath rather than picking the newest jar in the local
@@ -99,9 +108,32 @@ into a serializer plus a parser, check `bigIntMulBigDec` in `mathTests.overwrite
 With keys sorted, both dependency paths produce byte-identical output, which is how the
 generator is checked before a commit (`-UseJar` selects the other path).
 
+## The function matrix
+
+`golden.jsonl` cannot reach the numeric dispatch. A spec has to be written to exercise a
+function, and the interesting cases are about which JVM number type an argument is, which a
+JSON text cannot say: `3` and `3L` are the same text and the functions answer differently.
+`FunctionGen` therefore calls `Modifier.STOCK_FUNCTIONS` (by reflection, as JOLT's own tests
+do) over a typed matrix and writes one record per call:
+
+| field | meaning |
+|---|---|
+| `function` | the stock function's registry name |
+| `args` | the arguments, each `{kind, text}` |
+| `result` | `{kind, text}`, or `{"kind": "empty"}` when the call produced nothing |
+
+Every argument is built by parsing a JSON text, so the matrix holds the type a loaded
+document gives the function rather than a type that is convenient to write down. A function
+that throws is recorded as `empty`, which is what a spec sees: `FunctionEvaluator` swallows
+the exception. The corpus is 1,714 records.
+
+`kind` is one of `int`, `long`, `bigint`, `double`, `bigdec`, `string`, `bool`, `null`,
+`list`, `map` or `empty`. The text of a number is its own `toString`; a list or a map is
+written with sorted keys, so that a container compares on content.
+
 ## Coverage
 
-183 records over 141 fixtures, covering all seven chainr operations:
+183 records over 141 fixtures in `golden.jsonl`, covering all seven chainr operations:
 
 | op | records |
 |---|---|

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/emmansun/golt/internal/doc"
+	"github.com/emmansun/golt/internal/javaregex"
 	"github.com/emmansun/golt/internal/pathelement"
 	"github.com/emmansun/golt/internal/traversr"
 )
@@ -282,7 +283,45 @@ func newEvaluator(rhs string) (evaluator, error) {
 		}
 		node.args = append(node.args, arg)
 	}
+	if err := checkPatterns(parts[0], node.args); err != nil {
+		return evaluator{}, err
+	}
 	return node, nil
+}
+
+// checkPatterns refuses the regular expression arguments a spec spells out when
+// they use syntax java.util.regex has and RE2 does not.
+//
+// Only the dialect is checked here. A pattern that is simply malformed is a
+// transform-time failure in the reference implementation too, and there it
+// means "no value" rather than a spec error; the same gate runs when the
+// transform asks, so a pattern read from the document gets the same answer.
+func checkPatterns(name string, args []argument) error {
+	switch name {
+	case "split":
+		return checkPattern(args, 0)
+	case "replaceAll":
+		return checkPattern(args, 1)
+	}
+	return nil
+}
+
+func checkPattern(args []argument, index int) error {
+	text, ok := literalText(args, index)
+	if !ok {
+		return nil
+	}
+	return javaregex.Unsupported(text)
+}
+
+// literalText is the argument at index, when it is a string the spec wrote down
+// rather than a path to look up when the document arrives.
+func literalText(args []argument, index int) (string, bool) {
+	if index >= len(args) || args[index].kind != literalArg {
+		return "", false
+	}
+	text, ok := args[index].value.(string)
+	return text, ok
 }
 
 // literalEvaluator returns the value from the spec itself, whatever its type.

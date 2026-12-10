@@ -25,13 +25,19 @@ unless *both* operands are `Integer`, so a value of `5000000000` (parsed as `Lon
 whole spec node silently skip. `Math.max` compares with `maxInt.longValue() >=
 maxDouble.longValue()`, so `max(2, 2.5)` returns `2` while `max(1, 2.5)` returns `2.5`.
 
-**golt:** a `num` struct carrying `kind` (`kInt`, `kLong`, `kBigInt`, `kDouble`, `kBigDec`)
-plus the value. Arithmetic dispatches on `kind`, never on the Go type alone. JSON decoding
-must use `json.Number`, never `float64`.
+**golt:** a `number` struct carrying `kind` (`numInt`, `numLong`, `numBigInt`, `numDouble`,
+`numDecimal`) plus the value. Arithmetic dispatches on `kind`, never on the Go type alone.
+JSON decoding uses `json.Number`, never `float64`, so the range rules that pick Integer, Long
+or BigInteger on both sides are the same rules.
 
-**Verified by:** table-driven tests, one row per `(kindA, kindB)` pair per function.
+**Verified by:** `testdata/functions.jsonl` — 1,714 calls answered by the reference
+implementation and replayed by `TestTheStockFunctionMatrix`. The arguments are built by
+parsing JSON on both sides, so the matrix holds the type a loaded document gives the
+function rather than a type that is convenient to write down. The comparison is on the text
+a result prints: Integer 5 and Long 5 are the same document, and the document is what a
+caller sees. The recorded `kind` is kept for diagnosis, not asserted.
 
-- [ ] S1 open
+- [x] S1 verified (`testdata/functions.jsonl`, `internal/modifier/matrix_test.go`)
 
 ### S2. Number → text rendering
 
@@ -39,24 +45,31 @@ must use `json.Number`, never `float64`.
 `toString`. `Double.toString` uses plain decimal for `1e-3 <= |v| < 1e7` and scientific
 notation outside it: `2.0` → `"2.0"`, `1e7` → `"1.0E7"`, `1e-4` → `"1.0E-4"`.
 
-**golt:** `strconv.FormatFloat` with any flag does not match. A dedicated
-`javaDoubleToString` reproduces the Java thresholds, including the trailing `.0` and the
-`E` notation without a `+` sign or leading zeros.
+**golt:** `strconv.FormatFloat` with any flag does not match. A dedicated `javaDoubleText`
+reproduces the Java thresholds, including the trailing `.0` and the `E` notation without a
+`+` sign or leading zeros.
 
-**Verified by:** boundary table around `1e-3`, `1e7`, `0`, `-0.0`, `NaN`, `Infinity`.
+**Verified by:** the matrix's `toString` rows, which carry every boundary a document can
+hold (`1e-3`, `9.0E-4`, `1e7`, `0.0`, `-0.0`), plus `TestJavaDoubleText` for the three
+renderings no JSON text can reach: `NaN`, `Infinity` and `-Infinity`.
 
-- [ ] S2 open
+- [x] S2 verified (`testdata/functions.jsonl`, `internal/modifier/matrix_test.go`)
 
 ### S3. Deep equality for `squashDuplicates`
 
 **Java:** `inputList.stream().distinct()` uses `equals`/`hashCode`: `Integer(1) != Long(1)`,
 `1.0 != 1`, lists ordered, maps compared by content ignoring key order.
 
-**golt:** `valueEqual(a, b any) bool`, type-tag aware, with map comparison order-insensitive
+**golt:** `javaEquals(a, b any) bool`, type-tag aware, with map comparison order-insensitive
 and list comparison order-sensitive. `reflect.DeepEqual` is not a substitute (it disagrees on
-`num` kinds and on `NaN`).
+number kinds and on `NaN`).
 
-- [ ] S3 open
+**Verified by:** the matrix's `squashDuplicates` rows. `[1,1.0,"1",true,null,null]` keeps one
+`null` and treats `1`, `1.0` and `"1"` as three members; `[{"a":1,"b":2},{"b":2,"a":1}]`
+collapses to one map; `[[1],[1.0],[1]]` stays two lists; and a map where a list is expected
+comes back as it stands, because only a `List` takes the `distinct()` path.
+
+- [x] S3 verified (`testdata/functions.jsonl`, `internal/modifier/matrix_test.go`)
 
 ---
 
@@ -152,13 +165,15 @@ and moves to the next, and `FunctionEvaluator.evaluate` swallows exceptions and 
 A multi-argument function with a missing argument throws, and is swallowed by that outer
 catch, so the whole function yields empty rather than applying a partial value.
 
-**golt:** identical split — errors returned during construction, errors tolerated at transform
-time, with the same granularity. Swallowing more than Java does hides real bugs; swallowing
-less changes output. Construction-time rejection is in place for `shift`; nothing yet needs
-the transform-time half, so it is not written.
+**golt:** identical split. Construction returns errors for every operation: a spec that
+names an unknown function, an unparsable path or an unregistered operation fails there.
+At transform time nothing returns an error — a function that cannot make a value answers
+"nothing", and `leaf.firstAvailable` moves to the next expression, which is how
+`FunctionEvaluator` swallows an exception. S10's gate applies the same split to one more
+input: the dialect is checked while the spec is compiled, and a merely malformed pattern
+waits for the transform, where it is "nothing" rather than a spec error.
 
-- [~] S9 first half: `shift` rejects at construction; no operation has a path that has to
-tolerate an error mid-transform yet
+- [x] S9 implemented (`internal/modifier`, `internal/javaregex`)
 
 ---
 
@@ -170,17 +185,39 @@ release note, not just a commit.
 ### S10. `java.util.regex` dialect
 
 **Java:** `Strings.split` uses `String.split(regex)` (regex, limit 0, trailing empty strings
-dropped) and `Strings.replaceAll` uses `String.replaceAll(regex, replacement)` with `$1`
-backreferences.
+dropped) and `Strings.replaceAll` uses `String.replaceAll(regex, replacement)`, where the
+replacement reads `$1` as a group reference and `\` as an escape for the next character.
 
-**golt:** RE2 has no lookaround, no backreferences, no atomic groups. Planned mitigation:
-`regexp2` for the compatible subset, plus a construction-time validator that rejects
-constructs outside the allowed set, plus a published allow-list.
+**golt:** RE2 through `internal/javaregex`, in two layers, because a spec and a document
+have to be answered differently. `javaregex.Unsupported` scans a pattern for constructs
+`java.util.regex` has and RE2 does not; `javaregex.Compile` adds the syntax check on top of
+it. A pattern the spec spells out is refused at construction by the first layer only: a
+pattern that is merely malformed fails at transform time in Java too, and refusing the spec
+would reject a document the reference implementation loads. At transform time the second
+layer runs, so a pattern read from the document gets the same answer either way.
+`javaregex.Replacement` translates the replacement string, because `$1abc` is group one
+followed by `abc` in Java and a group named `1abc` in Go.
 
-**Residual deviation:** unavoidable. The goal is to convert silent divergence into a startup
-error.
+Refused at construction: lookaround (`(?=`, `(?!`, `(?<=`, `(?<!`), atomic, comment and
+conditional groups (`(?>`, `(?#`, `(?(`, Python-style names (`(?P<`), backreferences
+(`\1`–`\9`), `\G \Z \R \X \h \H \V \v \e \c \N \u`, inside a character class
+both `\b` (RE2 has no backspace escape there) and `\Q` (RE2 quotes only outside one), a
+character class nested in another (a union in Java), possessive
+quantifiers (`*+`, `++`, `?+`, `{n,m}+`), POSIX bracket names (`[[:alpha:]]`), class
+intersection (`&&`), `\p{Is…}` / `\p{java…}` / script names — `\p` accepts only a general
+category — and the flags `(?u)`, `(?x)`, `(?d)` and `(?U)`. `(?U)` is the one that would
+otherwise compile: Java reads it as Unicode character classes and RE2 as lazy quantifiers.
 
-- [ ] S10 open
+The allow-list is that refusal list's complement. Three differences survive inside it and
+are published rather than closed, because each needs a particular text to be visible:
+
+- `$` matches before a final line break in Java and only at the end in RE2.
+- `.` excludes `\r` in Java and matches it in RE2.
+- `\s` includes the vertical tab in Java and does not in RE2.
+
+No fixture has a line break or a vertical tab in a value a pattern sees.
+
+- [x] S10 implemented (`internal/javaregex`; wired into `split` and `replaceAll` in `internal/modifier`)
 
 ### S11. Reflective operation loading
 

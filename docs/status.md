@@ -7,7 +7,9 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` implemented and d
 
 `shift` closed first, and P3 added `default`, `cardinality` and the three `modify-*`
 modes on top of the same path-element layer. P4 added `remove`, `sort` and the `chainr` that
-runs them, which closes the corpus: 183 of its 183 records pass, none unimplemented.
+runs them, which closes the corpus: 183 of its 183 records pass, none unimplemented. P5
+closed the semantics contract — the entries still open were the numeric type model and the
+`java.util.regex` dialect — and added a second corpus for the first of those.
 
 ## Operations
 
@@ -118,6 +120,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | Package | Java size | Planned | Notes |
 | --- | --- | --- | --- |
 | `chainr` | 433 lines | `[x]` | Compiles an array of entries and runs them in order, each step receiving the last one's output; the registry is the instantiator |
+| `javaregex` | — | `[x]` | The part of `java.util.regex` that RE2 reads the same way: a dialect gate for spec patterns and a translator for replacement strings (S10) |
 | `json` | 1,025 lines (`json-utils`) | `[ ]` | Only if a first-class JSON helper is needed; `encoding/json` covers most of it |
 | `chainr/instantiator` equivalent | 88 lines (`guice`) | `[-]` | Closed by design: explicit registry replaces DI, nothing to port |
 | CLI | 499 lines | `[-]` | Out of scope; a `cmd/` binary may follow, not a library concern |
@@ -132,7 +135,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P2 | `shift` green on all 63 shiftr fixtures and the path-element unit tests | `[x]` |
 | P3 | `default` / `cardinality` / three modifier modes green (61 fixtures) | `[x]` |
 | P4 | All 11 operations green: `remove`, `sort` and `chainr` added, 183 of 183 records | `[x]` |
-| P5 | Semantics S1–S19 all `[x]` except S10, whose residual set is published | `[ ]` |
+| P5 | Semantics S1–S19 all `[x]`, every deviation published | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -150,3 +153,24 @@ the collation to UTF-16 code units. And `remove`'s ordering hazard — a level h
 its indices collected before any of them is deleted — only shows with a spec that names two
 indices of the same list, which no fixture does; `internal/removr` covers it directly, along
 with the spec forms the reference implementation rejects.
+
+P5 closed with every entry in the semantics contract verified. Two of them needed evidence a
+fixture cannot carry. S1–S3 describe which JVM number type a value is, and a JSON document
+cannot say `3` and `3L` apart, so `tools/goldengen/FunctionGen.java` calls the reference
+implementation's stock functions over a typed matrix and writes `testdata/functions.jsonl`:
+1,714 records, every argument built through the JSON parser so that both sides see the value a
+loaded document holds. `TestTheStockFunctionMatrix` replays them and compares the text each
+result prints, which is the only part of a number a caller can see. The corpus caught no
+behaviour the port had wrong; it did catch a generator bug, where a one-element argument list
+was splatted as a string and the output path arrived one character at a time, and it is now the
+rule that every argument goes through the parser rather than through a hand-built type.
+
+S10 is the other entry a fixture cannot pin, because the fixtures use the regex features both
+dialects share. `internal/javaregex` refuses the ones they do not, and the refusal is at two
+depths on purpose: a pattern written in the spec is checked for dialect when the spec is
+compiled, while a merely malformed one waits for the transform, where Java also only fails
+when it asks for a match. Three differences remain inside the allowed set — `$` before a final
+line break, `.` against `\r`, and `\s` against the vertical tab — and they are published in
+semantics S10 rather than papered over. The gate found two constructs that would otherwise
+have diverged silently: `\v` means a vertical whitespace class in Java and a vertical tab in
+RE2, and `(?U)` means Unicode character classes in Java and lazy quantifiers in RE2.

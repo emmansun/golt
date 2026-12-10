@@ -1,5 +1,9 @@
 # golt
 
+[![CI](https://github.com/emmansun/golt/actions/workflows/ci.yml/badge.svg)](https://github.com/emmansun/golt/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 **Status: pre-alpha. Every operation works.** All 11 spec aliases — `shift`, `default`,
 `remove`, `sort`, `cardinality` and the six `modify-*` names — plus the `chainr` that runs
 them in sequence are implemented, and the differential corpus is green in full: 183 of its
@@ -55,7 +59,7 @@ testability, not by feature count:
 - [x] P2 — Core: dot-notation parser, 11 path elements, `TraversalStep` chain, `shift` (63/63 fixtures green)
 - [x] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`, plus all 43 built-in functions
 - [x] P4 — `remove`, `sort` and `chainr`: 183 of 183 records green, none unimplemented
-- [ ] P5 — Compatibility hardening: JVM numeric semantics, regex dialect allow-list
+- [x] P5 — Compatibility hardening: the numeric matrix (`testdata/functions.jsonl`, 1,714 records) and the regex dialect gate
 
 P0 covers every fixture that describes a transform. The 22 that do not — spec-loading
 assertions, Java API helpers, and two negative cases — are enumerated in
@@ -65,6 +69,11 @@ rejection coverage is the next piece of work.
 P1 is the measuring instrument, not a result. Every record now passes, so the
 `unimplemented` count — the coverage figure — reached zero with P4;
 [docs/runner.md](docs/runner.md) describes the comparison rules and the report format.
+
+P5 closed the semantics contract. `testdata/functions.jsonl` holds 1,714 calls the reference
+implementation answered, replayed by `TestTheStockFunctionMatrix`, and `internal/javaregex`
+refuses the patterns RE2 cannot read the way `java.util.regex` does, so a dialect gap is a
+construction error instead of a silent "no value".
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 

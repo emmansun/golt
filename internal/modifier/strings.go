@@ -1,9 +1,10 @@
 package modifier
 
 import (
-	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/emmansun/golt/internal/javaregex"
 )
 
 // The string functions. Each one converts what it can and reports nothing when
@@ -107,7 +108,7 @@ func splitText(text, separator string) ([]string, bool) {
 		// The one case where the empty trailing parts are not dropped.
 		return []string{""}, true
 	}
-	pattern, err := regexp.Compile(separator)
+	pattern, err := javaregex.Compile(separator)
 	if err != nil {
 		return nil, false
 	}
@@ -199,7 +200,8 @@ func newReplace() function {
 	})
 }
 
-// newReplaceAll replaces every match of a regular expression.
+// newReplaceAll replaces every match of a regular expression, in the replacement
+// syntax String.replaceAll uses.
 func newReplaceAll() function {
 	return listFunction(func(args []any) optional {
 		if len(args) != 3 {
@@ -217,10 +219,14 @@ func newReplaceAll() function {
 		if !ok {
 			return absent()
 		}
-		compiled, err := regexp.Compile(pattern)
+		compiled, err := javaregex.Compile(pattern)
 		if err != nil {
 			return absent()
 		}
-		return present(compiled.ReplaceAllString(source, replacement))
+		template, err := javaregex.Replacement(replacement)
+		if err != nil {
+			return absent()
+		}
+		return present(compiled.ReplaceAllString(source, template))
 	})
 }

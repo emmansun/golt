@@ -191,6 +191,47 @@ func TestFunctions(t *testing.T) {
 	}
 }
 
+// TestTheRegexDialect holds the two regular expression dialects apart. A spec
+// that needs a construct RE2 does not have is refused while it is compiled, so
+// that the failure is at load time rather than a key that quietly keeps its old
+// value. A pattern that is merely malformed is not refused: the reference
+// implementation accepts that spec and writes nothing when it runs, and so does
+// this one. A replacement is read in Java's syntax, where "$1bc" is a group
+// reference followed by two letters.
+func TestTheRegexDialect(t *testing.T) {
+	t.Run("a literal pattern outside the shared subset is refused", func(t *testing.T) {
+		_, err := New(decode(t, `{"a":"=split('(?<=-)', @(1,b))"}`), Overwritr)
+		if err == nil {
+			t.Fatal("compiled a spec holding a lookbehind")
+		}
+		if !strings.Contains(err.Error(), "javaregex") {
+			t.Errorf("refused it with %v, want the dialect named", err)
+		}
+	})
+
+	t.Run("a malformed pattern writes nothing and is not a spec error", func(t *testing.T) {
+		got := modifyOnce(t, `{"a":"=split('[abc', @(1,b))"}`, `{"a":"mine","b":"x"}`, Overwritr)
+		if differences := diff.Compare(decode(t, `{"a":"mine","b":"x"}`), got); len(differences) != 0 {
+			t.Errorf("modify produced %#v: %+v", got, differences)
+		}
+	})
+
+	t.Run("the replacement uses Java group references", func(t *testing.T) {
+		got := modifyOnce(t, `{"a":"=replaceAll(@(1,b),'(a)-(b)','$2-$1')"}`, `{"a":"x","b":"a-b"}`, Overwritr)
+		if differences := diff.Compare(decode(t, `{"a":"b-a","b":"a-b"}`), got); len(differences) != 0 {
+			t.Errorf("modify produced %#v: %+v", got, differences)
+		}
+	})
+
+	t.Run("a group reference followed by letters stays a reference", func(t *testing.T) {
+		// Go would read "$1bc" as a group called "1bc"; Java reads group one.
+		got := modifyOnce(t, `{"a":"=replaceAll(@(1,b),'(a)','$1bc')"}`, `{"a":"x","b":"a"}`, Overwritr)
+		if differences := diff.Compare(decode(t, `{"a":"abc","b":"a"}`), got); len(differences) != 0 {
+			t.Errorf("modify produced %#v: %+v", got, differences)
+		}
+	})
+}
+
 // TestRejectsBadSpecs: a spec the reference implementation refuses has to be
 // refused while it is compiled, not on the first document that arrives.
 func TestRejectsBadSpecs(t *testing.T) {
