@@ -12,7 +12,8 @@ semantics contract — the entries still open were the numeric type model and th
 `java.util.regex` dialect — and added a second corpus for the first of those. P6 added the
 records the corpus was missing entirely: what the reference implementation *refuses*, now 65
 of the 248. P7 turned the measuring instrument on specs nobody wrote: a fuzz target over the
-spec space, which found two crashes the corpus could not have described.
+spec space, which found two crashes the corpus could not have described. `v0.1.1` is tagged at
+that point; the next minor version is where `JoltUtils` and `json-utils` would land.
 
 ## Operations
 
