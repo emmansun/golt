@@ -127,9 +127,7 @@ func (o *Object) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON reads an object, keeping the order of its members.
 func (o *Object) UnmarshalJSON(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	value, err := decodeValue(dec)
+	value, err := Decode(data)
 	if err != nil {
 		return err
 	}
@@ -220,9 +218,7 @@ func (a *Array) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON reads an array.
 func (a *Array) UnmarshalJSON(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	value, err := decodeValue(dec)
+	value, err := Decode(data)
 	if err != nil {
 		return err
 	}
@@ -237,21 +233,14 @@ func (a *Array) UnmarshalJSON(data []byte) error {
 // Decode parses one JSON value into the document model. Numbers become
 // json.Number, so no literal is rounded on the way in, and comments are
 // dropped, so a spec file written for JOLT reads here too.
+//
+// The reading is the scanner in scan.go rather than encoding/json's, because
+// the decoder's Token calls Decode for every scalar and a document therefore
+// paid a reflection call per token. The answers are the same; the fuzz target
+// in decode_fuzz_test.go is what keeps them the same.
 func Decode(data []byte) (any, error) {
-	uncommented, err := stripComments(data)
-	if err != nil {
-		return nil, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(uncommented))
-	dec.UseNumber()
-	value, err := decodeValue(dec)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, fmt.Errorf("doc: trailing data after the top level value")
-	}
-	return value, nil
+	scan := &scanner{data: data}
+	return scan.decode()
 }
 
 // DecodeReader is Decode for a reader that already holds the whole document.
@@ -356,55 +345,4 @@ func isContainer(value any) bool {
 		return true
 	}
 	return false
-}
-
-// decodeValue reads one value, building Objects and Arrays rather than maps and
-// slices so that member order survives.
-func decodeValue(dec *json.Decoder) (any, error) {
-	token, err := dec.Token()
-	if err != nil {
-		return nil, err
-	}
-	delim, isDelim := token.(json.Delim)
-	if !isDelim {
-		// string, json.Number, bool, nil
-		return token, nil
-	}
-	switch delim {
-	case '{':
-		object := NewObject()
-		for dec.More() {
-			key, err := dec.Token()
-			if err != nil {
-				return nil, err
-			}
-			name, ok := key.(string)
-			if !ok {
-				return nil, fmt.Errorf("doc: object key is %T, not a string", key)
-			}
-			value, err := decodeValue(dec)
-			if err != nil {
-				return nil, err
-			}
-			object.Set(name, value)
-		}
-		if _, err := dec.Token(); err != nil { // the closing '}'
-			return nil, err
-		}
-		return object, nil
-	case '[':
-		array := NewArray()
-		for dec.More() {
-			value, err := decodeValue(dec)
-			if err != nil {
-				return nil, err
-			}
-			array.Append(value)
-		}
-		if _, err := dec.Token(); err != nil { // the closing ']'
-			return nil, err
-		}
-		return array, nil
-	}
-	return nil, fmt.Errorf("doc: unexpected %q", delim)
 }

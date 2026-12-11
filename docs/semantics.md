@@ -90,10 +90,10 @@ numbers in one slot and is refused. A line comment ends at a line feed or a carr
 whichever comes first. The feature is used, not merely offered: 63 of the 164 fixtures in
 `src/test/resources/json` carry comments and cannot be read without it.
 
-**golt:** `golt.Decode` drops both forms before the bytes reach `encoding/json`, and reads them
-the same way: a comment becomes one space, so it separates tokens instead of concatenating
-them; a string and its escapes are copied untouched, so `"http://x"` is a value; an unclosed
-block comment is an error, and so is a source that is only a comment. `DecodeReader` follows
+**golt:** `golt.Decode` reads the bytes itself and treats both forms as whitespace: a comment is
+skipped where whitespace is allowed and nowhere else, so it separates tokens instead of
+concatenating them; within a string it is text, so `"http://x"` is a value; an unclosed block
+comment is an error, and so is a source that is only a comment. `DecodeReader` follows
 `Decode`. What is not ported is the rest of the facade — `customJsonUtil` (a module system for
 configuring a mapper golt does not have), `classpathTo*` (what `embed` is for), the
 `Json*Exception` types (an `error` is enough) — and Jackson's rendering of numbers on the way
@@ -464,8 +464,8 @@ a cosmetic difference — it is a different output.
 
 **golt:** `doc.Object` holds `values map[string]any` plus `keys []string`; `Set` keeps the
 position of an existing key, `Delete` removes it from the slice, and `MarshalJSON` writes in
-`keys` order. Decoding goes through `json.Decoder` token by token for the same reason: a
-`map[string]any` would lose the order before the transform ever sees it.
+`keys` order. Decoding builds those two types directly for the same reason: a `map[string]any`
+would lose the order before the transform ever sees it.
 
 - [x] S15 implemented (`internal/doc`)
 
