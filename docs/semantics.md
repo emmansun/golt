@@ -304,20 +304,26 @@ spell, and a caller never meets a document that cannot be serialised.
 
 *Added after S21.*
 
-**Java:** `PathEvaluatingTraversal` splits the dot notation and hands the pieces to a
-`Traversr`. A notation such as `.` splits into nothing, so the traverser is built with a null
-root and a length of zero; the first read calls `traverse` on that null and throws
-`NullPointerException`. `TransposePathElement` reaches it through `@(1,.)`, a key as ordinary
-to write down as `@(1,a)`.
+**Java:** `SpecStringParser.parseDotNotation` answers an empty list for a notation such as
+`.`, and nothing checks the length. `TransposePathElement` — the element that parses
+`@(n,subPath)` — builds a `TransposeReader` for the sub-path and immediately asks it for its
+canonical form; `PathEvaluatingTraversal.getCanonicalForm` appends a dot before every element
+and then strips the first character of the builder, so an empty path makes that `substring(1)`
+of an empty string. The spec dies while it is compiled, with
+`StringIndexOutOfBoundsException: Range [1, 0) out of bounds for length 0` — an unchecked
+exception at the phase a spec error was due. The write-key form (`"a": "@."`) takes a
+different route through `parseAtPathElement` and does come out as a `SpecException`.
 
 **golt:** `pathelement.NewTraversal` refuses a notation that parses to no element, with the
-`*SpecError` a malformed path gets anyway. The reference implementation crashes instead of
-refusing, so this is the same verdict one step earlier — the rule S20 already applies to
-`Defaultr`. Nothing that works is affected: a path with no element describes no walk, and
-the only way to reach one is a spec key that names no path.
+`*SpecError` a malformed path gets anyway: the same phase as the reference, with an error a
+caller can branch on. Before that, golt compiled the path and handed the transform a traverser
+with no root, which panicked on the first read — the fuzz target found it. Nothing that works
+is affected: a path with no element describes no walk, and the only way to reach one is a spec
+key that names no path.
 
-**Verified by:** `TestNewTraversalRejectsAPathWithNoElement` (`internal/pathelement`), and the
-fuzz seed that found it.
+**Verified by:** `TestNewTraversalRejectsAPathWithNoElement` (`internal/pathelement`), the
+three records named `*path-names-no-element` under `rejections/shift`, and the fuzz seed that
+found the panic.
 
 - [x] S22 implemented (`internal/pathelement`)
 

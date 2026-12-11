@@ -203,9 +203,10 @@ func TestNewTraversalRejectsWriteOnlyWildcards(t *testing.T) {
 }
 
 // TestNewTraversalRejectsAPathWithNoElement: a dot notation that splits into
-// nothing describes no walk at all, and the reference implementation builds a
-// traverser without a root for it and dereferences the null on the first read.
-// Refusing the spec is the same verdict one step earlier (S20).
+// nothing describes no walk at all, and the reference implementation does not check
+// the length either — it dies while the spec is compiled, with an unchecked
+// exception where a SpecException was due. Refusing here is the same phase, with an
+// error the caller can branch on (S22).
 func TestNewTraversalRejectsAPathWithNoElement(t *testing.T) {
 	tests := []string{
 		".",

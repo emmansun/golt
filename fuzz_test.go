@@ -30,7 +30,7 @@ var fuzzOps = []string{
 // a step nobody registered) or produces a document. Never a panic, and never an
 // error of a kind the caller cannot branch on.
 //
-// The corpus seeds it — 183 specs the reference implementation accepted and 62
+// The corpus seeds it — 183 specs the reference implementation accepted and 65
 // it refused — so the fuzzer starts from shapes that matter and mutates outwards
 // from there. A mutation that stops being JSON costs one Decode and nothing
 // else, which keeps the run near the valid inputs. The inputs that used to crash

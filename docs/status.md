@@ -10,8 +10,8 @@ modes on top of the same path-element layer. P4 added `remove`, `sort` and the `
 runs them, which closes the corpus: every record passes, none unimplemented. P5 closed the
 semantics contract — the entries still open were the numeric type model and the
 `java.util.regex` dialect — and added a second corpus for the first of those. P6 added the
-records the corpus was missing entirely: what the reference implementation *refuses*, now 62
-of the 245. P7 turned the measuring instrument on specs nobody wrote: a fuzz target over the
+records the corpus was missing entirely: what the reference implementation *refuses*, now 65
+of the 248. P7 turned the measuring instrument on specs nobody wrote: a fuzz target over the
 spec space, which found two crashes the corpus could not have described.
 
 ## Operations
@@ -139,7 +139,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P3 | `default` / `cardinality` / three modifier modes green (61 fixtures) | `[x]` |
 | P4 | All 11 operations green: `remove`, `sort` and `chainr` added, the whole corpus | `[x]` |
 | P5 | Semantics S1–S19 all `[x]`, every deviation published | `[x]` |
-| P6 | Rejection coverage: 62 records for malformed specs, each refused at the phase JOLT picks, or one step earlier where JOLT crashed (S20) | `[x]` |
+| P6 | Rejection coverage: 65 records for malformed specs, each refused at the phase JOLT picks, or one step earlier where JOLT crashed (S20) | `[x]` |
 | P7 | Fuzzing: a target over the spec space, seeded from the corpus, plus the two crashes it found (S21, S22) | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
@@ -186,9 +186,9 @@ RE2, and `(?U)` means Unicode character classes in Java and lazy quantifiers in 
 P6 closed the one gap the corpus had left. Every fixture described what a *correct* spec
 produces, so nothing measured what the reference does with a wrong one: a port was free to
 accept a spec JOLT rejects, or to reject one it accepts, and the corpus would have stayed
-green either way. 62 records now cover it — the eight specs in
+green either way. 65 records now cover it — the eight specs in
 `modifier/validation/specThatShouldFail.json` through each of the three modify modes (24), and
-38 probes for the shapes a spec can be wrong in: a spec that is not a map, a right hand side
+41 probes for the shapes a spec can be wrong in: a spec that is not a map, a right hand side
 that is not a string, `@` in the middle of a key, `|` repeating itself, `*` mixed with `&`, a
 function name that does not exist, a chainr entry with no operation. Every probe runs through
 the reference like any fixture, so the verdict is what JOLT did rather than what the table
@@ -207,7 +207,7 @@ Every record before it describes a spec somebody wrote, and a port can be right 
 them while panicking on the first spec that is merely strange. `FuzzSpecAndDocument` feeds
 arbitrary bytes to `Decode` and then to all nine operations, and asserts the one thing a
 corpus cannot: whatever arrives, the answer is a `*SpecError`, an `ErrUnknownOp` or a
-document — never a panic, and never an error a caller cannot branch on. Its seeds are the 245
+document — never a panic, and never an error a caller cannot branch on. Its seeds are the 248
 corpus records, so it starts from the shapes that matter and mutates them.
 
 It found two crashes within minutes, and neither is a wrong answer the corpus could hold. A
@@ -216,6 +216,8 @@ It found two crashes within minutes, and neither is a wrong answer the corpus co
 contains itself: JSON cannot express that, and the reference implementation only finds out
 while serialising, where the stack runs out. Both are now refused at the write (S21). The
 third finding is a spec key of the shape `@(1,.)`, whose path names no element at all — the
-reference builds a traverser without a root and dereferences it, so golt refuses the spec
-while it is compiled instead (S22). The target runs in CI for 30 seconds on every push, and
-the three inputs that crashed it are committed under `testdata/fuzz/`.
+reference does not check the length and dies compiling it with an unchecked exception, so golt
+refuses the spec at the same phase with a spec error (S22). The target runs in CI for 30
+seconds on every push, and the three inputs that crashed it are committed under
+`testdata/fuzz/`; three probes under `rejections/shift` measure the same shape against the
+reference.

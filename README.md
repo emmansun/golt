@@ -6,8 +6,8 @@
 
 **Status: `v0.1.0` is released.** All 11 spec aliases — `shift`, `default`, `remove`, `sort`,
 `cardinality` and the six `modify-*` names — plus the `chainr` that runs them in sequence are
-implemented, and the differential corpus is green in full: 245 records, none unimplemented,
-none mismatching. 62 of them pin what JOLT *refuses*, so a malformed spec is measured as well
+implemented, and the differential corpus is green in full: 248 records, none unimplemented,
+none mismatching. 65 of them pin what JOLT *refuses*, so a malformed spec is measured as well
 as a correct one. The tag freezes the exported names listed under [Versioning](#versioning).
 What it deliberately does not contain — `json-utils` and `JoltUtils` — is stated in
 [the v0.1.0 release notes](docs/release-notes/v0.1.0.md) and [docs/status.md](docs/status.md),
@@ -65,14 +65,14 @@ testability, not by feature count:
 - [x] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`, plus all 43 built-in functions
 - [x] P4 — `remove`, `sort` and `chainr`: the whole corpus green, none unimplemented
 - [x] P5 — Compatibility hardening: the numeric matrix (`testdata/functions.jsonl`, 1,714 records) and the regex dialect gate
-- [x] P6 — Rejection coverage: 62 records for malformed specs, so refusing the wrong spec is measured too
+- [x] P6 — Rejection coverage: 65 records for malformed specs, so refusing the wrong spec is measured too
 - [x] P7 — Fuzzing: a target over the spec space, seeded from the corpus, and the two crashes it found
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
 [tools/goldengen/README.md](tools/goldengen/README.md#what-is-not-covered). The
 twenty-second, `modifier/validation/specThatShouldFail.json`, is the suite's own list of
-specs JOLT asserts are refused; P6 turned it into records, alongside 38 probes for the shapes
+specs JOLT asserts are refused; P6 turned it into records, alongside 41 probes for the shapes
 a spec can be wrong in. Both are run through the reference implementation, so the corpus
 records what JOLT did rather than what a table assumed — which is how one probe turned out to
 be legal after all.

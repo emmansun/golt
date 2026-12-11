@@ -302,6 +302,13 @@ public final class GoldenGen {
             probe("shift", "lhs-has-two-brackets", spec("[0][1]", "x"), spec("a", 1)),
             probe("shift", "rhs-has-a-bare-at-step", spec("a", "x.@.y"), spec("a", 1)),
             probe("shift", "or-key-repeats-itself", spec("a|a", "x"), spec("a", 1)),
+            // A path that parses to no element at all: the reference builds a traverser
+            // with a null root and dereferences it, so the record is a transform-phase
+            // crash rather than a refusal. The port refuses while the spec is compiled
+            // instead, which is the verdict S22 publishes.
+            probe("shift", "lhs-path-names-no-element", spec("@.", ""), spec("a", 1)),
+            probe("shift", "rhs-path-names-no-element", spec("a", "@."), spec("a", 1)),
+            probe("shift", "subpath-names-no-element", spec("@(1,.)", ""), spec("a", 1)),
 
             // default: its keys are a language of their own, and it refuses some inputs.
             probe("default", "spec-is-null", null, spec("a", 1)),

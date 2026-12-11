@@ -34,9 +34,10 @@ func NewTraversal(dotNotation string, strategy traversr.Strategy) (*Traversal, e
 	}
 	if len(parts) == 0 {
 		// "." (and a path of nothing but escapes) names no element at all. The
-		// reference implementation builds a traverser with no root and
-		// dereferences it on the first read, so refusing the path while the spec
-		// is compiled is the same verdict one step earlier; see S20.
+		// reference implementation does not check the length either, and dies while
+		// the spec is compiled with an unchecked exception rather than a
+		// SpecException; refusing the path here is the same phase with an error a
+		// caller can branch on. See S22.
 		return nil, specError("dot notation path names no element: " + dotNotation)
 	}
 	elements := make([]Evaluatable, len(parts))

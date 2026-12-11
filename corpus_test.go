@@ -57,11 +57,11 @@ func checkNoMismatch(t *testing.T, report *harness.Report) {
 // nothing may mismatch. The unimplemented count is deliberately not asserted:
 // it is the coverage figure, and it is expected to fall as operations land.
 //
-// The count is 63 fixtures plus the 13 malformed specs under rejections/shift.
+// The count is 63 fixtures plus the 16 malformed specs under rejections/shift.
 func TestShiftIsGreen(t *testing.T) {
 	report := runCorpus(t)
 
-	checkOp(t, report, "shift", 76)
+	checkOp(t, report, "shift", 79)
 	checkNoMismatch(t, report)
 }
 

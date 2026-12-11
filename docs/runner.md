@@ -34,8 +34,8 @@ coverage figure stays visible rather than being mistaken for a pass rate.
 ```json
 {
   "golden": "testdata/golden.jsonl",
-  "totals": { "records": 245, "pass": 245, "mismatch": 0, "unimplemented": 0 },
-  "byOp": { "shift": { "records": 76, "pass": 76, "mismatch": 0, "unimplemented": 0 } },
+  "totals": { "records": 248, "pass": 248, "mismatch": 0, "unimplemented": 0 },
+  "byOp": { "shift": { "records": 79, "pass": 79, "mismatch": 0, "unimplemented": 0 } },
   "results": [
     { "id": "shiftr/identity", "op": "shift", "status": "pass" }
   ]

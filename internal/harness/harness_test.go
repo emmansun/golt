@@ -41,10 +41,10 @@ func echoProducer(record *golden.Record) (any, error) {
 func TestCorpusIsSelfConsistent(t *testing.T) {
 	report := Run(corpus(t), echoProducer, Options{})
 
-	if report.Totals.Records != 245 {
-		t.Fatalf("ran %d records, want 245", report.Totals.Records)
+	if report.Totals.Records != 248 {
+		t.Fatalf("ran %d records, want 248", report.Totals.Records)
 	}
-	if report.Totals.Pass != 245 || report.Totals.Mismatch != 0 {
+	if report.Totals.Pass != 248 || report.Totals.Mismatch != 0 {
 		t.Fatalf("totals = %+v, want everything to pass", report.Totals)
 	}
 }

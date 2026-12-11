@@ -134,12 +134,12 @@ written with sorted keys, so that a container compares on content.
 
 ## Coverage
 
-183 records over 141 fixtures in `golden.jsonl`, plus 62 records that pin what JOLT refuses.
+183 records over 141 fixtures in `golden.jsonl`, plus 65 records that pin what JOLT refuses.
 Every one of the seven chainr operations is covered:
 
 | op | fixtures | rejection cases |
 |---|---|---|
-| `shift` | 63 | 13 |
+| `shift` | 63 | 16 |
 | `default` | 13 | 5 |
 | `remove` | 11 | 3 |
 | `modify-overwrite-beta` | 36 | 12 |
@@ -148,7 +148,7 @@ Every one of the seven chainr operations is covered:
 | `cardinality` | 9 | 5 |
 | `chainr` | 7 | 8 |
 | `sort` | 1 | 0 |
-| **total** | **183** | **62** |
+| **total** | **183** | **65** |
 
 ## Rejection coverage
 
@@ -163,13 +163,22 @@ Two things fill that gap, and neither writes down an expected verdict by hand:
 - **The suite's own negative fixtures.** `modifier/validation/specThatShouldFail.json` is a
   list of specs `ModifierTest` runs through all three modify modes and asserts are refused;
   that is 8 specs × 3 modes = 24 records.
-- **A probe table in `GoldenGen`.** 38 spec/input pairs, one per way a spec can be malformed:
+- **A probe table in `GoldenGen`.** 41 spec/input pairs, one per way a spec can be malformed:
   a spec that is not a map, a right hand side that is not a string, an `@` in the middle of a
-  key, a `|` that repeats itself, a `*` mixed with `&`, a function name that does not exist, a
-  chainr entry without an operation. Each is compiled and run through the reference exactly
-  like a fixture, so what the corpus records is what JOLT did — a refusal at a particular
-  phase, or an output, if the probe turns out to be legal after all. A probe that JOLT accepts
-  is just as useful as one it refuses: it is the direction where a port could be too strict.
+  key, a `|` that repeats itself, a `*` mixed with `&`, a path that names no element, a function
+  name that does not exist, a chainr entry without an operation. Each is compiled and run
+  through the reference exactly like a fixture, so what the corpus records is what JOLT did — a
+  refusal at a particular phase, or an output, if the probe turns out to be legal after all. A
+  probe that JOLT accepts is just as useful as one it refuses: it is the direction where a port
+  could be too strict.
+
+The three `*path-names-no-element` probes are the one place where the reference refuses at the
+right phase with the wrong kind of error: a dot notation that parses to nothing reaches
+`TransposePathElement`, whose constructor asks the empty sub-path for its canonical form, and
+`PathEvaluatingTraversal.getCanonicalForm` calls `substring(1)` on an empty builder. The
+records therefore carry a `StringIndexOutOfBoundsException` at phase `spec` rather than a
+`SpecException`; a port that answers with a spec error is at the same phase, which is S22 in
+[docs/semantics.md](../../docs/semantics.md).
 
 Names under `rejections/` are probes rather than fixture files, which is why their `fixture`
 field repeats the id.
