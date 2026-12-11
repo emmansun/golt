@@ -155,6 +155,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P9 | The reader: `testdata/json.jsonl` — 34 records from `JsonUtils` itself, comments included — replaying green | `[x]` |
 | P10 | The library surface: `DecodeReader` and `Chain` as one-line entry points, and the concurrency contract stated correctly and run under `-race` | `[x]` |
 | P11 | The rest of `Chainr`: `TransformRange` for a sublist, `Contextual` and the two reports built on it, and `RegisterNoSpec` so a step can omit its spec (S24) | `[x]` |
+| P12 | Benchmarks: a compiled transform over each operation's corpus records, `Registry.New` over their specs, and `Decode` at three sizes | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -334,3 +335,11 @@ distinction for the steps that want it, `modifyTransform` implements it, and
 whether an entry may omit `spec`, as `sort` does. Both are pinned by `chainr_range_test.go` and
 `chainr_context_test.go`, whose cases are the reference's own `increments` and `context`
 fixtures.
+
+P12 is the half of principle 1 that had not been written down: the suite came first, so nothing
+has been optimised, and now there is a baseline for an optimisation to have a before. It
+measures what a caller pays per call — a compiled transform over each operation's corpus
+records, with the document cloned every iteration because the contract lets a call rewrite it;
+`Registry.New` on the same specs, which a server pays once per chain; and `Decode` at three
+sizes. `go test -run '^$' -bench . -benchmem` reproduces it, and CI runs the same benchmarks
+with `-benchtime=10x` for one reason: to keep them compiling.

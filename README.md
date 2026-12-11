@@ -84,6 +84,7 @@ testability, not by feature count:
 - [x] P9 — The reader: `golt.Decode` reads a spec file the way `JsonUtils` does, comments included, plus `testdata/json.jsonl`
 - [x] P10 — The library surface: `golt.DecodeReader` and `golt.Chain` as one-line entry points, and the concurrency contract stated correctly
 - [x] P11 — The rest of `Chainr`: `TransformRange` for a sublist, `Contextual` and the two reports built on it, and `RegisterNoSpec` for a step that takes no spec
+- [x] P12 — Benchmarks: a compiled transform per operation, `Registry.New` on the same specs, and `Decode`, so that an optimisation has a before
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -255,6 +256,22 @@ if err != nil {
 	return err                       // ErrNoPath, ErrNilSource or ErrUnsupported
 }
 ```
+
+## Performance
+
+Nothing here has been optimised yet: principle 1 puts the differential suite first, and it
+went green first. What exists is a baseline, so that an optimisation has a before:
+
+```
+go test -run '^$' -bench . -benchmem
+```
+
+`BenchmarkTransform` runs each operation's corpus records through one compiled transform,
+cycling through them, and clones the document every iteration because a call may rewrite its
+input. `BenchmarkCompile` measures `Registry.New` on the same specs, which is the once-per-chain
+cost a server pays at startup. `BenchmarkDecode` reads a small document and two larger ones and
+reports megabytes a second. The numbers belong to the machine that ran them; CI runs the
+benchmarks with `-benchtime=10x` only to keep them compiling.
 
 ## Requirements
 
