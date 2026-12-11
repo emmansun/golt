@@ -156,7 +156,8 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P10 | The library surface: `DecodeReader` and `Chain` as one-line entry points, and the concurrency contract stated correctly and run under `-race` | `[x]` |
 | P11 | The rest of `Chainr`: `TransformRange` for a sublist, `Contextual` and the two reports built on it, and `RegisterNoSpec` so a step can omit its spec (S24) | `[x]` |
 | P12 | Benchmarks: a compiled transform over each operation's corpus records, `Registry.New` over their specs, and `Decode` at three sizes | `[x]` |
-| P13 | The reader's scanner: `doc.Decode` off `json.Decoder.Token`, 4.1x to 5.2x, with `FuzzDecodeAgreesWithEncodingJSON` holding it to `encoding/json` | `[x]` |
+| P13 | The reader's scanner: `doc.Decode` off `json.Decoder.Token`, 4.9x to 6.9x, with `FuzzDecodeAgreesWithEncodingJSON` holding it to `encoding/json` | `[x]` |
+| P14 | The rest of the design: capacity hints for the reader and `Clone` (D2), and a writer that appends into one buffer instead of marshalling every key (D3) | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -355,5 +356,23 @@ S23 keeps its meaning), and decodes string escapes by hand, since `strconv.Unquo
 and `\'` and JSON does not. The risk was never speed but agreeing with `encoding/json` on the
 edge of the language — surrogate pairs, control characters, invalid UTF-8, the exact set of
 refusals — which is why `FuzzDecodeAgreesWithEncodingJSON` went into the tree a commit before
-the scanner did. 64 KiB went from 4.37 ms to 1.02 ms and from 87,804 allocations to 23,600; the
+the scanner did. 64 KiB went from 4.89 ms to 0.71 ms and from 87,804 allocations to 23,600; the
 before, the after and what is left are in `docs/performance.md`.
+
+P14 is the rest of that document, and it corrected one of its own estimates by measuring first.
+D2 is the capacity hint: `NewObjectSize` and `NewArraySize` in `internal/doc`, given the exact
+size by `Clone` and a conservative four by the scanner, which took a 64 KiB read from 23,600
+allocations to 19,669 and the time by 5% to 16%, and lowered the allocations of every
+transform, because `Clone` is inside each of them. D3 was written down as replacing the
+`bytes.Buffer` and quoting keys with `strconv.AppendQuote`, worth an estimated 5% to 10%;
+measuring said otherwise on both counts. Writing a 64 KiB document cost 4.4 ms, as much as the
+reader had before D1, so the writer was half of a round trip rather than a rounding error. And
+`AppendQuote` is the wrong function: it leaves `<`, `>`, `&`, U+2028 and U+2029 alone where
+`json.Marshal` escapes them, so a caller moving a document between `*Object` and
+`map[string]any` would have seen the bytes change. `appendJSON` and `appendString` copy
+encoding/json's spelling instead, including `\ufffd` for a byte that is not valid UTF-8, and
+nothing outside the model is written by hand: a float64 still goes through `json.Marshal`, which
+is where NaN and the infinities are refused. 4.4 ms became 0.84 ms and 22,293 allocations became
+21; a 64 KiB round trip went from 9.3 ms to 1.5 ms. `BenchmarkEncode` and
+`FuzzAppendStringMatchesJSONMarshal` came with it, the second comparing the string each spelling
+stands for rather than its bytes so that `GOEXPERIMENT=jsonv1` stays a difference in the encoder.

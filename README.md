@@ -85,7 +85,8 @@ testability, not by feature count:
 - [x] P10 — The library surface: `golt.DecodeReader` and `golt.Chain` as one-line entry points, and the concurrency contract stated correctly
 - [x] P11 — The rest of `Chainr`: `TransformRange` for a sublist, `Contextual` and the two reports built on it, and `RegisterNoSpec` for a step that takes no spec
 - [x] P12 — Benchmarks: a compiled transform per operation, `Registry.New` on the same specs, and `Decode`, so that an optimisation has a before
-- [x] P13 — The reader's scanner: `doc.Decode` no longer goes through `json.Decoder.Token`, 4.1x to 5.2x, with a fuzz target holding it to `encoding/json`
+- [x] P13 — The reader's scanner: `doc.Decode` no longer goes through `json.Decoder.Token`, 4.9x to 6.9x, with a fuzz target holding it to `encoding/json`
+- [x] P14 — Capacity hints in the reader and `Clone`, and a writer that appends once instead of marshalling every key: a 64 KiB round trip from 9.3 ms to 1.5 ms
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -271,15 +272,17 @@ go test -run '^$' -bench . -benchmem
 cycling through them, and clones the document every iteration because a call may rewrite its
 input. `BenchmarkCompile` measures `Registry.New` on the same specs, which is the once-per-chain
 cost a server pays at startup. `BenchmarkDecode` reads a small document and two larger ones and
-reports megabytes a second. The numbers belong to the machine that ran them; CI runs the
-benchmarks with `-benchtime=10x` only to keep them compiling.
+reports megabytes a second, and `BenchmarkEncode` writes them back out through `json.Marshal`,
+which is the path a program takes when it answers in JSON. The numbers belong to the machine
+that ran them; CI runs the benchmarks with `-benchtime=10x` only to keep them compiling.
 
 Where the time goes, and what may change without changing an answer, is in
-[docs/performance.md](docs/performance.md). One change has been made from it: the reader no
-longer goes through `json.Decoder.Token`, which called the reflection decoder once per scalar.
-`doc.Decode` now scans the bytes itself and is 4.1x to 5.2x faster, with
-`FuzzDecodeAgreesWithEncodingJSON` holding it to `encoding/json`'s answers at the edge of the
-language. What is left of a read is the allocation of the document itself.
+[docs/performance.md](docs/performance.md). The three changes it argued for have been made: the
+reader no longer goes through `json.Decoder.Token`, which called the reflection decoder once per
+scalar; `Clone` and the reader size their containers instead of growing them; and the writer
+appends into one buffer instead of marshalling every key. Reading a 64 KiB document went from
+4.9 ms to 0.68 ms, writing one from 4.4 ms to 0.84 ms, so a round trip is 1.5 ms where it was
+9.3 ms. The reader and the writer are each held to `encoding/json` by a fuzz target.
 
 ## Requirements
 
