@@ -92,14 +92,15 @@ func TestEncodingWritesKeysAndValues(t *testing.T) {
 
 // TestEncodingRefusesWhatJSONRefuses: the writer is not more permissive than the
 // marshaller it replaced. A json.Number that is not a number, and a float that
-// JSON cannot spell, are both errors rather than output.
+// JSON cannot spell, are both errors rather than output. The empty literal is not
+// here even though it is not a number: encoding/json writes it as 0, which
+// TestEncodingWritesTheZeroNumber covers.
 func TestEncodingRefusesWhatJSONRefuses(t *testing.T) {
 	cases := []struct {
 		name  string
 		value any
 	}{
 		{name: "a number that is not one", value: json.Number("0x1p-2")},
-		{name: "an empty number", value: json.Number("")},
 		{name: "not a number at all", value: json.Number("twelve")},
 		{name: "a NaN", value: math.NaN()},
 		{name: "an infinity", value: math.Inf(1)},
@@ -112,6 +113,27 @@ func TestEncodingRefusesWhatJSONRefuses(t *testing.T) {
 				t.Errorf("Marshal(%#v) = nil error, want a refusal", test.value)
 			}
 		})
+	}
+}
+
+// TestEncodingWritesTheZeroNumber: json.Number's zero value goes out as 0 rather
+// than as an error. encoding/json has written it that way since Go 1.5, and the
+// writer here replaced a path through json.Marshal, so a document holding one has
+// to keep encoding the way it did; the marshaller is the oracle.
+func TestEncodingWritesTheZeroNumber(t *testing.T) {
+	object := NewObject()
+	object.Set("n", json.Number(""))
+
+	got, err := json.Marshal(object)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	want, err := json.Marshal(map[string]any{"n": json.Number("")})
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("Marshal = %s, want %s", got, want)
 	}
 }
 

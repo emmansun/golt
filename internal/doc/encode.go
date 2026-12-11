@@ -61,8 +61,14 @@ func appendJSON(dst []byte, value any) ([]byte, error) {
 		return appendString(dst, typed), nil
 	case json.Number:
 		// The literal is what goes out, unchanged (S1), so it has to be a
-		// number before it can be written as one.
+		// number before it can be written as one. The zero value is the
+		// exception: encoding/json has written it as 0 since Go 1.5, and the
+		// writer this one replaced went through json.Marshal, so refusing the
+		// empty literal would be a change in what a document encodes to.
 		literal := string(typed)
+		if literal == "" {
+			literal = "0"
+		}
 		if !validNumber(literal) {
 			return nil, fmt.Errorf("doc: invalid number literal %q", literal)
 		}
