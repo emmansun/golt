@@ -85,6 +85,7 @@ testability, not by feature count:
 - [x] P10 — The library surface: `golt.DecodeReader` and `golt.Chain` as one-line entry points, and the concurrency contract stated correctly
 - [x] P11 — The rest of `Chainr`: `TransformRange` for a sublist, `Contextual` and the two reports built on it, and `RegisterNoSpec` for a step that takes no spec
 - [x] P12 — Benchmarks: a compiled transform per operation, `Registry.New` on the same specs, and `Decode`, so that an optimisation has a before
+- [x] P13 — The reader's scanner: `doc.Decode` no longer goes through `json.Decoder.Token`, 4.1x to 5.2x, with a fuzz target holding it to `encoding/json`
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -259,8 +260,8 @@ if err != nil {
 
 ## Performance
 
-Nothing here has been optimised yet: principle 1 puts the differential suite first, and it
-went green first. What exists is a baseline, so that an optimisation has a before:
+Principle 1 puts the differential suite first, so nothing was measured until it was green. What
+is measured now:
 
 ```
 go test -run '^$' -bench . -benchmem
@@ -274,9 +275,11 @@ reports megabytes a second. The numbers belong to the machine that ran them; CI 
 benchmarks with `-benchtime=10x` only to keep them compiling.
 
 Where the time goes, and what may change without changing an answer, is in
-[docs/performance.md](docs/performance.md). It reads the profile rather than the clock: the
-reader's token loop is the one order-of-magnitude item, and the design starts with a fuzz
-target that compares the reader against `encoding/json` rather than with the rewrite itself.
+[docs/performance.md](docs/performance.md). One change has been made from it: the reader no
+longer goes through `json.Decoder.Token`, which called the reflection decoder once per scalar.
+`doc.Decode` now scans the bytes itself and is 4.1x to 5.2x faster, with
+`FuzzDecodeAgreesWithEncodingJSON` holding it to `encoding/json`'s answers at the edge of the
+language. What is left of a read is the allocation of the document itself.
 
 ## Requirements
 

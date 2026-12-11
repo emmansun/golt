@@ -156,6 +156,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P10 | The library surface: `DecodeReader` and `Chain` as one-line entry points, and the concurrency contract stated correctly and run under `-race` | `[x]` |
 | P11 | The rest of `Chainr`: `TransformRange` for a sublist, `Contextual` and the two reports built on it, and `RegisterNoSpec` so a step can omit its spec (S24) | `[x]` |
 | P12 | Benchmarks: a compiled transform over each operation's corpus records, `Registry.New` over their specs, and `Decode` at three sizes | `[x]` |
+| P13 | The reader's scanner: `doc.Decode` off `json.Decoder.Token`, 4.1x to 5.2x, with `FuzzDecodeAgreesWithEncodingJSON` holding it to `encoding/json` | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -343,3 +344,16 @@ records, with the document cloned every iteration because the contract lets a ca
 `Registry.New` on the same specs, which a server pays once per chain; and `Decode` at three
 sizes. `go test -run '^$' -bench . -benchmem` reproduces it, and CI runs the same benchmarks
 with `-benchtime=10x` for one reason: to keep them compiling.
+
+P13 is the first change made for a number rather than for a fixture, and the profile said where
+to make it: `json.Decoder.Token` was 60.7% of reading a document, because for every scalar it
+hands out it calls `Decode`, which is the reflection path. `internal/doc` now reads the bytes
+itself — a recursive-descent `scanner` in `scan.go` that builds `*Object` and `*Array`
+directly, keeps a number's literal by copying its bytes instead of parsing them, skips a comment
+where whitespace is allowed (so `stripComments` and its copy of the whole input are gone, and
+S23 keeps its meaning), and decodes string escapes by hand, since `strconv.Unquote` accepts `\x`
+and `\'` and JSON does not. The risk was never speed but agreeing with `encoding/json` on the
+edge of the language — surrogate pairs, control characters, invalid UTF-8, the exact set of
+refusals — which is why `FuzzDecodeAgreesWithEncodingJSON` went into the tree a commit before
+the scanner did. 64 KiB went from 4.37 ms to 1.02 ms and from 87,804 allocations to 23,600; the
+before, the after and what is left are in `docs/performance.md`.
