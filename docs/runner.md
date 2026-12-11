@@ -27,14 +27,17 @@ stderr, so the report can be piped somewhere without it in the way.
 
 An **unimplemented** record does not fail the run. Not having built an operation
 yet is not the same as getting it wrong; the count is reported instead, so the
-coverage figure stays visible rather than being mistaken for a pass rate.
+coverage figure stays visible rather than being mistaken for a pass rate. A
+record marked `reflection` is the one exception: its operation name is a Java
+class, which the reference loads by reflection and golt cannot, so the unknown
+name is the answer rather than a gap, and a refusal counts as a pass.
 
 ## Report
 
 ```json
 {
   "golden": "testdata/golden.jsonl",
-  "totals": { "records": 248, "pass": 248, "mismatch": 0, "unimplemented": 0 },
+  "totals": { "records": 250, "pass": 250, "mismatch": 0, "unimplemented": 0 },
   "byOp": { "shift": { "records": 79, "pass": 79, "mismatch": 0, "unimplemented": 0 } },
   "results": [
     { "id": "shiftr/identity", "op": "shift", "status": "pass" }

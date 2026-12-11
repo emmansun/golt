@@ -30,7 +30,7 @@ maxDouble.longValue()`, so `max(2, 2.5)` returns `2` while `max(1, 2.5)` returns
 JSON decoding uses `json.Number`, never `float64`, so the range rules that pick Integer, Long
 or BigInteger on both sides are the same rules.
 
-**Verified by:** `testdata/functions.jsonl` — 1,714 calls answered by the reference
+**Verified by:** `testdata/functions.jsonl` — 1,762 calls answered by the reference
 implementation and replayed by `TestTheStockFunctionMatrix`. The arguments are built by
 parsing JSON on both sides, so the matrix holds the type a loaded document gives the
 function rather than a type that is convenient to write down. The comparison is on the text
@@ -206,33 +206,58 @@ followed by `abc` in Java and a group named `1abc` in Go.
 Refused at construction: lookaround (`(?=`, `(?!`, `(?<=`, `(?<!`), atomic, comment and
 conditional groups (`(?>`, `(?#`, `(?(`, Python-style names (`(?P<`), backreferences
 (`\1`–`\9`), `\G \Z \R \X \h \H \V \v \e \c \N \u`, inside a character class
-both `\b` (RE2 has no backspace escape there) and `\Q` (RE2 quotes only outside one), a
+both `\b` (RE2 has no backspace escape there) and `\Q` (RE2 quotes only outside one), `\S`
+(there is no set difference to respell it with), a
 character class nested in another (a union in Java), possessive
 quantifiers (`*+`, `++`, `?+`, `{n,m}+`), POSIX bracket names (`[[:alpha:]]`), class
 intersection (`&&`), `\p{Is…}` / `\p{java…}` / script names — `\p` accepts only a general
 category — and the flags `(?u)`, `(?x)`, `(?d)` and `(?U)`. `(?U)` is the one that would
 otherwise compile: Java reads it as Unicode character classes and RE2 as lazy quantifiers.
 
-The allow-list is that refusal list's complement. Three differences survive inside it and
-are published rather than closed, because each needs a particular text to be visible:
+The allow-list is that refusal list's complement. Where Java's meaning has an exact spelling in
+RE2, `Compile` rewrites the pattern to that spelling rather than publishing a difference:
 
-- `$` matches before a final line break in Java and only at the end in RE2.
-- `.` excludes `\r` in Java and matches it in RE2.
-- `\s` includes the vertical tab in Java and does not in RE2.
+- `.` outside a DOTALL scope becomes a class of everything but the five line terminators
+  `java.util.regex` excludes (`\n`, `\r`, U+0085, U+2028, U+2029). Inside a DOTALL scope the
+  two dialects already agree, so it is left alone. DOTALL is tracked per scope: `(?s)` reaches
+  the end of its group and no further, and `(?s:` reaches only to its own `)`.
+- `\s` and `\S` become classes over Java's six whitespace characters. Inside a character
+  class `\s` is expanded to those six; `\S` there is refused, above.
 
-No fixture has a line break or a vertical tab in a value a pattern sees.
+`\Q...\E` is copied through untouched: nothing inside it is syntax in either dialect.
 
-- [x] S10 implemented (`internal/javaregex`; wired into `split` and `replaceAll` in `internal/modifier`)
+One difference survives, because no zero-width spelling of Java's `$` exists in RE2:
+
+- `$` matches before a final line terminator in Java and only at the very end in RE2.
+
+`testdata/functions.jsonl` measures the rewriting: eight texts — a carriage return, U+0085,
+U+2028, U+2029, a newline, a vertical tab, a tab and a space, each between two letters — go
+through `split` and `replaceAll` with `.`, `\s` and `\S`. Each is a value a pattern sees, and
+RE2's reading of `.` or `\s` would have split or replaced it differently. `$` is the residue:
+neither corpus anchors it against a value that ends in a line terminator.
+
+- [x] S10 verified (`testdata/functions.jsonl`, `internal/javaregex/javaregex_test.go`)
 
 ### S11. Reflective operation loading
 
 **Java:** `"operation": "com.example.CustomTransform"` instantiates an arbitrary class by
-fully-qualified name; if it implements `SpecDriven` the spec is injected.
+fully-qualified name; if it implements `SpecDriven` the spec is injected. A name that resolves
+to no class, or to a class that is not a `Transform`, is a `SpecException` while the chain is
+built.
 
-**golt:** explicit registry only. A spec that names an unregistered operation fails at
-construction. Documented as not supported in README.
+**golt:** explicit registry only, so there is no class to load. A spec that names an
+unregistered operation fails while the chain is built: the same phase, and the same thing the
+caller has to do about it. The error wraps `ErrUnknownOp`, so a runner can tell a name the port
+has not built yet from a spec the caller got wrong. Documented as not supported in README.
 
-- [x] S11 closed by design
+**Verified by:** the two cases JOLT's own `chainr/specformat` fixtures assert, as records
+`rejections/chainr/operation-names-a-missing-class` and
+`rejections/chainr/operation-names-a-class-that-is-no-transform` in `testdata/golden.jsonl`.
+Both carry `"reflection": true`, which is how the corpus says that an unknown name is the
+answer here rather than a gap: the harness counts golt's refusal as agreement, and counts
+ordinary unknown names as unimplemented exactly as before.
+
+- [x] S11 verified (`testdata/golden.jsonl`, `internal/harness/harness.go`)
 
 ### S20. A spec of the wrong shape is refused one step earlier than the reference
 

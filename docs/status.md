@@ -10,8 +10,8 @@ modes on top of the same path-element layer. P4 added `remove`, `sort` and the `
 runs them, which closes the corpus: every record passes, none unimplemented. P5 closed the
 semantics contract — the entries still open were the numeric type model and the
 `java.util.regex` dialect — and added a second corpus for the first of those. P6 added the
-records the corpus was missing entirely: what the reference implementation *refuses*, now 65
-of the 248. P7 turned the measuring instrument on specs nobody wrote: a fuzz target over the
+records the corpus was missing entirely: what the reference implementation *refuses*, now 67
+of the 250. P7 turned the measuring instrument on specs nobody wrote: a fuzz target over the
 spec space, which found two crashes the corpus could not have described. P8 ported
 `JoltUtils`, the helpers a caller uses beside the transformers, and gave it a corpus of its own,
 because no fixture calls it. `v0.2.0` is tagged at that point; `v0.2.1` is the patch its corpus
@@ -127,7 +127,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | Package | Java size | Planned | Notes |
 | --- | --- | --- | --- |
 | `chainr` | 433 lines | `[x]` | Compiles an array of entries and runs them in order, each step receiving the last one's output; the registry is the instantiator |
-| `javaregex` | — | `[x]` | The part of `java.util.regex` that RE2 reads the same way: a dialect gate for spec patterns and a translator for replacement strings (S10) |
+| `javaregex` | — | `[x]` | The part of `java.util.regex` that RE2 can be made to read the same way: a dialect gate for spec patterns, a rewriting pass for `.` and the `\s` / `\S` classes, and a translator for replacement strings (S10) |
 | `json` | 1,025 lines (`json-utils`) | `[ ]` | Only if a first-class JSON helper is needed; `encoding/json` covers most of it |
 | `chainr/instantiator` equivalent | 88 lines (`guice`) | `[-]` | Closed by design: explicit registry replaces DI, nothing to port |
 | CLI | 499 lines | `[-]` | Out of scope; a `cmd/` binary may follow, not a library concern |
@@ -143,7 +143,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P3 | `default` / `cardinality` / three modifier modes green (61 fixtures) | `[x]` |
 | P4 | All 11 operations green: `remove`, `sort` and `chainr` added, the whole corpus | `[x]` |
 | P5 | Semantics S1–S19 all `[x]`, every deviation published | `[x]` |
-| P6 | Rejection coverage: 65 records for malformed specs, each refused at the phase JOLT picks, or one step earlier where JOLT crashed (S20) | `[x]` |
+| P6 | Rejection coverage: 67 records for malformed specs, each refused at the phase JOLT picks, or one step earlier where JOLT crashed (S20) | `[x]` |
 | P7 | Fuzzing: a target over the spec space, seeded from the corpus, plus the two crashes it found (S21, S22) | `[x]` |
 | P8 | `JoltUtils` ported to `utils`, and `testdata/utils.jsonl` — 1,108 records from calling it directly — replaying green | `[x]` |
 
@@ -168,7 +168,7 @@ P5 closed with every entry in the semantics contract verified. Two of them neede
 fixture cannot carry. S1–S3 describe which JVM number type a value is, and a JSON document
 cannot say `3` and `3L` apart, so `tools/goldengen/FunctionGen.java` calls the reference
 implementation's stock functions over a typed matrix and writes `testdata/functions.jsonl`:
-1,714 records, every argument built through the JSON parser so that both sides see the value a
+1,762 records, every argument built through the JSON parser so that both sides see the value a
 loaded document holds. `TestTheStockFunctionMatrix` replays them and compares the text each
 result prints, which is the only part of a number a caller can see. The comparison is itself
 held by `TestContainerComparison`, because the matrix carries one map result and that map
@@ -182,18 +182,25 @@ S10 is the other entry a fixture cannot pin, because the fixtures use the regex 
 dialects share. `internal/javaregex` refuses the ones they do not, and the refusal is at two
 depths on purpose: a pattern written in the spec is checked for dialect when the spec is
 compiled, while a merely malformed one waits for the transform, where Java also only fails
-when it asks for a match. Three differences remain inside the allowed set — `$` before a final
-line break, `.` against `\r`, and `\s` against the vertical tab — and they are published in
-semantics S10 rather than papered over. The gate found two constructs that would otherwise
-have diverged silently: `\v` means a vertical whitespace class in Java and a vertical tab in
-RE2, and `(?U)` means Unicode character classes in Java and lazy quantifiers in RE2.
+when it asks for a match. The gate found two constructs that would otherwise have diverged
+silently: `\v` means a vertical whitespace class in Java and a vertical tab in RE2, and
+`(?U)` means Unicode character classes in Java and lazy quantifiers in RE2.
+
+The constructs both dialects accept but read differently are translated rather than published
+where Java's meaning has an exact spelling in RE2: `.` outside a DOTALL scope becomes a class
+over Java's five line terminators, DOTALL being tracked per scope, and `\s` / `\S` become
+classes over Java's six whitespace characters (`\S` inside a character class is refused —
+there is no set difference to write it with). `testdata/functions.jsonl` measures the
+rewriting with eight texts — the five line terminators, a vertical tab, a tab and a space —
+through `split` and `replaceAll`. `$` is the one residual left, published in semantics S10:
+RE2 has no zero-width spelling for "before a final terminator".
 
 P6 closed the one gap the corpus had left. Every fixture described what a *correct* spec
 produces, so nothing measured what the reference does with a wrong one: a port was free to
 accept a spec JOLT rejects, or to reject one it accepts, and the corpus would have stayed
-green either way. 65 records now cover it — the eight specs in
+green either way. 67 records now cover it — the eight specs in
 `modifier/validation/specThatShouldFail.json` through each of the three modify modes (24), and
-41 probes for the shapes a spec can be wrong in: a spec that is not a map, a right hand side
+43 probes for the shapes a spec can be wrong in: a spec that is not a map, a right hand side
 that is not a string, `@` in the middle of a key, `|` repeating itself, `*` mixed with `&`, a
 function name that does not exist, a chainr entry with no operation. Every probe runs through
 the reference like any fixture, so the verdict is what JOLT did rather than what the table
@@ -204,15 +211,24 @@ Three probes needed a change in the port: `Defaultr` never checks that its spec 
 the reference accepts a spec of the wrong shape and dies with a `NullPointerException` during
 the transform. Those records carry `referenceCrashed`, and the harness accepts a refusal while
 the chain is built instead — the same verdict one step earlier, written down as S20 rather
-than left as a quiet divergence. The other 59 records golt already answered the way JOLT did,
+than left as a quiet divergence. The other 61 records golt already answered the way JOLT did,
 which is what the coverage was supposed to establish.
+
+Two of the probes are what makes S11 measured rather than stated. `chainr` loads an operation
+by reflection when the name is not one it knows, so a spec can name a class, and the two
+records are the cases JOLT's own `chainr/specformat` fixtures assert: a class that does not
+exist, and one that is not a `JoltTransform`. Both are refused at phase `spec`, which is also
+the phase golt refuses an unregistered name in. They carry `reflection`, so the harness reads
+that refusal as agreement: the name is unknown on purpose, and falling short of Java's
+flexibility here is the published answer, not a gap. Every other unknown name still reports as
+unimplemented.
 
 P7 is the only milestone that did not come from the reference implementation's own suite.
 Every record before it describes a spec somebody wrote, and a port can be right about all of
 them while panicking on the first spec that is merely strange. `FuzzSpecAndDocument` feeds
 arbitrary bytes to `Decode` and then to all nine operations, and asserts the one thing a
 corpus cannot: whatever arrives, the answer is a `*SpecError`, an `ErrUnknownOp` or a
-document — never a panic, and never an error a caller cannot branch on. Its seeds are the 248
+document — never a panic, and never an error a caller cannot branch on. Its seeds are the 250
 corpus records, so it starts from the shapes that matter and mutates them.
 
 It found two crashes within minutes, and neither is a wrong answer the corpus could hold. A

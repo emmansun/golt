@@ -4,15 +4,19 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Status: `v0.2.1` is released.** All 11 spec aliases —
+**Status: `v0.2.2` is released.** All 11 spec aliases —
 `shift`, `default`, `remove`, `sort`, `cardinality` and the six `modify-*` names — plus the
 `chainr` that runs them in sequence are implemented, and the differential corpus is green in
-full: 248 records, none unimplemented, none mismatching. 65 of them pin what JOLT *refuses*,
+full: 250 records, none unimplemented, none mismatching. 67 of them pin what JOLT *refuses*,
 so a malformed spec is measured as well as a correct one. `v0.2.0` added `utils`, the port of
 `JoltUtils`, with a corpus of its own — 1,108 records the reference answered — and `v0.2.1` is
-the patch that corpus found. The exported names are frozen with `v0.2.0`. What the library
-still does not contain — `json-utils` — is stated in
-[the v0.2.1 release notes](docs/release-notes/v0.2.1.md),
+the patch that corpus found. `v0.2.2` narrows what the compatibility contract leaves open: the
+`java.util.regex` constructs RE2 reads differently (`.`, `\s` and `\S` now read as Java reads
+them, leaving `$` the one residual), and the reflection boundary, which two records now measure
+instead of a paragraph in the semantics contract. The exported names are frozen with `v0.2.0`.
+What the library still does not contain — `json-utils` — is stated in
+[the v0.2.2 release notes](docs/release-notes/v0.2.2.md),
+[the v0.2.1 ones](docs/release-notes/v0.2.1.md),
 [the v0.2.0 ones](docs/release-notes/v0.2.0.md),
 [the v0.1.0 ones](docs/release-notes/v0.1.0.md) and [docs/status.md](docs/status.md), rather
 than left to be discovered.
@@ -68,8 +72,8 @@ testability, not by feature count:
 - [x] P2 — Core: dot-notation parser, 11 path elements, `TraversalStep` chain, `shift` (63/63 fixtures green)
 - [x] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`, plus all 43 built-in functions
 - [x] P4 — `remove`, `sort` and `chainr`: the whole corpus green, none unimplemented
-- [x] P5 — Compatibility hardening: the numeric matrix (`testdata/functions.jsonl`, 1,714 records) and the regex dialect gate
-- [x] P6 — Rejection coverage: 65 records for malformed specs, so refusing the wrong spec is measured too
+- [x] P5 — Compatibility hardening: the numeric matrix (`testdata/functions.jsonl`, 1,762 records) and the regex dialect gate
+- [x] P6 — Rejection coverage: 67 records for malformed specs, so refusing the wrong spec is measured too
 - [x] P7 — Fuzzing: a target over the spec space, seeded from the corpus, and the two crashes it found
 - [x] P8 — `JoltUtils`: `utils.Navigate`, `Store`, `Remove`, `CompactJson` and the key-chain walks, plus `testdata/utils.jsonl`
 
@@ -77,7 +81,7 @@ P0 covers every fixture that describes a transform. The 21 that do not — spec-
 assertions and Java API helpers — are enumerated in
 [tools/goldengen/README.md](tools/goldengen/README.md#what-is-not-covered). The
 twenty-second, `modifier/validation/specThatShouldFail.json`, is the suite's own list of
-specs JOLT asserts are refused; P6 turned it into records, alongside 41 probes for the shapes
+specs JOLT asserts are refused; P6 turned it into records, alongside 43 probes for the shapes
 a spec can be wrong in. Both are run through the reference implementation, so the corpus
 records what JOLT did rather than what a table assumed — which is how one probe turned out to
 be legal after all.
@@ -86,10 +90,10 @@ P1 is the measuring instrument, not a result. Every record now passes, so the
 `unimplemented` count — the coverage figure — reached zero with P4;
 [docs/runner.md](docs/runner.md) describes the comparison rules and the report format.
 
-P5 closed the semantics contract. `testdata/functions.jsonl` holds 1,714 calls the reference
+P5 closed the semantics contract. `testdata/functions.jsonl` holds 1,762 calls the reference
 implementation answered, replayed by `TestTheStockFunctionMatrix`, and `internal/javaregex`
-refuses the patterns RE2 cannot read the way `java.util.regex` does, so a dialect gap is a
-construction error instead of a silent "no value".
+refuses the patterns RE2 cannot read the way `java.util.regex` does — and rewrites the three
+that it can, so a dialect gap is a construction error instead of a silent "no value".
 
 P7 added the instrument a corpus cannot be. `FuzzSpecAndDocument` feeds arbitrary specs and
 documents to all nine operations and asserts the one property no record can state: the answer
@@ -110,6 +114,17 @@ array — and `v0.2.1` is that fix. Where the reference throws, `utils` returns 
 a caller can branch on with `errors.Is`; the reference's oddities — the dot before an index in a
 `SimpleTraversr` path, an empty container that is an object member but not an array element — are
 kept, because a caller relying on them is relying on the reference's behaviour.
+
+`v0.2.2` is the patch those two corpora made possible, and it deals with the two entries the
+contract still carried as prose. `internal/javaregex` rewrites what the two dialects read
+differently wherever Java's meaning has an exact spelling in RE2 — `.` outside a DOTALL scope,
+and the `\s` and `\S` classes — and `testdata/functions.jsonl` grew forty-eight records to
+measure it: eight texts, the five Java line terminators plus a vertical tab, a tab and a space,
+through six calls each. `$` is the one residual no zero-width rewrite can express, and it stays
+published. S11 got the same treatment from the other side: the two `chainr` records that name a
+Java class are the cases JOLT's own `chainr/specformat` fixtures assert, and they carry
+`reflection`, so golt's unregistered-name refusal is measured as the same verdict at the same
+phase rather than described in a paragraph.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
