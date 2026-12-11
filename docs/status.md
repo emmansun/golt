@@ -376,3 +376,25 @@ is where NaN and the infinities are refused. 4.4 ms became 0.84 ms and 22,293 al
 21; a 64 KiB round trip went from 9.3 ms to 1.5 ms. `BenchmarkEncode` and
 `FuzzAppendStringMatchesJSONMarshal` came with it, the second comparing the string each spelling
 stands for rather than its bytes so that `GOEXPERIMENT=jsonv1` stays a difference in the encoder.
+
+A review of P6 to P14, reading for the public API, the reader and concurrency, found three
+defects. None of them changed the answer of a single call, which is why the corpus stayed green
+through all of them.
+
+`modify` wrote a value the spec had written down as an array or an object into the document as
+it stood, so the document and the compiled spec were the same container. Two calls from one
+transform shared it, a later step's write into the output rewrote the spec, and the spec grew
+with every call — which makes the concurrency paragraph of the `Transform` documentation false
+for that path. `argument.copied` now marks such a literal and `evaluate` hands out
+`doc.Clone` of it, which is what `defaultr` has always done for the same reason.
+`TestALiteralContainerIsCopied` runs two calls and checks the second result and the spec.
+
+`utils.CompactJson` panicked on a container that is a nil pointer inside a list: the walk
+entered it, and `Object.Keys` dereferences the receiver. Such a value is written as null, so
+`isNull` now treats the two alike and a list loses it the way it loses a null;
+`TestCompactJsonTreatsANilContainerAsNull` covers both containers.
+
+The writer of P14 refused `json.Number("")` where `json.Marshal` writes `0`, a regression
+against the path it replaced, for the one value of the type a caller gets without writing
+anything. `appendJSON` writes the zero literal as `0` now, and
+`TestEncodingWritesTheZeroNumber` compares with the marshaller rather than with a fixed string.
