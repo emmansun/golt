@@ -21,8 +21,8 @@ func TestLoadReadsTheWholeCorpus(t *testing.T) {
 	}
 	// The count changes only when the corpus is regenerated with wider coverage;
 	// see tools/goldengen/README.md.
-	if len(records) != 183 {
-		t.Fatalf("loaded %d records, want 183", len(records))
+	if len(records) != 245 {
+		t.Fatalf("loaded %d records, want 245", len(records))
 	}
 	for i := 1; i < len(records); i++ {
 		if records[i-1].ID >= records[i].ID {

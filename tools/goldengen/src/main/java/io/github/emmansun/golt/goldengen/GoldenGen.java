@@ -30,6 +30,7 @@ import io.joltcommunity.jolt.Shiftr;
 import io.joltcommunity.jolt.Sortr;
 import io.joltcommunity.jolt.Transform;
 import io.joltcommunity.jolt.common.Optional;
+import io.joltcommunity.jolt.exception.TransformException;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -39,6 +40,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -108,6 +110,7 @@ public final class GoldenGen {
         scanSingleFile(root, "chainr/integration", "chainr", Chainr::fromSpec, records, stats);
         scanSortr(root, "sortr", records, stats);
         scanModifier(root, "modifier", records, stats);
+        scanRejections(root, records, stats);
 
         records.sort(Comparator.comparing(r -> r.get("id").asText()));
 
@@ -128,9 +131,11 @@ public final class GoldenGen {
                         + "  skipped (no expectation / not a case): %d%n"
                         + "  expected spec rejections : %d%n"
                         + "  fixture value differs from actual : %d%n"
-                        + "  fixture type differs from actual  : %d%n",
+                        + "  fixture type differs from actual  : %d%n"
+                        + "  rejection probes refused / accepted : %d / %d%n",
                 records.size(), out, stats.specErrors, stats.transformErrors, stats.skipped,
-                stats.expectedErrors, stats.valueDiffs, stats.typeDiffs);
+                stats.expectedErrors, stats.valueDiffs, stats.typeDiffs,
+                stats.probeRefused, stats.probeAccepted);
     }
 
     /** shift / default / remove / cardinality / chainr: {input, spec, expected} in one file. */
@@ -180,7 +185,7 @@ public final class GoldenGen {
                     noteExpectation(rec, fixtureExpected, actual, id, stats);
                     out.add(rec);
                 } catch (Throwable t) {
-                    out.add(errorRecord(id, "sort", id + "/input.json", null, "transform", t));
+                    out.add(errorRecord(id, "sort", id + "/input.json", null, null, "transform", t));
                     stats.transformErrors++;
                 }
             }
@@ -222,7 +227,7 @@ public final class GoldenGen {
                 try {
                     modifier = mode.create(spec);
                 } catch (Throwable t) {
-                    out.add(markSpecFailure(id, mode.op, rel, specSnapshot, t, stats));
+                    out.add(markSpecFailure(id, mode.op, rel, unit.get("input"), specSnapshot, t, stats));
                     continue;
                 }
                 try {
@@ -235,12 +240,223 @@ public final class GoldenGen {
                     noteExpectation(rec, fixtureExpected, actual, id, stats);
                     out.add(rec);
                 } catch (Throwable t) {
-                    out.add(errorRecord(id, mode.op, rel, spec, "transform", t));
+                    out.add(errorRecord(id, mode.op, rel, unit.get("input"), spec, "transform", t));
                     stats.transformErrors++;
                     System.err.println("transform error: " + id + " -> " + shortMessage(t));
                 }
             }
         }
+    }
+
+    /**
+     * A spec, and the input it would be given, chosen to sit on an edge of what JOLT
+     * accepts.
+     *
+     * <p>JOLT's fixtures describe what a correct spec produces. The opposite case -- a
+     * caller who wrote a spec the implementation refuses -- appears in the whole suite as
+     * a single file, so a port has nothing to be measured against there and is free to
+     * accept what JOLT rejects, or to reject what JOLT accepts. Both are bugs a caller
+     * cannot work around, which is why these cases are part of the corpus.
+     */
+    private record Probe(String name, String op, Object spec, Object input) {
+    }
+
+    private static Probe probe(String op, String name, Object spec, Object input) {
+        return new Probe("rejections/" + op + "/" + name, op, spec, input);
+    }
+
+    /**
+     * A spec map written down in the order given. The order is part of a spec: it decides
+     * which of two overlapping wildcards wins, so a HashMap would make the corpus depend
+     * on the JVM's hash seed.
+     */
+    private static Map<String, Object> spec(Object... keysAndValues) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < keysAndValues.length; i += 2) {
+            map.put((String) keysAndValues[i], keysAndValues[i + 1]);
+        }
+        return map;
+    }
+
+    /**
+     * Every edge this generator can find without knowing what the answer will be.
+     *
+     * <p>Each one is run through the reference implementation exactly like a fixture, so
+     * what the corpus records is what JOLT did -- an exception at a particular phase, or
+     * an output -- rather than what this table expected. A probe that turns out to be
+     * accepted becomes an ordinary case, which is just as useful: it is the direction
+     * where a port is free to be too strict.
+     */
+    private static final List<Probe> PROBES = List.of(
+            // shift: the spec has to be a map, and its leaves have to name output paths.
+            probe("shift", "spec-is-null", null, spec("a", 1)),
+            probe("shift", "spec-is-a-list", List.of(), spec("a", 1)),
+            probe("shift", "spec-is-a-string", "a", spec("a", 1)),
+            probe("shift", "rhs-is-a-number", spec("a", 1), spec("a", 1)),
+            probe("shift", "rhs-list-holds-a-number", spec("a", List.of("b", 1)), spec("a", 1)),
+            probe("shift", "empty-object-as-value", spec("a", spec()), spec("a", 1)),
+            probe("shift", "at-key-with-children", spec("@", spec("a", "b")), spec("a", 1)),
+            probe("shift", "dollar-key-with-children", spec("$", spec("a", "b")), spec("a", 1)),
+            probe("shift", "lhs-has-an-at-in-the-middle", spec("a@b", "x"), spec("a", 1)),
+            probe("shift", "lhs-mixes-star-and-amp", spec("a&*", "x"), spec("a", 1)),
+            probe("shift", "lhs-has-two-brackets", spec("[0][1]", "x"), spec("a", 1)),
+            probe("shift", "rhs-has-a-bare-at-step", spec("a", "x.@.y"), spec("a", 1)),
+            probe("shift", "or-key-repeats-itself", spec("a|a", "x"), spec("a", 1)),
+
+            // default: its keys are a language of their own, and it refuses some inputs.
+            probe("default", "spec-is-null", null, spec("a", 1)),
+            probe("default", "spec-is-a-list", List.of(), spec("a", 1)),
+            probe("default", "spec-is-a-string", "a", spec("a", 1)),
+            probe("default", "star-key-has-extra-characters", spec("a*b", 1), spec("a", 1)),
+            probe("default", "input-is-a-top-level-list", spec("a", 1), List.of(1, 2, 3)),
+
+            // remove and cardinality: the spec-type check each one opens with.
+            probe("remove", "spec-is-null", null, spec("a", 1)),
+            probe("remove", "spec-is-a-list", List.of(), spec("a", 1)),
+            probe("remove", "spec-is-a-number", 7, spec("a", 1)),
+            probe("cardinality", "spec-is-null", null, spec("a", 1)),
+            probe("cardinality", "spec-is-a-list", List.of(), spec("a", 1)),
+            probe("cardinality", "at-key-with-children", spec("@", spec("a", "ONE")), spec("a", 1)),
+            probe("cardinality", "empty-object-as-value", spec("a", spec()), spec("a", 1)),
+            probe("cardinality", "rhs-is-not-a-cardinality", spec("a", "NOPE"), spec("a", 1)),
+
+            // modify: a function name is typed by hand, so a typo is a likely mistake.
+            probe("modify-overwrite-beta", "spec-is-null", null, spec("a", 1)),
+            probe("modify-overwrite-beta", "spec-is-a-list", List.of(), spec("a", 1)),
+            probe("modify-overwrite-beta", "spec-is-a-string", "a", spec("a", 1)),
+            probe("modify-overwrite-beta", "unknown-function",
+                    spec("a", "=noSuchFunction(1)"), spec("a", 1)),
+
+            // chainr: an entry is a hand-written object, and every field in it can be wrong.
+            probe("chainr", "spec-is-a-map", spec(), spec("a", 1)),
+            probe("chainr", "spec-is-an-empty-list", List.of(), spec("a", 1)),
+            probe("chainr", "entry-is-a-string", List.of("shift"), spec("a", 1)),
+            probe("chainr", "entry-without-an-operation",
+                    List.of(spec("spec", spec("*", "&"))), spec("a", 1)),
+            probe("chainr", "operation-is-not-a-string",
+                    List.of(spec("operation", 1, "spec", spec())), spec("a", 1)),
+            probe("chainr", "operation-is-blank",
+                    List.of(spec("operation", "  ", "spec", spec())), spec("a", 1)),
+            probe("chainr", "chainr-nests-itself",
+                    List.of(spec("operation", "chainr", "spec", List.of())), spec("a", 1)),
+            probe("chainr", "step-without-a-spec",
+                    List.of(spec("operation", "shift")), spec("a", 1)));
+
+    /**
+     * Records the cases where a caller is likely to be wrong: the one fixture JOLT's own
+     * suite asserts is refused, plus the probes above.
+     */
+    private static void scanRejections(Path root, List<ObjectNode> out, Stats stats) {
+        scanModifierValidation(root, out, stats);
+        for (Probe probe : PROBES) {
+            emitProbe(probe, out, stats);
+        }
+    }
+
+    /**
+     * modifier/validation/specThatShouldFail.json is the one fixture in the suite that
+     * exists to be refused: ModifierTest runs every spec in it through all three modes and
+     * expects a SpecException. scanModifier skips the directory because the file carries no
+     * "expected" key, so it is read here instead.
+     */
+    private static void scanModifierValidation(Path root, List<ObjectNode> out, Stats stats) {
+        Path file = root.resolve("modifier").resolve("validation").resolve("specThatShouldFail.json");
+        if (!Files.isRegularFile(file)) {
+            return;
+        }
+        Object read;
+        try {
+            read = MAPPER.readValue(file.toFile(), Object.class);
+        } catch (IOException e) {
+            System.err.println("skipping unreadable fixture: " + file + " -> " + shortMessage(e));
+            stats.skipped++;
+            return;
+        }
+        if (!(read instanceof List<?> specs)) {
+            System.err.println("skipping non-list fixture: " + file);
+            stats.skipped++;
+            return;
+        }
+        // The specs describe photo thumbnails; the input only matters if one of them is
+        // accepted, which is exactly what a run tells us.
+        Object input = spec("thumbnail", spec(
+                "1", spec("label", "^photo.label.main"),
+                "2", spec("label", "aux photo")));
+        for (int index = 0; index < specs.size(); index++) {
+            for (ModifierMode mode : ModifierMode.values()) {
+                String name = String.format("rejections/modifier-validation/%02d.%s",
+                        index + 1, mode.suffix);
+                emitProbe(new Probe(name, mode.op, specs.get(index), input), out, stats);
+            }
+        }
+    }
+
+    /** Compiles and runs one probe, recording a refusal at the phase it happened in. */
+    private static void emitProbe(Probe probe, List<ObjectNode> out, Stats stats) {
+        Object specSnapshot = snapshot(probe.spec());
+        Runner transform;
+        try {
+            transform = compile(probe.op(), probe.spec());
+        } catch (Throwable t) {
+            out.add(rejectionRecord(probe.name(), probe.op(), probe.input(), specSnapshot, "spec", t));
+            stats.probeRefused++;
+            return;
+        }
+        try {
+            Object actual = transform.run(deepCopy(probe.input()));
+            ObjectNode rec = newRecord(probe.name(), probe.op(), probe.name(),
+                    snapshot(probe.input()), specSnapshot, null);
+            rec.set("expected", canonicalTree(actual));
+            out.add(rec);
+            stats.probeAccepted++;
+            System.err.println("probe accepted: " + probe.name());
+        } catch (Throwable t) {
+            out.add(rejectionRecord(probe.name(), probe.op(), probe.input(), specSnapshot, "transform", t));
+            stats.probeRefused++;
+        }
+    }
+
+    /** What a probe runs: a compiled transform, called the way a caller would. */
+    private interface Runner {
+        Object run(Object input);
+    }
+
+    /** The same two steps the differential harness takes: compile, then transform. */
+    private static Runner compile(String op, Object spec) {
+        switch (op) {
+            case "shift":
+                return new Shiftr(spec)::transform;
+            case "default":
+                return new Defaultr(spec)::transform;
+            case "remove":
+                return new Removr(spec)::transform;
+            case "cardinality":
+                return new CardinalityTransform(spec)::transform;
+            case "sort":
+                return new Sortr()::transform;
+            case "modify-overwrite-beta":
+                return modifier(new Modifier.Overwritr(spec));
+            case "modify-default-beta":
+                return modifier(new Modifier.Defaultr(spec));
+            case "modify-define-beta":
+                return modifier(new Modifier.Definr(spec));
+            case "chainr":
+                return Chainr.fromSpec(spec)::transform;
+            default:
+                throw new IllegalArgumentException("no factory for " + op);
+        }
+    }
+
+    /** A modifier reads a context, and none of the probes has one. */
+    private static Runner modifier(Modifier modifier) {
+        return input -> modifier.transform(input, null);
+    }
+
+    private static ObjectNode rejectionRecord(String id, String op, Object input, Object spec,
+                                              String phase, Throwable t) {
+        ObjectNode rec = errorRecord(id, op, id, input, spec, phase, t);
+        rec.put("expectError", true);
+        return rec;
     }
 
     private static void emit(String id, String op, String fixture, Object input, Object rawSpec,
@@ -251,7 +467,7 @@ public final class GoldenGen {
         try {
             transform = factory.apply(rawSpec);
         } catch (Throwable t) {
-            out.add(markSpecFailure(id, op, fixture, spec, t, stats));
+            out.add(markSpecFailure(id, op, fixture, input, spec, t, stats));
             return;
         }
         try {
@@ -262,15 +478,15 @@ public final class GoldenGen {
             noteExpectation(rec, fixtureExpected, actual, id, stats);
             out.add(rec);
         } catch (Throwable t) {
-            out.add(errorRecord(id, op, fixture, spec, "transform", t));
+            out.add(errorRecord(id, op, fixture, input, spec, "transform", t));
             stats.transformErrors++;
             System.err.println("transform error: " + id + " -> " + shortMessage(t));
         }
     }
 
-    private static ObjectNode markSpecFailure(String id, String op, String fixture, Object spec,
-                                              Throwable t, Stats stats) {
-        ObjectNode rec = errorRecord(id, op, fixture, spec, "spec", t);
+    private static ObjectNode markSpecFailure(String id, String op, String fixture, Object input,
+                                              Object spec, Throwable t, Stats stats) {
+        ObjectNode rec = errorRecord(id, op, fixture, input, spec, "spec", t);
         if (KNOWN_NEGATIVE.contains(id)) {
             rec.put("expectError", true);
             stats.expectedErrors++;
@@ -295,17 +511,30 @@ public final class GoldenGen {
         return rec;
     }
 
-    private static ObjectNode errorRecord(String id, String op, String fixture, Object spec,
-                                          String phase, Throwable t) {
+    private static ObjectNode errorRecord(String id, String op, String fixture, Object input,
+                                          Object spec, String phase, Throwable t) {
         ObjectNode rec = MAPPER.createObjectNode();
         rec.put("id", id);
         rec.put("op", op);
         rec.put("fixture", fixture);
+        if (input != null) {
+            rec.set("input", MAPPER.valueToTree(input));
+        }
         rec.set("spec", MAPPER.valueToTree(spec));
         ObjectNode err = rec.putObject("error");
         err.put("phase", phase);
         err.put("type", t.getClass().getSimpleName());
         err.put("message", shortMessage(t));
+        // A SpecException or a TransformException is the reference implementation refusing
+        // something on purpose, and the phase it chose is part of the contract. A crash
+        // during transform is not: a NullPointerException names no rule, and a port that
+        // recognises the malformed spec and refuses it while the chain is built is refusing
+        // earlier rather than differently. The record says which of the two it is instead of
+        // treating a crash as a contract. A refusal at spec phase needs no such mark: it is
+        // already as early as a caller can hear about it.
+        if ("transform".equals(phase) && !(t instanceof TransformException)) {
+            rec.put("referenceCrashed", true);
+        }
         return rec;
     }
 
@@ -566,5 +795,7 @@ public final class GoldenGen {
         int expectedErrors;
         int valueDiffs;
         int typeDiffs;
+        int probeRefused;
+        int probeAccepted;
     }
 }

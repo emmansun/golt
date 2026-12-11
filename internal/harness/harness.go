@@ -159,6 +159,14 @@ func run(record *golden.Record, produce Producer, maxDiffs int) *Result {
 			result.Status = Pass
 			break
 		}
+		// The reference implementation dies here rather than refusing, and only a port that
+		// refuses the same malformed spec at build time can do better: the caller hears
+		// about the mistake before the first document arrives, and no document is at stake
+		// because the reference produced none.
+		if record.ReferenceCrashed && info.Phase == "spec" {
+			result.Status = Pass
+			break
+		}
 		result.Status = Mismatch
 		result.Mismatch = WrongPhase
 		result.Error = info

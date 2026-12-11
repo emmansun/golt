@@ -6,10 +6,10 @@
 
 **Status: `v0.1.0` is released.** All 11 spec aliases — `shift`, `default`, `remove`, `sort`,
 `cardinality` and the six `modify-*` names — plus the `chainr` that runs them in sequence are
-implemented, and the differential corpus is green in full: 183 of its 183 records, none
-unimplemented. The tag freezes the exported names listed under [Versioning](#versioning).
-What it deliberately does not contain — `json-utils`, `JoltUtils`, and the rejection cases the
-corpus does not yet pin — is stated in
+implemented, and the differential corpus is green in full: 245 records, none unimplemented,
+none mismatching. 62 of them pin what JOLT *refuses*, so a malformed spec is measured as well
+as a correct one. The tag freezes the exported names listed under [Versioning](#versioning).
+What it deliberately does not contain — `json-utils` and `JoltUtils` — is stated in
 [the v0.1.0 release notes](docs/release-notes/v0.1.0.md) and [docs/status.md](docs/status.md),
 rather than left to be discovered.
 
@@ -63,13 +63,18 @@ testability, not by feature count:
 - [x] P1 — Go differential runner (`cmd/goltdiff`): diffs golt against the corpus, writes a JSON report
 - [x] P2 — Core: dot-notation parser, 11 path elements, `TraversalStep` chain, `shift` (63/63 fixtures green)
 - [x] P3 — `modify-overwrite` / `modify-default` / `modify-define`, `default`, `cardinality`, plus all 43 built-in functions
-- [x] P4 — `remove`, `sort` and `chainr`: 183 of 183 records green, none unimplemented
+- [x] P4 — `remove`, `sort` and `chainr`: the whole corpus green, none unimplemented
 - [x] P5 — Compatibility hardening: the numeric matrix (`testdata/functions.jsonl`, 1,714 records) and the regex dialect gate
+- [x] P6 — Rejection coverage: 62 records for malformed specs, so refusing the wrong spec is measured too
 
-P0 covers every fixture that describes a transform. The 22 that do not — spec-loading
-assertions, Java API helpers, and two negative cases — are enumerated in
-[tools/goldengen/README.md](tools/goldengen/README.md#what-is-not-covered); widening the
-rejection coverage is the next piece of work.
+P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
+assertions and Java API helpers — are enumerated in
+[tools/goldengen/README.md](tools/goldengen/README.md#what-is-not-covered). The
+twenty-second, `modifier/validation/specThatShouldFail.json`, is the suite's own list of
+specs JOLT asserts are refused; P6 turned it into records, alongside 38 probes for the shapes
+a spec can be wrong in. Both are run through the reference implementation, so the corpus
+records what JOLT did rather than what a table assumed — which is how one probe turned out to
+be legal after all.
 
 P1 is the measuring instrument, not a result. Every record now passes, so the
 `unimplemented` count — the coverage figure — reached zero with P4;

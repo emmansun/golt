@@ -337,6 +337,20 @@ type Transformer struct {
 // express "the document itself is an array", so which of the two applies is only
 // known when a document arrives.
 func New(specTree any) (*Transformer, error) {
+	// The reference implementation does not check this. It wraps whatever it was given
+	// under a root key, builds a spec that matches nothing, and then dies inside
+	// transform with a NullPointerException -- so a caller learns about a spec of the
+	// wrong shape only when the first document arrives. Refusing it here is the same
+	// verdict one step earlier, which is what the corpus accepts (see
+	// docs/semantics.md, S20), and no working spec is affected: every one of them is a
+	// map.
+	if specTree == nil {
+		return nil, fmt.Errorf("Defaultr expected a spec of Map type, got 'null'.")
+	}
+	if _, ok := specTree.(*doc.Object); !ok {
+		return nil, fmt.Errorf("Defaultr expected a spec of Map type, got %T", specTree)
+	}
+
 	mapRoot, err := rootKey("root", specTree)
 	if err != nil {
 		return nil, err

@@ -7,9 +7,11 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` implemented and d
 
 `shift` closed first, and P3 added `default`, `cardinality` and the three `modify-*`
 modes on top of the same path-element layer. P4 added `remove`, `sort` and the `chainr` that
-runs them, which closes the corpus: 183 of its 183 records pass, none unimplemented. P5
-closed the semantics contract — the entries still open were the numeric type model and the
-`java.util.regex` dialect — and added a second corpus for the first of those.
+runs them, which closes the corpus: every record passes, none unimplemented. P5 closed the
+semantics contract — the entries still open were the numeric type model and the
+`java.util.regex` dialect — and added a second corpus for the first of those. P6 added the
+records the corpus was missing entirely: what the reference implementation *refuses*, now 62
+of the 245.
 
 ## Operations
 
@@ -134,8 +136,9 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P1 | `cmd/goltdiff` reports pass / mismatch / unimplemented for every record, as JSON | `[x]` |
 | P2 | `shift` green on all 63 shiftr fixtures and the path-element unit tests | `[x]` |
 | P3 | `default` / `cardinality` / three modifier modes green (61 fixtures) | `[x]` |
-| P4 | All 11 operations green: `remove`, `sort` and `chainr` added, 183 of 183 records | `[x]` |
+| P4 | All 11 operations green: `remove`, `sort` and `chainr` added, the whole corpus | `[x]` |
 | P5 | Semantics S1–S19 all `[x]`, every deviation published | `[x]` |
+| P6 | Rejection coverage: 62 records for malformed specs, each refused at the phase JOLT picks, or one step earlier where JOLT crashed (S20) | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -145,7 +148,7 @@ P3 closed with 164 passing and 19 still unimplemented — 11 `remove`, 7 `chainr
 `internal/modifier` carries the unit tests for the modes, the function call paths, the spec
 errors and function registration.
 
-P4 closed with 183 of 183 records passing and nothing unimplemented, held by
+P4 closed with every record passing and nothing unimplemented, held by
 `TestEveryOperationIsGreen` — the whole exit criterion, not one operation's share of it. The
 corpus cannot prove two things the unit tests cover instead. `sort` has a single record and the
 diff deliberately ignores member order, so `internal/sortr` compares serialised output and pins
@@ -177,3 +180,22 @@ line break, `.` against `\r`, and `\s` against the vertical tab — and they are
 semantics S10 rather than papered over. The gate found two constructs that would otherwise
 have diverged silently: `\v` means a vertical whitespace class in Java and a vertical tab in
 RE2, and `(?U)` means Unicode character classes in Java and lazy quantifiers in RE2.
+
+P6 closed the one gap the corpus had left. Every fixture described what a *correct* spec
+produces, so nothing measured what the reference does with a wrong one: a port was free to
+accept a spec JOLT rejects, or to reject one it accepts, and the corpus would have stayed
+green either way. 62 records now cover it — the eight specs in
+`modifier/validation/specThatShouldFail.json` through each of the three modify modes (24), and
+38 probes for the shapes a spec can be wrong in: a spec that is not a map, a right hand side
+that is not a string, `@` in the middle of a key, `|` repeating itself, `*` mixed with `&`, a
+function name that does not exist, a chainr entry with no operation. Every probe runs through
+the reference like any fixture, so the verdict is what JOLT did rather than what the table
+assumed; one probe came back legal — `=noSuchFunction(...)` is silently skipped, not refused —
+which is the direction where a port could be too strict.
+
+Three probes needed a change in the port: `Defaultr` never checks that its spec is a map, so
+the reference accepts a spec of the wrong shape and dies with a `NullPointerException` during
+the transform. Those records carry `referenceCrashed`, and the harness accepts a refusal while
+the chain is built instead — the same verdict one step earlier, written down as S20 rather
+than left as a quiet divergence. The other 59 records golt already answered the way JOLT did,
+which is what the coverage was supposed to establish.

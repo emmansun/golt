@@ -42,6 +42,13 @@ type Record struct {
 	ExpectError bool     `json:"expectError,omitempty"`
 	Error       *Failure `json:"error,omitempty"`
 
+	// ReferenceCrashed marks a record where the reference implementation did not refuse
+	// the spec but died, with an exception that names no rule: a NullPointerException, a
+	// ClassCastException. A port that recognises the malformed spec and refuses it while
+	// the chain is built is refusing earlier, which is the outcome the caller wants; the
+	// harness therefore accepts a spec-phase refusal here, and only here.
+	ReferenceCrashed bool `json:"referenceCrashed,omitempty"`
+
 	// Where the fixture's own stated expectation and the reference disagreed when
 	// the corpus was generated. Informational: a port is measured against
 	// Expected, not against the fixture.
@@ -146,6 +153,8 @@ func (r *Record) validate() error {
 		return fmt.Errorf("%s: error phase %q is neither spec nor transform", r.ID, r.Error.Phase)
 	case !r.ExpectError && r.Error != nil:
 		return fmt.Errorf("%s: error recorded without expectError", r.ID)
+	case !r.ExpectError && r.ReferenceCrashed:
+		return fmt.Errorf("%s: referenceCrashed without expectError", r.ID)
 	case !r.ExpectError && !r.HasExpected():
 		return fmt.Errorf("%s: neither an expected output nor an expected failure", r.ID)
 	}

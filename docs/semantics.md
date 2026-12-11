@@ -234,6 +234,31 @@ construction. Documented as not supported in README.
 
 - [x] S11 closed by design
 
+### S20. A spec of the wrong shape is refused one step earlier than the reference
+
+*Added after S19, and filed here rather than in Part 4 because it is a deviation: entries are
+numbered in the order they were written down, not in the order they appear.*
+
+**Java:** `Defaultr` does not check that its spec is a `Map`. It wraps whatever it was given
+under a `root` key, builds a tree whose only child is that spec, and dies inside `transform`
+with `NullPointerException: Cannot invoke "java.util.Collection.toArray()" because "c" is
+null`. The spec is refused eventually, but only once a document is handed over, and with an
+exception that names no rule.
+
+**golt:** `defaultr.New` refuses a spec that is neither `nil` nor `*doc.Object`, with the
+verdict the other four operations already give: a `*SpecError` naming the type it expected.
+What a caller can observe changes only in *when* the error arrives, and nothing that works
+today is affected, because every spec that runs is a map. The earlier arrival is what the
+corpus accepts: the three records for this case carry `referenceCrashed`, and the harness
+treats a spec-phase refusal as a pass only where the reference crashed instead of refusing a
+spec ("The reference implementation dies here rather than refusing"). Reproducing the crash
+would only keep the mistake hidden from the caller for longer.
+
+**Verified by:** `testdata/golden.jsonl` — `rejections/default/spec-is-null`, `-is-a-list`,
+`-is-a-string`; the harness rule itself is pinned by `TestFailures` in `internal/harness`.
+
+- [x] S20 implemented (`internal/defaultr`, `internal/harness`)
+
 ---
 
 ## Part 4 — Implementation hazards (not JOLT behaviour, but port-specific)

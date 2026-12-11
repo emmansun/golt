@@ -26,7 +26,10 @@ func corpus(t *testing.T) []*golden.Record {
 // echoProducer produces what the reference produced, which must therefore pass.
 func echoProducer(record *golden.Record) (any, error) {
 	if record.ExpectError {
-		return nil, &golt.SpecError{Reason: record.Error.Message}
+		if record.Error.Phase == "spec" {
+			return nil, &golt.SpecError{Reason: record.Error.Message}
+		}
+		return nil, errors.New(record.Error.Message)
 	}
 	return record.ExpectedValue()
 }
@@ -38,10 +41,10 @@ func echoProducer(record *golden.Record) (any, error) {
 func TestCorpusIsSelfConsistent(t *testing.T) {
 	report := Run(corpus(t), echoProducer, Options{})
 
-	if report.Totals.Records != 183 {
-		t.Fatalf("ran %d records, want 183", report.Totals.Records)
+	if report.Totals.Records != 245 {
+		t.Fatalf("ran %d records, want 245", report.Totals.Records)
 	}
-	if report.Totals.Pass != 183 || report.Totals.Mismatch != 0 {
+	if report.Totals.Pass != 245 || report.Totals.Mismatch != 0 {
 		t.Fatalf("totals = %+v, want everything to pass", report.Totals)
 	}
 }
@@ -116,6 +119,7 @@ func TestDifferencesAreTruncated(t *testing.T) {
 func TestFailures(t *testing.T) {
 	rejectSpec := `{"id":"a","op":"shift","fixture":"f","input":{},"spec":{},"expectError":true,"error":{"phase":"spec","type":"SpecException","message":"bad RHS"}}`
 	rejectTransform := `{"id":"a","op":"shift","fixture":"f","input":{},"spec":{},"expectError":true,"error":{"phase":"transform","type":"TransformException","message":"bad input"}}`
+	referenceCrash := `{"id":"a","op":"default","fixture":"f","input":{},"spec":null,"expectError":true,"error":{"phase":"transform","type":"NullPointerException","message":"c is null"},"referenceCrashed":true}`
 	accept := `{"id":"a","op":"shift","fixture":"f","input":{},"spec":{},"expected":{}}`
 
 	specFailure := func(*golden.Record) (any, error) { return nil, &golt.SpecError{Reason: "bad RHS"} }
@@ -161,6 +165,22 @@ func TestFailures(t *testing.T) {
 		{
 			name: "the reference failure mirrors into the report",
 			line: rejectTransform, produce: transformFailure, want: Pass,
+		},
+		{
+			// A crash names no rule, so refusing the same spec while the chain is built is
+			// the same verdict one step earlier rather than a disagreement.
+			name: "refusing earlier than a reference crash is a pass",
+			line: referenceCrash, produce: specFailure, want: Pass,
+		},
+		{
+			name: "accepting a spec the reference crashed on is still a miss",
+			line: referenceCrash, produce: succeeds, want: Mismatch, wantKind: MissingError,
+		},
+		{
+			// The mark is what excuses the early refusal; a refusal the reference made
+			// deliberately does not get it.
+			name: "a reference refusal is not excused at the wrong phase",
+			line: rejectTransform, produce: specFailure, want: Mismatch, wantKind: WrongPhase,
 		},
 	}
 

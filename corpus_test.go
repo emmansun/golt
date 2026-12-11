@@ -56,23 +56,27 @@ func checkNoMismatch(t *testing.T, report *harness.Report) {
 // fixture the reference implementation shifts has to come out the same, and
 // nothing may mismatch. The unimplemented count is deliberately not asserted:
 // it is the coverage figure, and it is expected to fall as operations land.
+//
+// The count is 63 fixtures plus the 13 malformed specs under rejections/shift.
 func TestShiftIsGreen(t *testing.T) {
 	report := runCorpus(t)
 
-	checkOp(t, report, "shift", 63)
+	checkOp(t, report, "shift", 76)
 	checkNoMismatch(t, report)
 }
 
 // TestModifyIsGreen is the exit criterion of the three modify modes. They share
 // one implementation, so the aliases are counted together: 36 overwrite, 22
-// default and 21 define fixtures.
+// default and 21 define fixtures. Each mode also carries the eight malformed
+// specs JOLT's own ModifierTest asserts are refused, and overwrite carries four
+// more probes.
 func TestModifyIsGreen(t *testing.T) {
 	report := runCorpus(t)
 
 	for op, records := range map[string]int{
-		"modify-overwrite-beta": 36,
-		"modify-default-beta":   22,
-		"modify-define-beta":    21,
+		"modify-overwrite-beta": 48,
+		"modify-default-beta":   30,
+		"modify-define-beta":    29,
 	} {
 		checkOp(t, report, op, records)
 	}
@@ -84,8 +88,8 @@ func TestModifyIsGreen(t *testing.T) {
 func TestDefaultAndCardinalityAreGreen(t *testing.T) {
 	report := runCorpus(t)
 
-	checkOp(t, report, "default", 13)
-	checkOp(t, report, "cardinality", 9)
+	checkOp(t, report, "default", 18)
+	checkOp(t, report, "cardinality", 14)
 	checkNoMismatch(t, report)
 }
 
@@ -95,9 +99,9 @@ func TestDefaultAndCardinalityAreGreen(t *testing.T) {
 func TestEveryOperationIsGreen(t *testing.T) {
 	report := runCorpus(t)
 
-	checkOp(t, report, "remove", 11)
+	checkOp(t, report, "remove", 14)
 	checkOp(t, report, "sort", 1)
-	checkOp(t, report, "chainr", 7)
+	checkOp(t, report, "chainr", 15)
 	checkNoMismatch(t, report)
 
 	if report.Totals.Unimplemented != 0 {

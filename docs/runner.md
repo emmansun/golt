@@ -34,13 +34,17 @@ coverage figure stays visible rather than being mistaken for a pass rate.
 ```json
 {
   "golden": "testdata/golden.jsonl",
-  "totals": { "records": 183, "pass": 63, "mismatch": 0, "unimplemented": 120 },
-  "byOp": { "shift": { "records": 63, "pass": 63, "mismatch": 0, "unimplemented": 0 } },
+  "totals": { "records": 245, "pass": 245, "mismatch": 0, "unimplemented": 0 },
+  "byOp": { "shift": { "records": 76, "pass": 76, "mismatch": 0, "unimplemented": 0 } },
   "results": [
     { "id": "shiftr/identity", "op": "shift", "status": "pass" }
   ]
 }
 ```
+
+This is the run as it stands. While only `shift` existed it read `records: 183, pass: 63,
+unimplemented: 120`, which is what the third count is for: the corpus is written before the port
+is, so "not built yet" has to be told apart from "wrong".
 
 `results` holds one entry per record, in corpus order.
 
@@ -61,7 +65,11 @@ triaged:
 - `missing-error` — the reference rejected the spec, golt accepted it.
 - `wrong-phase` — both rejected, at different points. A spec the reference
   refuses to compile must not be accepted and then fail during a transform: the
-  caller who wrote it needs to hear about it when the chain is built.
+  caller who wrote it needs to hear about it when the chain is built. The one exception is
+  directional: where a record carries `referenceCrashed`, the reference did not refuse the spec
+  at all — it died inside the transform — so golt refusing it while the chain is built is the
+  same verdict one step earlier, and passes. See S20 in [semantics.md](semantics.md) and
+  [`referenceCrashed`](../tools/goldengen/README.md#referencecrashed) in the record format.
 
 ## Comparison rules
 

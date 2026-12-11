@@ -65,6 +65,7 @@ One JSON object per line, sorted by `id`.
 | `expected` | **what JOLT actually produced** |
 | `expectError` | the spec is supposed to be rejected; see `error` |
 | `error` | `{phase, type, message}`, where `phase` is `spec` or `transform` |
+| `referenceCrashed` | JOLT died while transforming instead of refusing; see [Rejection coverage](#rejection-coverage) |
 | `typeDiff` | fixture and JOLT agree on JSON text but not on Java types |
 | `valueDiff` | fixture and JOLT disagree on JSON text |
 | `diffs` | at most five `path: fixture=… actual=…` strings |
@@ -133,35 +134,69 @@ written with sorted keys, so that a container compares on content.
 
 ## Coverage
 
-183 records over 141 fixtures in `golden.jsonl`, covering all seven chainr operations:
+183 records over 141 fixtures in `golden.jsonl`, plus 62 records that pin what JOLT refuses.
+Every one of the seven chainr operations is covered:
 
-| op | records |
-|---|---|
-| `shift` | 63 |
-| `default` | 13 |
-| `remove` | 11 |
-| `modify-overwrite-beta` | 36 |
-| `modify-default-beta` | 22 |
-| `modify-define-beta` | 21 |
-| `cardinality` | 9 |
-| `chainr` | 7 |
-| `sort` | 1 |
-| **total** | **183** |
+| op | fixtures | rejection cases |
+|---|---|---|
+| `shift` | 63 | 13 |
+| `default` | 13 | 5 |
+| `remove` | 11 | 3 |
+| `modify-overwrite-beta` | 36 | 12 |
+| `modify-default-beta` | 22 | 8 |
+| `modify-define-beta` | 21 | 8 |
+| `cardinality` | 9 | 5 |
+| `chainr` | 7 | 8 |
+| `sort` | 1 | 0 |
+| **total** | **183** | **62** |
+
+## Rejection coverage
+
+A fixture describes what a correct spec produces. Nothing in JOLT's suite described what
+happens to a *wrong* one — the whole corpus held a single `expectError` record — so a port had
+nothing to be measured against there, and was free to accept a spec JOLT rejects or to reject
+one JOLT accepts. Both are bugs, and both are the kind that only surface in production,
+because the spec that is wrong is written by whoever configures the deployment.
+
+Two things fill that gap, and neither writes down an expected verdict by hand:
+
+- **The suite's own negative fixtures.** `modifier/validation/specThatShouldFail.json` is a
+  list of specs `ModifierTest` runs through all three modify modes and asserts are refused;
+  that is 8 specs × 3 modes = 24 records.
+- **A probe table in `GoldenGen`.** 38 spec/input pairs, one per way a spec can be malformed:
+  a spec that is not a map, a right hand side that is not a string, an `@` in the middle of a
+  key, a `|` that repeats itself, a `*` mixed with `&`, a function name that does not exist, a
+  chainr entry without an operation. Each is compiled and run through the reference exactly
+  like a fixture, so what the corpus records is what JOLT did — a refusal at a particular
+  phase, or an output, if the probe turns out to be legal after all. A probe that JOLT accepts
+  is just as useful as one it refuses: it is the direction where a port could be too strict.
+
+Names under `rejections/` are probes rather than fixture files, which is why their `fixture`
+field repeats the id.
+
+### `referenceCrashed`
+
+Three probes end in a `NullPointerException` rather than a refusal: `Defaultr` never checks
+that the spec is a map, so a spec of the wrong shape builds a tree that matches nothing and
+dies during the transform. A crash names no rule, so it is not a contract a port has to
+reproduce — refusing the same spec while the chain is built is the same verdict one step
+earlier, and the harness accepts that only where the record says `referenceCrashed`. The
+deviation itself is written down as S20 in [docs/semantics.md](../../docs/semantics.md).
 
 ## What is not covered
 
-22 fixtures are not transform cases and are deliberately skipped:
+21 fixtures are not transform cases and are deliberately skipped:
 
 - `chainr/{context,increments,specformat,specloading,transforms}` — spec loading and
   chain sequencing, asserted from Java code rather than from `{input, spec, expected}`
 - `deepcopy`, `sample`, `utils` — exercise Java API helpers (`DeepCopy`, `JoltUtils`)
   rather than transformer behaviour
-- `cardinality/failCardinalityType`, `modifier/validation/specThatShouldFail` — negative
-  cases that each need their own driver
+- `cardinality/failCardinalityType` — a negative case whose driver asserts the exception
+  type from Java code
 
-Rejection behaviour is currently covered by exactly one record, `removr/negativeTestCases`,
-which carries `expectError: true`. The mechanism works; the list of expected-rejection
-fixtures is not yet complete. Widening it is the next piece of work, ahead of any port.
+The twenty-second, `modifier/validation/specThatShouldFail.json`, contains no transformation
+at all: it is the list of specs `ModifierTest` asserts are refused, and reading it is what
+[Rejection coverage](#rejection-coverage) does.
 
 ## Two fixture-only functions
 
