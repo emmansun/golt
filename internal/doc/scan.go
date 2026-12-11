@@ -15,6 +15,12 @@ import (
 // two have to agree about how deep is too deep.
 const maxDepth = 10000
 
+// containerHint is how much room the scanner asks for when it opens an object
+// or an array. It cannot know the count before it has read it, and a spec node
+// holds a handful of members, so this is the size that saves a growth without
+// reserving much for a document full of small containers.
+const containerHint = 4
+
 // scanner reads one JSON value into the document model.
 //
 // It exists because json.Decoder.Token was the slowest thing in the library: it
@@ -202,7 +208,7 @@ func (s *scanner) object() (any, error) {
 	defer s.leave()
 
 	s.pos++ // the opening '{'
-	object := NewObject()
+	object := NewObjectSize(containerHint)
 	if err := s.skipSpace(); err != nil {
 		return nil, err
 	}
@@ -263,7 +269,7 @@ func (s *scanner) array() (any, error) {
 	defer s.leave()
 
 	s.pos++ // the opening '['
-	array := NewArray()
+	array := NewArraySize(containerHint)
 	if err := s.skipSpace(); err != nil {
 		return nil, err
 	}

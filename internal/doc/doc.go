@@ -11,8 +11,6 @@
 package doc
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 )
@@ -38,6 +36,13 @@ type Object struct {
 
 // NewObject returns an empty object.
 func NewObject() *Object { return &Object{values: make(map[string]any)} }
+
+// NewObjectSize returns an empty object with room for size members, for a
+// caller that knows how many it is about to add. An object built with it costs
+// the same allocations as one that grows, minus the growth.
+func NewObjectSize(size int) *Object {
+	return &Object{keys: make([]string, 0, size), values: make(map[string]any, size)}
+}
 
 // Len returns the number of members.
 func (o *Object) Len() int { return len(o.keys) }
@@ -103,26 +108,7 @@ func (o *Object) MarshalJSON() ([]byte, error) {
 	if o == nil {
 		return []byte("null"), nil
 	}
-	var buf bytes.Buffer
-	buf.WriteByte('{')
-	for i, key := range o.keys {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		name, err := json.Marshal(key)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(name)
-		buf.WriteByte(':')
-		value, err := json.Marshal(o.values[key])
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(value)
-	}
-	buf.WriteByte('}')
-	return buf.Bytes(), nil
+	return appendJSON(make([]byte, 0, 16*o.Len()+2), o)
 }
 
 // UnmarshalJSON reads an object, keeping the order of its members.
@@ -150,6 +136,9 @@ type Array struct {
 
 // NewArray returns an empty array.
 func NewArray() *Array { return &Array{} }
+
+// NewArraySize returns an empty array with room for size elements.
+func NewArraySize(size int) *Array { return &Array{items: make([]any, 0, size)} }
 
 // Len returns the number of elements.
 func (a *Array) Len() int {
@@ -200,20 +189,7 @@ func (a *Array) MarshalJSON() ([]byte, error) {
 	if a == nil {
 		return []byte("null"), nil
 	}
-	var buf bytes.Buffer
-	buf.WriteByte('[')
-	for i, item := range a.items {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		encoded, err := json.Marshal(item)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(encoded)
-	}
-	buf.WriteByte(']')
-	return buf.Bytes(), nil
+	return appendJSON(make([]byte, 0, 16*len(a.items)+2), a)
 }
 
 // UnmarshalJSON reads an array.
@@ -261,7 +237,7 @@ func Clone(value any) any {
 		if typed == nil {
 			return typed
 		}
-		cloned := NewObject()
+		cloned := NewObjectSize(typed.Len())
 		for _, key := range typed.keys {
 			cloned.Set(key, Clone(typed.values[key]))
 		}
@@ -270,7 +246,7 @@ func Clone(value any) any {
 		if typed == nil {
 			return typed
 		}
-		cloned := NewArray()
+		cloned := NewArraySize(typed.Len())
 		for _, item := range typed.items {
 			cloned.Append(Clone(item))
 		}

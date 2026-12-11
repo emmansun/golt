@@ -1,6 +1,7 @@
 package golt_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -78,15 +79,7 @@ func BenchmarkCompile(b *testing.B) {
 // document before transforming it. The sizes are approximate: the large ones are
 // the same entry repeated, so the cost per byte is what the number shows.
 func BenchmarkDecode(b *testing.B) {
-	documents := []struct {
-		name string
-		data []byte
-	}{
-		{"typical", []byte(`{"a":1,"b":[1,2,3],"c":{"d":"e"},"f":{"g":"h"}}`)},
-		{"4kib", repeatedDocument(4 << 10)},
-		{"64kib", repeatedDocument(64 << 10)},
-	}
-	for _, document := range documents {
+	for _, document := range documents() {
 		b.Run(document.name, func(b *testing.B) {
 			b.SetBytes(int64(len(document.data)))
 			b.ReportAllocs()
@@ -97,6 +90,44 @@ func BenchmarkDecode(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// BenchmarkEncode measures writing a document back out. json.Marshal reaches
+// Object.MarshalJSON, so the number is the model's own writer plus the dispatch
+// through encoding/json, which is the path a program that answers in JSON takes.
+func BenchmarkEncode(b *testing.B) {
+	for _, document := range documents() {
+		value, err := golt.Decode(document.data)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Run(document.name, func(b *testing.B) {
+			b.SetBytes(int64(len(document.data)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for iteration := 0; iteration < b.N; iteration++ {
+				if _, err := json.Marshal(value); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// documents is the set Decode and Encode are measured on: one shape a spec node
+// looks like, and the same entry repeated to two sizes.
+func documents() []struct {
+	name string
+	data []byte
+} {
+	return []struct {
+		name string
+		data []byte
+	}{
+		{"typical", []byte(`{"a":1,"b":[1,2,3],"c":{"d":"e"},"f":{"g":"h"}}`)},
+		{"4kib", repeatedDocument(4 << 10)},
+		{"64kib", repeatedDocument(64 << 10)},
 	}
 }
 
