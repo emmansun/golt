@@ -150,17 +150,35 @@ func compact(source any) {
 		}
 	case *doc.Array:
 		for _, item := range typed.Items() {
+			// A container that is a nil pointer writes as null, so it is not
+			// walked; the loop below treats it as the null it stands for.
 			switch item.(type) {
 			case *doc.Array, *doc.Object:
-				compact(item)
+				if !isNull(item) {
+					compact(item)
+				}
 			}
 		}
 		// Backwards, so that removing one element does not move the ones that
 		// are still to be looked at.
 		for index := typed.Len() - 1; index >= 0; index-- {
-			if item, _ := typed.At(index); item == nil {
+			if item, _ := typed.At(index); isNull(item) {
 				typed.RemoveAt(index)
 			}
 		}
 	}
+}
+
+// isNull reports whether value is written as null: the nil interface, or a
+// *doc.Object or *doc.Array that is a nil pointer. The two are the same thing in
+// a document -- MarshalJSON writes both as null -- so anything that treats null
+// as an absence has to treat them alike.
+func isNull(value any) bool {
+	switch typed := value.(type) {
+	case *doc.Object:
+		return typed == nil
+	case *doc.Array:
+		return typed == nil
+	}
+	return value == nil
 }

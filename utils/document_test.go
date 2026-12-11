@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/emmansun/golt/internal/doc"
 	"github.com/emmansun/golt/utils"
 )
 
@@ -123,5 +124,37 @@ func TestCompactJson(t *testing.T) {
 	}
 	if _, err := utils.CompactJson("y"); !errors.Is(err, utils.ErrUnsupported) {
 		t.Fatalf("scalar: got %v, want ErrUnsupported", err)
+	}
+}
+
+// TestCompactJsonTreatsANilContainerAsNull: a *doc.Object or *doc.Array that is a
+// nil pointer is written as null, so compaction has to read it as the null it
+// stands for. Walking into one instead panics on the nil receiver, and leaving it
+// in a list leaves a null the list was supposed to lose.
+func TestCompactJsonTreatsANilContainerAsNull(t *testing.T) {
+	nilObject, nilArray := (*doc.Object)(nil), (*doc.Array)(nil)
+
+	object := doc.NewObject()
+	object.Set("a", nilObject)
+	object.Set("b", nilArray)
+	object.Set("c", 1)
+	compacted, err := utils.CompactJson(object)
+	if err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	if got, want := jsonOf(t, compacted), `{"c":1}`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+
+	array := doc.NewArray()
+	array.Append(nilObject)
+	array.Append(nilArray)
+	array.Append("x")
+	compacted, err = utils.CompactJson(array)
+	if err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	if got, want := jsonOf(t, compacted), `["x"]`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
 	}
 }
