@@ -65,6 +65,7 @@ func TestRefusesTheDialectGap(t *testing.T) {
 		{`\p{IsGreek}`, "general category"},
 		{`\p{javaLowerCase}`, "general category"},
 		{`[\b]`, "backspace"},
+		{`[\S]`, "negated class inside a character class"},
 		{`[\Qa-z\E]`, "quote inside a character class"},
 		{`\v`, `\v`},
 		{`(?U)a`, "(?U)"},
@@ -86,6 +87,76 @@ func TestRefusesTheDialectGap(t *testing.T) {
 				t.Errorf("Compile(%q) said %q, want it to mention %q", test.pattern, err, test.want)
 			}
 		})
+	}
+}
+
+// TestDotAndWhitespaceReadAsJava: the two constructs both dialects accept but
+// read differently are spelled the way java.util.regex reads them, because Java's
+// meaning of each has an exact RE2 spelling. A port that kept RE2's meaning would
+// split a value on the wrong characters, which is a divergence no fixture holds.
+func TestDotAndWhitespaceReadAsJava(t *testing.T) {
+	tests := []struct {
+		pattern string
+		text    string
+		want    bool
+	}{
+		// "." in Java excludes every line terminator; in RE2 only \n.
+		{".", "a", true},
+		{".", "\n", false},
+		{".", "\r", false},
+		{".", "\u0085", false},
+		{".", "\u2028", false},
+		{".", "\u2029", false},
+
+		// DOTALL means the same thing in both, so it turns the rewrite off...
+		{`(?s).`, "\r", true},
+		{`(?s:.)`, "\u0085", true},
+		// ...and only for as long as its scope lasts.
+		{`(?s)(?-s).`, "\r", false},
+		{`(?s:.).`, "\u0085\u0085", false},
+		{`(?s:.)(?s:.)`, "\u0085\u0085", true},
+		{`((?s)a.b)x`, "a\rbx", true},
+		{`((?s)a.b).`, "a\rb\r", false},
+
+		// A quoted or escaped dot is a character, not a rewrite site.
+		{`\Q.\E`, "a", false},
+		{`\Q.\E`, ".", true},
+		{`\.`, "\r", false},
+		{`[.]`, "a", false},
+
+		// \s is [ \t\n\x0B\f\r] in Java, which is where the vertical tab lives.
+		{`\s`, "\u000b", true},
+		{`\s`, " ", true},
+		{`\s`, "a", false},
+		{`\S`, "\u000b", false},
+		{`\S`, "a", true},
+		{`[\s]`, "\u000b", true},
+		{`[^\s]`, "\u000b", false},
+	}
+	for _, test := range tests {
+		t.Run(test.pattern+"/"+test.text, func(t *testing.T) {
+			compiled, err := Compile(test.pattern)
+			if err != nil {
+				t.Fatalf("Compile(%q) failed: %v", test.pattern, err)
+			}
+			if got := compiled.MatchString(test.text); got != test.want {
+				t.Errorf("%q against %q = %v, want %v", test.pattern, test.text, got, test.want)
+			}
+		})
+	}
+}
+
+// TestRewritingLeavesTheRestOfThePatternAlone: the rewrite has to change what it
+// translates and nothing else, so every pattern that holds no dot and no
+// whitespace class is compiled from the text it was given.
+func TestRewritingLeavesTheRestOfThePatternAlone(t *testing.T) {
+	for _, pattern := range []string{
+		``, `a+`, `(a|b)c`, `[a-z0-9_]+`, `[^]]`, `\d{2,4}`, `\p{Lu}\p{L}`,
+		`\Q(a.b)\E`, `(?i)abc`, `(?<year>[0-9]{4})`, `^x$`, `([]])`, `[\d\w]`,
+	} {
+		if got := rewrite(pattern); got != pattern {
+			t.Errorf("rewrite(%q) = %q, want it unchanged", pattern, got)
+		}
 	}
 }
 

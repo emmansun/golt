@@ -8,8 +8,11 @@
 // handful of literal characters in the other.
 //
 // So the two halves are treated differently. A construct RE2 has no equivalent
-// for is refused, by name, instead of being compiled into something else; what
-// is left is the shared subset, and that is what this package hands out.
+// for is refused, by name. A construct the two dialects both accept but read
+// differently is spelled the way java.util.regex reads it, when Java's meaning
+// can be written in RE2 exactly — "." outside a DOTALL scope, and the \s and \S
+// classes. What is left is the shared subset, and that is what this package
+// hands out.
 package javaregex
 
 import (
@@ -28,13 +31,14 @@ var ErrOutsideSubset = errors.New("outside the subset of java.util.regex that RE
 // Compile compiles pattern in the shared subset of java.util.regex and RE2.
 //
 // It never silently compiles something else: a construct the two dialects read
-// differently is an error, because a pattern that matches the wrong thing is
-// worse than one that is refused.
+// differently is an error, unless Java's meaning has an exact spelling in RE2, in
+// which case that spelling is what gets compiled. A pattern that matches the
+// wrong thing is worse than one that is refused.
 func Compile(pattern string) (*regexp.Regexp, error) {
 	if err := Unsupported(pattern); err != nil {
 		return nil, err
 	}
-	compiled, err := regexp.Compile(pattern)
+	compiled, err := regexp.Compile(rewrite(pattern))
 	if err != nil {
 		return nil, fmt.Errorf("javaregex: %w: %v", ErrOutsideSubset, err)
 	}
@@ -148,6 +152,13 @@ func checkEscape(pattern string, index int, inClass bool) error {
 	case 'b':
 		if inClass {
 			return refusal(index-1, `\b`, "a backspace in a character class has no equivalent in RE2")
+		}
+	case 'S':
+		// Outside a class \S can be respelled; inside one there is no set
+		// difference to write it with, so the pattern is refused rather than
+		// matched with RE2's idea of what whitespace is.
+		if inClass {
+			return refusal(index-1, `\S`, "a negated class inside a character class cannot be respelled in RE2")
 		}
 	case 'p', 'P':
 		return checkProperty(pattern, index-1)
@@ -274,4 +285,154 @@ func braces(pattern string, index int) (string, int, bool) {
 
 func refusal(offset int, construct, why string) error {
 	return fmt.Errorf("javaregex: %q at offset %d: %s: %w", construct, offset, why, ErrOutsideSubset)
+}
+
+// What java.util.regex means by whitespace, without its Unicode flag, is
+// [ \t\n\x0B\f\r]. RE2 leaves the vertical tab out of that set, and so its \S
+// matches one. These are the two spellings the rewrite substitutes for it.
+const (
+	javaSpaceMembers = `\t\n\x0b\f\r `
+	javaSpace        = `[` + javaSpaceMembers + `]`
+	javaNonSpace     = `[^` + javaSpaceMembers + `]`
+)
+
+// javaDot is what "." matches while DOTALL is off: every character except a line
+// terminator. java.util.regex counts five of those, RE2 counts one.
+const javaDot = `[^\n\r\x{85}\x{2028}\x{2029}]`
+
+// rewrite spells "." and the \s and \S classes the way java.util.regex reads
+// them. It runs after check, so the pattern is known to be in the subset, and it
+// is exact both ways: no rewrite matches a text the reference implementation
+// would not, and none misses one it would.
+func rewrite(pattern string) string {
+	var builder strings.Builder
+	builder.Grow(len(pattern) + 8)
+	// DOTALL is a scope, not a switch: "(?s)" turns it on to the end of the
+	// enclosing group, and both dialects agree on "." while it is on, so nothing
+	// has to be rewritten there. scopes holds what each open group restores.
+	dotAll := false
+	var scopes []bool
+	inClass := false
+	for index := 0; index < len(pattern); index++ {
+		switch pattern[index] {
+		case '\\':
+			next := index + 1
+			if next == len(pattern) {
+				builder.WriteString(pattern[index:])
+				return builder.String()
+			}
+			switch pattern[next] {
+			case 'Q':
+				// Quoted text is characters, so nothing inside it is a dot or a
+				// class to rewrite. check has already refused the closed forms
+				// inside a character class.
+				end := strings.Index(pattern[next+1:], `\E`)
+				if end < 0 {
+					builder.WriteString(pattern[index:])
+					return builder.String()
+				}
+				builder.WriteString(pattern[index : next+1+end+2])
+				index = next + 1 + end + 1
+			case 's':
+				if inClass {
+					builder.WriteString(javaSpaceMembers)
+				} else {
+					builder.WriteString(javaSpace)
+				}
+				index = next
+			case 'S':
+				builder.WriteString(javaNonSpace)
+				index = next
+			default:
+				builder.WriteString(pattern[index : next+1])
+				index = next
+			}
+		case '[':
+			if !inClass {
+				inClass = true
+				// A leading "]" is a literal, as check reads it.
+				if index+1 < len(pattern) && pattern[index+1] == ']' {
+					builder.WriteString("[]")
+					index++
+					continue
+				}
+			}
+			builder.WriteByte('[')
+		case ']':
+			inClass = false
+			builder.WriteByte(']')
+		case '.':
+			if inClass || dotAll {
+				builder.WriteByte('.')
+			} else {
+				builder.WriteString(javaDot)
+			}
+		case '(':
+			if inClass {
+				builder.WriteByte('(')
+				continue
+			}
+			last := flagGroupEnd(pattern, index)
+			if last >= 0 {
+				flags := pattern[index+2 : last]
+				builder.WriteString(pattern[index : last+1])
+				index = last
+				if pattern[last] == ')' {
+					// "(?s)" is not a group of its own: it sets the flag and is
+					// the end of it, so there is nothing to restore.
+					dotAll = applyFlags(flags, dotAll)
+					continue
+				}
+				scopes = append(scopes, dotAll)
+				dotAll = applyFlags(flags, dotAll)
+				continue
+			}
+			scopes = append(scopes, dotAll)
+			builder.WriteByte('(')
+		case ')':
+			if !inClass {
+				if last := len(scopes) - 1; last >= 0 {
+					dotAll = scopes[last]
+					scopes = scopes[:last]
+				}
+			}
+			builder.WriteByte(')')
+		default:
+			builder.WriteByte(pattern[index])
+		}
+	}
+	return builder.String()
+}
+
+// flagGroupEnd reports where the flag run of a "(?..." group ends: the offset of
+// the ":" that opens its body or the ")" that closes it. It answers -1 when the
+// group is another form, such as a named group.
+func flagGroupEnd(pattern string, index int) int {
+	for scan := index + 2; scan < len(pattern); scan++ {
+		switch pattern[scan] {
+		case ':', ')':
+			return scan
+		case 'i', 'd', 'm', 's', 'u', 'x', 'U', '-':
+			continue
+		default:
+			return -1
+		}
+	}
+	return -1
+}
+
+// applyFlags is the one flag the rewrite has to follow. java.util.regex and RE2
+// agree on what DOTALL means when it is on, but not on what "." means when it is
+// off, so the walk has to know which one it is in.
+func applyFlags(flags string, dotAll bool) bool {
+	turningOff := false
+	for _, flag := range flags {
+		switch flag {
+		case '-':
+			turningOff = true
+		case 's':
+			dotAll = !turningOff
+		}
+	}
+	return dotAll
 }
