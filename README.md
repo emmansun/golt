@@ -83,6 +83,7 @@ testability, not by feature count:
 - [x] P8 — `JoltUtils`: `utils.Navigate`, `Store`, `Remove`, `CompactJson` and the key-chain walks, plus `testdata/utils.jsonl`
 - [x] P9 — The reader: `golt.Decode` reads a spec file the way `JsonUtils` does, comments included, plus `testdata/json.jsonl`
 - [x] P10 — The library surface: `golt.DecodeReader` and `golt.Chain` as one-line entry points, and the concurrency contract stated correctly
+- [x] P11 — The rest of `Chainr`: `TransformRange` for a sublist, `Contextual` and the two reports built on it, and `RegisterNoSpec` for a step that takes no spec
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -153,6 +154,18 @@ object as well: a compiled transform holds its spec read only and can serve any 
 documents at once, while the *document* is what a call may rewrite in place.
 `TestOneChainServesManyDocuments` runs one compiled chain from eight goroutines, and CI runs the
 suite under `-race`.
+
+P11 returned to `Chainr` for the three calls it had left out. `transform(from, to, input,
+context)` runs a sublist of the steps, which the reference offers for testing a chain one
+stretch at a time; it is `TransformRange` now, refusing the four ranges the reference's own test
+expects a `TransformException` for. `hasContextualTransforms` and `getContextualTransforms`
+needed a distinction Go does not share: Java decides what a step reads by the interfaces it
+implements, while every golt step gets the context because the interface carries one, so
+`Contextual` is a marker method and `modifyTransform` implements it. The same file answered a
+third question the same way — whether an entry may omit `spec`, which is `SpecDriven` on the Java
+side — and `Registry.RegisterNoSpec` now says so for `sort` and for anything else that takes
+none. The two fixtures the reference has for this, `chainr/increments` and `chainr/context`, are
+the cases in `chainr_range_test.go` and `chainr_context_test.go`.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
@@ -257,10 +270,10 @@ The promise is compatibility with the reference, so where the two disagree it is
 moves — in any release, since a difference is a bug rather than a promise.
 
 - The exported names of the root package — `Decode`, `DecodeReader`, `NewObject`, `NewArray`,
-  `Object`, `Array`, `Transform`, `Context`, `SpecError`, `Factory`, `Registry`, `NewRegistry`,
-  `StandardRegistry`, `Chain`, `ErrUnknownOp`, `ChainrOp`, `RegisterFunction` and `Function` —
-  do not change within `0.x`. One may be added in a minor release; one may be removed or renamed
-  only by raising the minor version.
+  `Object`, `Array`, `Transform`, `Contextual`, `Context`, `SpecError`, `Factory`, `Registry`,
+  `NewRegistry`, `StandardRegistry`, `Chain`, `Chainr`, `ErrUnknownOp`, `ChainrOp`,
+  `RegisterFunction` and `Function` — do not change within `0.x`. One may be added in a minor
+  release; one may be removed or renamed only by raising the minor version.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
 - `utils` carries the same promise, and its names froze with `v0.2.0`: `Navigate`,

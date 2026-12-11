@@ -19,8 +19,10 @@ found on the first run. P9 read `json-utils` and ported its one decision of subs
 reader's comment tolerance — and left the Jackson facade that surrounds it alone. P10 turned to
 what a caller does with the package rather than with the spec language: the two entry points
 that had no one-line form, and a concurrency note that said the opposite of what the code does.
-`v0.2.2` is the patch that narrowed the regex and reflection entries; `v0.3.0` is the minor
-release that carries P9 and P10.
+P11 finished the chain: the sublist call, and the two reports about its steps, which had no
+counterpart because a Go transform has no second interface to implement. `v0.2.2` is the patch
+that narrowed the regex and reflection entries; `v0.3.0` is the minor release that carries P9
+and P10; P11 is unreleased.
 
 ## Operations
 
@@ -130,7 +132,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 
 | Package | Java size | Planned | Notes |
 | --- | --- | --- | --- |
-| `chainr` | 433 lines | `[x]` | Compiles an array of entries and runs them in order, each step receiving the last one's output; the registry is the instantiator |
+| `chainr` | 433 lines | `[x]` | Compiles an array of entries and runs them in order, each step receiving the last one's output; the registry is the instantiator. A compiled chain also runs a sublist and reports its contextual steps, as the reference does (S24) |
 | `javaregex` | — | `[x]` | The part of `java.util.regex` that RE2 can be made to read the same way: a dialect gate for spec patterns, a rewriting pass for `.` and the `\s` / `\S` classes, and a translator for replacement strings (S10) |
 | `json` | 1,025 lines (`json-utils`) | `[x]` | The reader, which is the whole of what is in scope: `JsonUtils` turns Jackson's `ALLOW_COMMENTS` on, 63 of the 164 fixtures need it, so `golt.Decode` drops comments the same way — 34 records in `testdata/json.jsonl`, nine of them refusals (S23). The facade around it is `[-]`: `LinkedHashMap` is `Object` already, `cloneJson` is `doc.Clone`, `customJsonUtil` configures a mapper Go does not have, `classpathTo*` is `embed`, and the exception types are an `error` |
 | `chainr/instantiator` equivalent | 88 lines (`guice`) | `[-]` | Closed by design: explicit registry replaces DI, nothing to port |
@@ -152,6 +154,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P8 | `JoltUtils` ported to `utils`, and `testdata/utils.jsonl` — 1,108 records from calling it directly — replaying green | `[x]` |
 | P9 | The reader: `testdata/json.jsonl` — 34 records from `JsonUtils` itself, comments included — replaying green | `[x]` |
 | P10 | The library surface: `DecodeReader` and `Chain` as one-line entry points, and the concurrency contract stated correctly and run under `-race` | `[x]` |
+| P11 | The rest of `Chainr`: `TransformRange` for a sublist, `Contextual` and the two reports built on it, and `RegisterNoSpec` so a step can omit its spec (S24) | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -319,3 +322,15 @@ appear in the interface documentation and in the README, and `TestOneChainServes
 runs one compiled chain from eight goroutines, one document each, comparing every result with
 the single-threaded one. CI runs the suite under `-race`, which is where the claim is checked
 rather than merely stated.
+
+P11 is the part of `Chainr` that had been left out rather than the part that was thought
+through: `transform(from, to, ...)`, `hasContextualTransforms` and `getContextualTransforms`.
+The first is now `TransformRange`, refusing the four ranges the reference's own test expects a
+`TransformException` for. The other two needed a language feature Go does not share: Java
+decides what a step reads by the interfaces it implements, while every golt step gets the
+context because the interface carries one. `Contextual` is a marker method that restores the
+distinction for the steps that want it, `modifyTransform` implements it, and
+`Registry.RegisterNoSpec` settles the other question the same file answered by interface —
+whether an entry may omit `spec`, as `sort` does. Both are pinned by `chainr_range_test.go` and
+`chainr_context_test.go`, whose cases are the reference's own `increments` and `context`
+fixtures.

@@ -106,6 +106,35 @@ return, which is where a reading of the syntax would have gone wrong.
 
 - [x] S23 verified (`testdata/json.jsonl`, `internal/doc/comments.go`)
 
+### S24. What a chain reports about its steps
+
+*Added after S23. It is not a deviation either: the reference has these calls, and golt answers
+them from what a Go transform can say about itself.*
+
+**Java:** `Chainr` answers three questions beyond transforming. `transform(from, to, input,
+context)` runs a sublist of the steps, 0-based with `to` exclusive, and refuses `from < 0 ||
+to > size || to <= from` with a `TransformException` naming both numbers; `transform(to,
+input)` is `transform(0, to, input, null)`. `hasContextualTransforms()` and
+`getContextualTransforms()` report the steps that implement `ContextualTransform`: `Modifier`
+implements it, the other stock operations do not. Whether a chainr entry may omit `spec` is
+decided the same way, by whether the class implements `SpecDriven`; `sort` is the stock one
+that does not.
+
+**golt:** `*Chainr` carries all three. `TransformRange(start, end, input, ctx)` runs the sublist
+and refuses the same ranges word for word; `Transform` is `TransformRange(0, len(steps), ...)`.
+A Go transform cannot implement an interface to say it reads the context, so `Contextual` is a
+marker method — `modifyTransform` implements it — and `ContextualTransforms` returns indices
+where the reference returns the transforms themselves, because an index is what a caller
+filling a context can act on. A spec is optional per operation through
+`Registry.RegisterNoSpec`, which is how `sort` is registered; `Register` stays the default and
+still demands one.
+
+**Verified by:** `chainr_range_test.go` — the four ranges and four refusals of
+`chainr/increments` — and `chainr_context_test.go`, which runs both cases of `chainr/context`
+through Go transforms registered under the class names the fixture uses.
+
+- [x] S24 implemented (`chainr.go`, `registry.go`)
+
 ---
 
 ## Part 2 — Transform semantics
