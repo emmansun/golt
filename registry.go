@@ -22,13 +22,14 @@ var ErrUnknownOp = errors.New("golt: unknown operation")
 // A Registry is safe for concurrent reads. Register must not run concurrently
 // with itself or with New: registration happens during initialisation.
 type Registry struct {
-	mu  sync.RWMutex
-	ops map[string]Factory
+	mu    sync.RWMutex
+	ops   map[string]Factory
+	specs map[string]bool // whether a chainr entry naming the operation must carry a spec
 }
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{ops: make(map[string]Factory)}
+	return &Registry{ops: make(map[string]Factory), specs: make(map[string]bool)}
 }
 
 // StandardRegistry returns a registry holding every operation this package
@@ -37,12 +38,18 @@ func StandardRegistry() *Registry {
 	reg := NewRegistry()
 	// A chain needs a registry to compile its steps, so the entry is registered
 	// with this one captured rather than being a fixed factory.
-	reg.Register(ChainrOp, func(spec any) (Transform, error) { return reg.Chain(spec) })
+	reg.Register(ChainrOp, func(spec any) (Transform, error) {
+		chain, err := reg.Chain(spec)
+		if err != nil {
+			return nil, err
+		}
+		return chain, nil
+	})
 	reg.Register("cardinality", newCardinality)
 	reg.Register("default", newDefault)
 	reg.Register("remove", newRemove)
 	reg.Register("shift", newShift)
-	reg.Register("sort", newSort)
+	reg.RegisterNoSpec("sort", newSort)
 	reg.Register("modify-overwrite-beta", newModifyOverwrite)
 	reg.Register("modify-overwrite", newModifyOverwrite)
 	reg.Register("modify-default-beta", newModifyDefault)
@@ -55,6 +62,18 @@ func StandardRegistry() *Registry {
 // Register binds an operation name to a factory. It panics on a duplicate or an
 // empty name, both of which are programming errors rather than runtime ones.
 func (r *Registry) Register(op string, f Factory) {
+	r.register(op, f, true)
+}
+
+// RegisterNoSpec binds an operation name to a factory for a transform that takes
+// no spec, the way sort does: a chainr entry naming it needs no "spec" key. The
+// reference implementation decides this by whether the class implements
+// SpecDriven, which a Go factory cannot say about itself.
+func (r *Registry) RegisterNoSpec(op string, f Factory) {
+	r.register(op, f, false)
+}
+
+func (r *Registry) register(op string, f Factory, needsSpec bool) {
 	if op == "" {
 		panic("golt: Register called with an empty operation name")
 	}
@@ -67,6 +86,16 @@ func (r *Registry) Register(op string, f Factory) {
 		panic("golt: duplicate registration for " + op)
 	}
 	r.ops[op] = f
+	r.specs[op] = needsSpec
+}
+
+// needsSpec reports whether a chainr entry naming op must carry a spec. An
+// unknown name reports true; compileEntry refuses it before asking.
+func (r *Registry) needsSpec(op string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	needs, known := r.specs[op]
+	return !known || needs
 }
 
 // New compiles spec for the named operation.

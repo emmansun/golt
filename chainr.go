@@ -19,7 +19,7 @@ const ChainrOp = "chainr"
 // Chain compiles a chainr spec: an array of entries, each naming an operation
 // and carrying its spec, applied in order. Every step receives what the previous
 // one produced, and the context is the same for all of them.
-func (r *Registry) Chain(spec any) (Transform, error) {
+func (r *Registry) Chain(spec any) (*Chainr, error) {
 	entries, ok := spec.(*doc.Array)
 	if !ok {
 		return nil, &SpecError{Reason: "JOLT Chainr expects a JSON array of objects - Malformed spec."}
@@ -36,14 +36,14 @@ func (r *Registry) Chain(spec any) (Transform, error) {
 		}
 		steps = append(steps, step)
 	}
-	return &chainTransform{steps: steps}, nil
+	return &Chainr{steps: steps}, nil
 }
 
 // Chain compiles a chainr spec with the standard registry, which is enough when
 // the spec names only stock operations. A spec that names an operation
 // registered on a Registry of the caller's own needs that registry's Chain
 // method.
-func Chain(spec any) (Transform, error) { return StandardRegistry().Chain(spec) }
+func Chain(spec any) (*Chainr, error) { return StandardRegistry().Chain(spec) }
 
 // compileEntry turns one entry of a chainr spec into a compiled step.
 func (r *Registry) compileEntry(index int, entry any) (Transform, error) {
@@ -74,10 +74,11 @@ func (r *Registry) compileEntry(index int, entry any) (Transform, error) {
 		return nil, fmt.Errorf("%w: %q%s", ErrUnknownOp, op, suffix)
 	}
 
-	// Sortr is the one operation that takes no spec; everything else needs one,
-	// even if the spec it gets is then refused for being null.
+	// A step needs a spec unless its operation says otherwise, which is how the
+	// reference decides from whether the class implements SpecDriven; sort is the
+	// stock operation that does not.
 	opSpec, hasSpec := object.Get("spec")
-	if op != "sort" && !hasSpec {
+	if !hasSpec && r.needsSpec(op) {
 		return nil, &SpecError{Reason: "JOLT Chainr - Transform className:" + op + " requires a spec" + suffix}
 	}
 	return r.New(op, opSpec)
@@ -92,14 +93,27 @@ func (r *Registry) knows(op string) bool {
 	return ok
 }
 
-// chainTransform runs its steps in order.
-type chainTransform struct {
+// Chainr is a compiled chain: the steps of a chainr spec, in order.
+type Chainr struct {
 	steps []Transform
 }
 
-func (c *chainTransform) Transform(input any, ctx Context) (any, error) {
+// Transform runs every step, each receiving what the previous one produced.
+func (c *Chainr) Transform(input any, ctx Context) (any, error) {
+	return c.TransformRange(0, len(c.steps), input, ctx)
+}
+
+// TransformRange runs the steps from start, 0-based, up to but not including
+// end. It is the reference implementation's transform(from, to, input, context),
+// which exists for testing and debugging a chain one stretch at a time, and it
+// refuses the same ranges: a negative start, an end past the last step, or an
+// empty range.
+func (c *Chainr) TransformRange(start, end int, input any, ctx Context) (any, error) {
+	if start < 0 || end > len(c.steps) || end <= start {
+		return nil, fmt.Errorf("JOLT Chainr : invalid from and to parameters : from=%d to=%d", start, end)
+	}
 	intermediate := input
-	for _, step := range c.steps {
+	for _, step := range c.steps[start:end] {
 		next, err := step.Transform(intermediate, ctx)
 		if err != nil {
 			return nil, err
@@ -107,4 +121,26 @@ func (c *chainTransform) Transform(input any, ctx Context) (any, error) {
 		intermediate = next
 	}
 	return intermediate, nil
+}
+
+// HasContextualTransforms reports whether any step reads the Context it is
+// given. A step says so by implementing Contextual: the modify-* operations do,
+// and so does a transform the caller registers that way. The other stock
+// operations ignore the context, so they are not counted.
+func (c *Chainr) HasContextualTransforms() bool {
+	return len(c.ContextualTransforms()) > 0
+}
+
+// ContextualTransforms returns the indices of the steps that implement
+// Contextual, in order. A caller building a context uses it to see which steps
+// will read what; the reference implementation returns the transforms
+// themselves, where an index is what a Go caller can act on.
+func (c *Chainr) ContextualTransforms() []int {
+	indices := make([]int, 0, len(c.steps))
+	for index, step := range c.steps {
+		if _, contextual := step.(Contextual); contextual {
+			indices = append(indices, index)
+		}
+	}
+	return indices
 }

@@ -64,7 +64,7 @@ func TestChainOfOneSort(t *testing.T) {
 // is asked, so a registry holding one operation can run a chain of one.
 func TestChainNeedsOnlyWhatItsStepsNeed(t *testing.T) {
 	reg := NewRegistry()
-	reg.Register("sort", newSort)
+	reg.RegisterNoSpec("sort", newSort)
 
 	transform, err := reg.Chain(decodeChain(t, `[{"operation":"sort"}]`))
 	if err != nil {

@@ -35,6 +35,15 @@ type Transform interface {
 	Transform(input any, ctx Context) (any, error)
 }
 
+// Contextual marks a Transform that reads the Context it is given. golt passes
+// the Context to every step of a chain regardless; the mark is what
+// Chainr.HasContextualTransforms reports, and what a caller building a context
+// looks for. The modify-* operations implement it, because a modify spec may
+// name the context; the other stock operations ignore it.
+type Contextual interface {
+	Contextual()
+}
+
 // SpecError reports a spec this package refuses to compile. It is the
 // counterpart of JOLT's SpecException: it is returned while a Transform is being
 // built, never during a transform.

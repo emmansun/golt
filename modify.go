@@ -44,6 +44,10 @@ func (t *modifyTransform) Transform(input any, ctx Context) (any, error) {
 	return t.transformer.Transform(input, contextObject(ctx)), nil
 }
 
+// Contextual marks the operation as one that reads the context: a modify spec
+// may name it, so a caller building a context knows to fill it.
+func (*modifyTransform) Contextual() {}
+
 // contextObject turns the caller's context into the document shape the walk
 // reads. A nil context stays nil: the reference implementation passes null as
 // the root of the wrapper, and a lookup then simply finds nothing.
