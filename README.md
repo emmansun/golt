@@ -4,12 +4,14 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Status: release candidate for `v0.1.0`.** All 11 spec aliases — `shift`, `default`,
-`remove`, `sort`, `cardinality` and the six `modify-*` names — plus the `chainr` that runs
-them in sequence are implemented, and the differential corpus is green in full: 183 of its
-183 records, none unimplemented. The tag freezes the exported names listed under
-[Versioning](#versioning); what is still missing is listed in
-[docs/status.md](docs/status.md) rather than left to be discovered.
+**Status: `v0.1.0` is released.** All 11 spec aliases — `shift`, `default`, `remove`, `sort`,
+`cardinality` and the six `modify-*` names — plus the `chainr` that runs them in sequence are
+implemented, and the differential corpus is green in full: 183 of its 183 records, none
+unimplemented. The tag freezes the exported names listed under [Versioning](#versioning).
+What it deliberately does not contain — `json-utils`, `JoltUtils`, and the rejection cases the
+corpus does not yet pin — is stated in
+[the v0.1.0 release notes](docs/release-notes/v0.1.0.md) and [docs/status.md](docs/status.md),
+rather than left to be discovered.
 
 `golt` is a Go implementation of [JOLT](https://github.com/bazaarvoice/jolt) — spec-driven
 JSON-to-JSON transformation, where the transformation rules are themselves a JSON document.
