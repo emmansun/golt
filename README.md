@@ -79,6 +79,7 @@ testability, not by feature count:
 - [x] P7 — Fuzzing: a target over the spec space, seeded from the corpus, and the two crashes it found
 - [x] P8 — `JoltUtils`: `utils.Navigate`, `Store`, `Remove`, `CompactJson` and the key-chain walks, plus `testdata/utils.jsonl`
 - [x] P9 — The reader: `golt.Decode` reads a spec file the way `JsonUtils` does, comments included, plus `testdata/json.jsonl`
+- [x] P10 — The library surface: `golt.DecodeReader` and `golt.Chain` as one-line entry points, and the concurrency contract stated correctly
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -141,6 +142,15 @@ quoted verbatim — and `TestTheJSONCorpus` replays them. The rest of the module
 `customJsonUtil` needs a module system to configure a mapper golt does not have, `classpathTo*`
 is what `embed` is for, and an `error` already says what `JsonMarshalException` says.
 
+P10 left the spec language alone and looked at the two calls every program makes. Reading a
+spec was `os.ReadFile` followed by `Decode`, and compiling a chain was
+`StandardRegistry().New(ChainrOp, chainSpec)`; `golt.DecodeReader` and `golt.Chain` now do each
+in one line. The concurrency paragraph in the `Transform` documentation was describing the wrong
+object as well: a compiled transform holds its spec read only and can serve any number of
+documents at once, while the *document* is what a call may rewrite in place.
+`TestOneChainServesManyDocuments` runs one compiled chain from eight goroutines, and CI runs the
+suite under `-race`.
+
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
 ## Design principles
@@ -161,12 +171,13 @@ Every operation is compiled into `StandardRegistry`, including `chainr`. A singl
 operation is compiled by name:
 
 ```go
-raw, err := os.ReadFile("spec.json")
+file, err := os.Open("spec.json")
 if err != nil {
 	return err
 }
+defer file.Close()
 
-spec, err := golt.Decode(raw)        // *golt.Object: member order kept, comments dropped
+spec, err := golt.DecodeReader(file)  // *golt.Object: member order kept, comments dropped
 if err != nil {
 	return err
 }
@@ -192,7 +203,7 @@ return json.Marshal(out)
 A chain is compiled from the array of entries a chainr spec is:
 
 ```go
-chain, err := golt.StandardRegistry().New(golt.ChainrOp, chainSpec) // []entry: operation + spec
+chain, err := golt.Chain(chainSpec) // []entry: operation + spec
 if err != nil {
 	return err                       // *golt.SpecError: the chain or one of its steps is malformed
 }
@@ -200,10 +211,17 @@ if err != nil {
 out, err := chain.Transform(document, nil)  // each step receives what the previous one produced
 ```
 
-A compiled `Transform` is reused across documents and is not safe for concurrent use,
-because a transform writes its output into the containers it is handed. Documents are
-`*golt.Object` / `*golt.Array` rather than `map[string]any` / `[]any`: JOLT keeps object
-member order and grows arrays in place, so neither Go built-in can carry the contract.
+A compiled `Transform` holds its spec read only, so a chain compiled once serves any
+number of documents: several goroutines may call `Transform` at the same time, each
+with a document of its own. The document is what cannot be shared — `default`,
+`modify`, `remove` and `cardinality` edit the container they are handed, while `shift`
+and `sort` build a new output — so a caller that needs the input afterwards passes a
+copy. Documents are `*golt.Object` / `*golt.Array` rather than `map[string]any` /
+`[]any`: JOLT keeps object member order and grows arrays in place, so neither Go
+built-in can carry the contract.
+
+`golt.Chain` compiles with the standard registry; a spec that names an operation of
+your own needs the `Chain` method of the `Registry` you registered it on.
 
 A spec cannot call a function the library does not know, unless the caller says so:
 `golt.RegisterFunction(name, fn)` adds one to the table a `modify-*` spec may call, for a

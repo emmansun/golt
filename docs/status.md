@@ -16,7 +16,9 @@ spec space, which found two crashes the corpus could not have described. P8 port
 `JoltUtils`, the helpers a caller uses beside the transformers, and gave it a corpus of its own,
 because no fixture calls it. `v0.2.0` is tagged at that point; `v0.2.1` is the patch its corpus
 found on the first run. P9 read `json-utils` and ported its one decision of substance — the
-reader's comment tolerance — and left the Jackson facade that surrounds it alone.
+reader's comment tolerance — and left the Jackson facade that surrounds it alone. P10 turned to
+what a caller does with the package rather than with the spec language: the two entry points
+that had no one-line form, and a concurrency note that said the opposite of what the code does.
 
 ## Operations
 
@@ -128,7 +130,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | --- | --- | --- | --- |
 | `chainr` | 433 lines | `[x]` | Compiles an array of entries and runs them in order, each step receiving the last one's output; the registry is the instantiator |
 | `javaregex` | — | `[x]` | The part of `java.util.regex` that RE2 can be made to read the same way: a dialect gate for spec patterns, a rewriting pass for `.` and the `\s` / `\S` classes, and a translator for replacement strings (S10) |
-| `json` | 1,025 lines (`json-utils`) | `[~]` | The reader only: `JsonUtils` turns Jackson's `ALLOW_COMMENTS` on, 63 of the 164 fixtures need it, so `golt.Decode` drops comments the same way — 34 records in `testdata/json.jsonl`, nine of them refusals (S23). The facade around it is `[-]`: `LinkedHashMap` is `Object` already, `cloneJson` is `doc.Clone`, `customJsonUtil` configures a mapper Go does not have, `classpathTo*` is `embed`, and the exception types are an `error` |
+| `json` | 1,025 lines (`json-utils`) | `[x]` | The reader, which is the whole of what is in scope: `JsonUtils` turns Jackson's `ALLOW_COMMENTS` on, 63 of the 164 fixtures need it, so `golt.Decode` drops comments the same way — 34 records in `testdata/json.jsonl`, nine of them refusals (S23). The facade around it is `[-]`: `LinkedHashMap` is `Object` already, `cloneJson` is `doc.Clone`, `customJsonUtil` configures a mapper Go does not have, `classpathTo*` is `embed`, and the exception types are an `error` |
 | `chainr/instantiator` equivalent | 88 lines (`guice`) | `[-]` | Closed by design: explicit registry replaces DI, nothing to port |
 | CLI | 499 lines | `[-]` | Out of scope; a `cmd/` binary may follow, not a library concern |
 | `JoltUtils` | 553 lines | `[x]` | `utils`: `Navigate`, `Store`, `Remove`, `CompactJson`, `ListKeyChains` and the rest — 13 of the 15 public statics, measured by `testdata/utils.jsonl` (1,108 records). The two `cast` overloads are not ported: Go has neither erasure nor overloads, so they would be the identity function twice. `listKeyChains(key, value)` becomes `ListKeyChainsFrom`, for the same reason. |
@@ -147,6 +149,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P7 | Fuzzing: a target over the spec space, seeded from the corpus, plus the two crashes it found (S21, S22) | `[x]` |
 | P8 | `JoltUtils` ported to `utils`, and `testdata/utils.jsonl` — 1,108 records from calling it directly — replaying green | `[x]` |
 | P9 | The reader: `testdata/json.jsonl` — 34 records from `JsonUtils` itself, comments included — replaying green | `[x]` |
+| P10 | The library surface: `DecodeReader` and `Chain` as one-line entry points, and the concurrency contract stated correctly and run under `-race` | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -297,3 +300,20 @@ about thirty comment positions — nine of which it refuses, including an unclos
 source that is only a comment, and two values on either side of one — and quotes four commented
 fixtures verbatim; `TestTheJSONCorpus` replays the 34 records. Generating both ways — checkout
 and installed jar — produces the file byte for byte, json-utils' own `target/classes` included.
+
+P10 is what a caller does with the package rather than what the spec language says: compile
+once, run in a server. The two calls every program makes had no one-line form — reading a spec
+from an `io.Reader`, and compiling a chain — so `golt.DecodeReader` and `golt.Chain` now sit
+beside `Decode` and `StandardRegistry`, the latter being a package-level call into the method
+`Registry` already had.
+
+The concurrency note was wrong in the way a note most damagingly can be: it said the opposite
+of what the code does. The `Transform` documentation said a compiled transform is not safe for
+concurrent use, which is true of the *document* and not of the transform — every stock
+`Transformer` holds nothing but the compiled, read-only spec tree, and a chain holds its steps.
+What a call rewrites is the container it is handed: `default`, `modify`, `remove` and
+`cardinality` edit in place, while `shift` and `sort` build a new output. Both halves now
+appear in the interface documentation and in the README, and `TestOneChainServesManyDocuments`
+runs one compiled chain from eight goroutines, one document each, comparing every result with
+the single-threaded one. CI runs the suite under `-race`, which is where the claim is checked
+rather than merely stated.
