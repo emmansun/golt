@@ -14,8 +14,8 @@ records the corpus was missing entirely: what the reference implementation *refu
 of the 248. P7 turned the measuring instrument on specs nobody wrote: a fuzz target over the
 spec space, which found two crashes the corpus could not have described. P8 ported
 `JoltUtils`, the helpers a caller uses beside the transformers, with the cases the reference's
-own test classes assert. `v0.1.1` is tagged before P8, so the names it adds land in the next
-minor version — which is also where `json-utils` would.
+own test classes assert. `v0.2.0` is tagged at that point; `json-utils` would be the next minor
+version's work, if it is done at all — `encoding/json` covers most of it.
 
 ## Operations
 

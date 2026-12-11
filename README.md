@@ -4,14 +4,14 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Status: `v0.1.1` is released, and `JoltUtils` is on `main`.** All 11 spec aliases —
+**Status: `v0.2.0` is released.** All 11 spec aliases —
 `shift`, `default`, `remove`, `sort`, `cardinality` and the six `modify-*` names — plus the
 `chainr` that runs them in sequence are implemented, and the differential corpus is green in
 full: 248 records, none unimplemented, none mismatching. 65 of them pin what JOLT *refuses*,
-so a malformed spec is measured as well as a correct one. The tag freezes the exported names
-listed under [Versioning](#versioning), and v0.1.1 adds none; `utils` came after it, so its
-names land in the next minor version. What the library still does not contain — `json-utils` —
-is stated in [the v0.1.1 release notes](docs/release-notes/v0.1.1.md),
+so a malformed spec is measured as well as a correct one. `v0.2.0` adds `utils`, the port of
+`JoltUtils`, and the exported names it brings are frozen with it. What the library still does
+not contain — `json-utils` — is stated in
+[the v0.2.0 release notes](docs/release-notes/v0.2.0.md),
 [the v0.1.0 ones](docs/release-notes/v0.1.0.md) and [docs/status.md](docs/status.md), rather
 than left to be discovered.
 
@@ -193,7 +193,8 @@ Go 1.26 or later. No cgo.
 
 ## Versioning
 
-`v0.1.0` is the first tag, so it is also the first promise. It is deliberately narrow.
+`v0.1.0` is the first tag, so it is also the first promise. `v0.2.0` is the first minor release
+to extend it, and both are deliberately narrow.
 
 - The exported names of the root package — `Decode`, `NewObject`, `NewArray`, `Object`,
   `Array`, `Transform`, `Context`, `SpecError`, `Factory`, `Registry`, `NewRegistry`,
@@ -202,11 +203,10 @@ Go 1.26 or later. No cgo.
   only by raising the minor version.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
-- `utils` carries the same promise, and its names are the first the minor version after `v0.1.0`
-  adds: `Navigate`, `NavigateStrict`, `NavigateOrDefault`, `NavigateSafe`, `Store`, `Remove`,
-  `RemoveRecursive`, `CompactJson`, `IsVacantJson`, `IsBlankJson`, `ListKeyChains`,
-  `ListKeyChainsFrom`, `ToSimpleTraversrPath`, `ErrNoPath`, `ErrNilSource` and
-  `ErrUnsupported`.
+- `utils` carries the same promise, and its names froze with `v0.2.0`: `Navigate`,
+  `NavigateStrict`, `NavigateOrDefault`, `NavigateSafe`, `Store`, `Remove`, `RemoveRecursive`,
+  `CompactJson`, `IsVacantJson`, `IsBlankJson`, `ListKeyChains`, `ListKeyChainsFrom`,
+  `ToSimpleTraversrPath`, `ErrNoPath`, `ErrNilSource` and `ErrUnsupported`.
 - Behaviour is promised by [docs/semantics.md](docs/semantics.md). Its deviation list may
   shrink; widening one is a breaking change and needs a minor version.
 - A spec the reference implementation accepts will not start failing at spec-construction
