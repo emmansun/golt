@@ -238,6 +238,11 @@ type argument struct {
 	traversal  *pathelement.Traversal // a "^" lookup, read from the context
 	transposer pathelement.Transposer // an "@" lookup, read from the document
 	value      any                    // a literal
+
+	// copied marks a literal the spec wrote down as an object or an array.
+	// Writing it as it is would make the document, the spec and every other
+	// document from the same spec one container.
+	copied bool
 }
 
 func (a argument) evaluate(walked *pathelement.WalkedPath, context *doc.Object) optional {
@@ -254,6 +259,9 @@ func (a argument) evaluate(walked *pathelement.WalkedPath, context *doc.Object) 
 			return absent()
 		}
 		return present(value)
+	}
+	if a.copied {
+		return present(doc.Clone(a.value))
 	}
 	return present(a.value)
 }
@@ -325,8 +333,18 @@ func literalText(args []argument, index int) (string, bool) {
 }
 
 // literalEvaluator returns the value from the spec itself, whatever its type.
+//
+// A container is copied on the way out, once per call. The compiled spec is read
+// only -- one transform may serve documents concurrently -- and a caller owns the
+// document it gets back, including the parts of it that came from the spec. See
+// doc.Clone, which defaultr uses for the same reason.
 func literalEvaluator(value any) evaluator {
-	return evaluator{args: []argument{{value: value}}}
+	arg := argument{value: value}
+	switch value.(type) {
+	case *doc.Object, *doc.Array:
+		arg.copied = true
+	}
+	return evaluator{args: []argument{arg}}
 }
 
 // newArgument compiles one argument. A "^^" or an "@" is looked up when the

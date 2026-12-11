@@ -25,7 +25,9 @@ type Context map[string]any
 // may serve documents concurrently, one document per call. (The steps of a chain
 // are such transforms.) The document itself cannot be shared: implementations
 // may mutate input, so a call rewrites the container it is handed, and a caller
-// that needs the original afterwards passes a copy.
+// that needs the original afterwards passes a copy. A container a spec wrote
+// down as a value is copied into the document, so what a call returns never
+// shares an array or an object with the spec, or with another call's result.
 //
 // A Transform registered by the caller may keep state of its own; this interface
 // promises nothing about its concurrent use.

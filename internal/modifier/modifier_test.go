@@ -210,6 +210,64 @@ func TestRefusesToWriteTheDocumentIntoItself(t *testing.T) {
 	}
 }
 
+// TestALiteralContainerIsCopied: a right hand side the spec wrote down as an
+// array or an object is a value to write, and what is written is a copy of it.
+// Written as it stands, the document, the compiled spec and every other document
+// from the same transform would be one container: a change to one result would
+// show up in the next, and a spec that is shared by every call would change under
+// the calls. The documented concurrency contract is that a compiled transform
+// keeps its spec read only.
+func TestALiteralContainerIsCopied(t *testing.T) {
+	tests := []struct {
+		name string
+		spec string
+		want string
+	}{
+		{name: "an empty array", spec: `{"a":[]}`, want: `{"a":[]}`},
+		{name: "an empty object", spec: `{"a":{}}`, want: `{"a":{}}`},
+		{name: "a container inside a list of alternatives", spec: `{"a":[[1,2]]}`, want: `{"a":[1,2]}`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			specTree := decode(t, test.spec)
+			transformer, err := New(specTree, Overwritr)
+			if err != nil {
+				t.Fatalf("compiling %s: %v", test.spec, err)
+			}
+
+			first := transformer.Transform(decode(t, `{}`), nil)
+			if differences := diff.Compare(decode(t, test.want), first); len(differences) != 0 {
+				t.Fatalf("first call produced %#v, want %s: %+v", first, test.want, differences)
+			}
+			changeLiteral(t, first)
+
+			second := transformer.Transform(decode(t, `{}`), nil)
+			if differences := diff.Compare(decode(t, test.want), second); len(differences) != 0 {
+				t.Errorf("a second call produced %#v, want %s: %+v", second, test.want, differences)
+			}
+			if differences := diff.Compare(decode(t, test.spec), specTree); len(differences) != 0 {
+				t.Errorf("the spec became %#v, want %s: %+v", specTree, test.spec, differences)
+			}
+		})
+	}
+}
+
+// changeLiteral edits what "a" holds, the way a caller or a later step of a chain
+// may, so that a copy is told from a share.
+func changeLiteral(t *testing.T, document any) {
+	t.Helper()
+	value, _ := document.(*doc.Object).Get("a")
+	switch typed := value.(type) {
+	case *doc.Array:
+		typed.Append("changed")
+	case *doc.Object:
+		typed.Set("changed", true)
+	default:
+		t.Fatalf("a holds %T, want a container", value)
+	}
+}
+
 // TestTheRegexDialect holds the two regular expression dialects apart. A spec
 // that needs a construct RE2 does not have is refused while it is compiled, so
 // that the failure is at load time rather than a key that quietly keeps its old
