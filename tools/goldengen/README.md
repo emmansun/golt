@@ -67,6 +67,7 @@ One JSON object per line, sorted by `id`.
 | `expectError` | the spec is supposed to be rejected; see `error` |
 | `error` | `{phase, type, message}`, where `phase` is `spec` or `transform` |
 | `referenceCrashed` | JOLT died while transforming instead of refusing; see [Rejection coverage](#rejection-coverage) |
+| `reflection` | the operation name is a Java class, which JOLT loads by reflection; see [Rejection coverage](#rejection-coverage) |
 | `typeDiff` | fixture and JOLT agree on JSON text but not on Java types |
 | `valueDiff` | fixture and JOLT disagree on JSON text |
 | `diffs` | at most five `path: fixture=… actual=…` strings |
@@ -127,7 +128,13 @@ do) over a typed matrix and writes one record per call:
 Every argument is built by parsing a JSON text, so the matrix holds the type a loaded
 document gives the function rather than a type that is convenient to write down. A function
 that throws is recorded as `empty`, which is what a spec sees: `FunctionEvaluator` swallows
-the exception. The corpus is 1,714 records.
+the exception. The corpus is 1,762 records.
+
+Forty-eight of them are the evidence behind the `java.util.regex` rewriting in semantics S10:
+eight texts — the five line terminators `java.util.regex` knows, a vertical tab, a tab and a
+space, each between two letters — go through `split` with `.`, `\s` and `\S` and through
+`replaceAll` with the same three patterns. Each pair of dialects would answer at least one of
+them differently, so a `.` or `\s` that was left to RE2's reading fails the replay.
 
 `kind` is one of `int`, `long`, `bigint`, `double`, `bigdec`, `string`, `bool`, `null`,
 `list`, `map` or `empty`. The text of a number is its own `toString`; a list or a map is
@@ -159,7 +166,7 @@ sides before comparing — because neither implementation promises it; array ord
 
 ## Coverage
 
-183 records over 141 fixtures in `golden.jsonl`, plus 65 records that pin what JOLT refuses.
+183 records over 141 fixtures in `golden.jsonl`, plus 67 records that pin what JOLT refuses.
 Every one of the seven chainr operations is covered:
 
 | op | fixtures | rejection cases |
@@ -171,9 +178,9 @@ Every one of the seven chainr operations is covered:
 | `modify-default-beta` | 22 | 8 |
 | `modify-define-beta` | 21 | 8 |
 | `cardinality` | 9 | 5 |
-| `chainr` | 7 | 8 |
+| `chainr` | 7 | 10 |
 | `sort` | 1 | 0 |
-| **total** | **183** | **65** |
+| **total** | **183** | **67** |
 
 ## Rejection coverage
 
@@ -188,7 +195,7 @@ Two things fill that gap, and neither writes down an expected verdict by hand:
 - **The suite's own negative fixtures.** `modifier/validation/specThatShouldFail.json` is a
   list of specs `ModifierTest` runs through all three modify modes and asserts are refused;
   that is 8 specs × 3 modes = 24 records.
-- **A probe table in `GoldenGen`.** 41 spec/input pairs, one per way a spec can be malformed:
+- **A probe table in `GoldenGen`.** 43 spec/input pairs, one per way a spec can be malformed:
   a spec that is not a map, a right hand side that is not a string, an `@` in the middle of a
   key, a `|` that repeats itself, a `*` mixed with `&`, a path that names no element, a function
   name that does not exist, a chainr entry without an operation. Each is compiled and run
@@ -216,6 +223,20 @@ dies during the transform. A crash names no rule, so it is not a contract a port
 reproduce — refusing the same spec while the chain is built is the same verdict one step
 earlier, and the harness accepts that only where the record says `referenceCrashed`. The
 deviation itself is written down as S20 in [docs/semantics.md](../../docs/semantics.md).
+
+### `reflection`
+
+`chainr` loads an operation by reflection when the name is not one of its own, so a spec can
+name a class. Two probes are the cases JOLT's own `chainr/specformat` fixtures assert: a class
+that does not exist (`operation-names-a-missing-class`) and one that exists but is not a
+`JoltTransform` (`operation-names-a-class-that-is-no-transform`). Both are refused at phase
+`spec`, as a `SpecException`.
+
+golt has no reflection, so the same spec is refused for an unregistered name — the same phase,
+and the same thing the caller has to do about it. The two records carry `reflection`, which is
+how they tell the harness that an unknown name is the answer here rather than a gap: without
+the mark a port that has not built an operation reports as `unimplemented`, and falling short
+of Java's flexibility is a published answer (S11).
 
 ## What is not covered
 

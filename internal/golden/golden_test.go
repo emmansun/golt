@@ -21,8 +21,8 @@ func TestLoadReadsTheWholeCorpus(t *testing.T) {
 	}
 	// The count changes only when the corpus is regenerated with wider coverage;
 	// see tools/goldengen/README.md.
-	if len(records) != 248 {
-		t.Fatalf("loaded %d records, want 248", len(records))
+	if len(records) != 250 {
+		t.Fatalf("loaded %d records, want 250", len(records))
 	}
 	for i := 1; i < len(records); i++ {
 		if records[i-1].ID >= records[i].ID {
@@ -133,6 +133,11 @@ func TestLoadRejectsDrift(t *testing.T) {
 			name:  "an error nobody expected",
 			lines: []string{`{"id":"a","op":"shift","fixture":"f","input":{},"spec":{},"expected":{},"error":{"phase":"spec","type":"T","message":"m"}}`},
 			want:  "error recorded without expectError",
+		},
+		{
+			name:  "a reflection mark on a record that was not refused",
+			lines: []string{`{"id":"a","op":"chainr","fixture":"f","input":{},"spec":[],"expected":{},"reflection":true}`},
+			want:  "reflection without expectError",
 		},
 		{
 			name:  "a phase that does not exist",

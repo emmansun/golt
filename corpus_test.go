@@ -101,7 +101,7 @@ func TestEveryOperationIsGreen(t *testing.T) {
 
 	checkOp(t, report, "remove", 14)
 	checkOp(t, report, "sort", 1)
-	checkOp(t, report, "chainr", 15)
+	checkOp(t, report, "chainr", 17)
 	checkNoMismatch(t, report)
 
 	if report.Totals.Unimplemented != 0 {

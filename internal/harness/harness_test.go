@@ -41,20 +41,33 @@ func echoProducer(record *golden.Record) (any, error) {
 func TestCorpusIsSelfConsistent(t *testing.T) {
 	report := Run(corpus(t), echoProducer, Options{})
 
-	if report.Totals.Records != 248 {
-		t.Fatalf("ran %d records, want 248", report.Totals.Records)
+	if report.Totals.Records != 250 {
+		t.Fatalf("ran %d records, want 250", report.Totals.Records)
 	}
-	if report.Totals.Pass != 248 || report.Totals.Mismatch != 0 {
+	if report.Totals.Pass != 250 || report.Totals.Mismatch != 0 {
 		t.Fatalf("totals = %+v, want everything to pass", report.Totals)
 	}
 }
 
-// TestNothingIsImplementedYet records the starting position honestly.
+// TestNothingIsImplementedYet records the starting position honestly: with no
+// factory registered, every record is unimplemented except the two that name a
+// Java class as their operation, where an unregistered name is already the answer
+// the reference gives and therefore a pass rather than a gap.
 func TestNothingIsImplementedYet(t *testing.T) {
-	report := Run(corpus(t), RegistryProducer(golt.NewRegistry()), Options{})
+	records := corpus(t)
+	report := Run(records, RegistryProducer(golt.NewRegistry()), Options{})
 
-	if report.Totals.Unimplemented != report.Totals.Records {
-		t.Fatalf("totals = %+v, want every record unimplemented", report.Totals)
+	reflected := 0
+	for _, record := range records {
+		if record.Reflection {
+			reflected++
+		}
+	}
+	if reflected == 0 {
+		t.Fatal("no reflection records: the corpus no longer marks the S11 boundary")
+	}
+	if report.Totals.Unimplemented+reflected != report.Totals.Records || report.Totals.Pass != reflected {
+		t.Fatalf("totals = %+v, want every record unimplemented except the %d reflection records", report.Totals, reflected)
 	}
 	if report.Totals.Mismatch != 0 {
 		t.Fatalf("an unimplemented operation is not a failure, got %+v", report.Totals)
@@ -120,6 +133,7 @@ func TestFailures(t *testing.T) {
 	rejectSpec := `{"id":"a","op":"shift","fixture":"f","input":{},"spec":{},"expectError":true,"error":{"phase":"spec","type":"SpecException","message":"bad RHS"}}`
 	rejectTransform := `{"id":"a","op":"shift","fixture":"f","input":{},"spec":{},"expectError":true,"error":{"phase":"transform","type":"TransformException","message":"bad input"}}`
 	referenceCrash := `{"id":"a","op":"default","fixture":"f","input":{},"spec":null,"expectError":true,"error":{"phase":"transform","type":"NullPointerException","message":"c is null"},"referenceCrashed":true}`
+	reflection := `{"id":"a","op":"chainr","fixture":"f","input":{},"spec":[{"operation":"java.lang.String"}],"expectError":true,"error":{"phase":"spec","type":"SpecException","message":"no such transform"},"reflection":true}`
 	accept := `{"id":"a","op":"shift","fixture":"f","input":{},"spec":{},"expected":{}}`
 
 	specFailure := func(*golden.Record) (any, error) { return nil, &golt.SpecError{Reason: "bad RHS"} }
@@ -161,6 +175,16 @@ func TestFailures(t *testing.T) {
 				return nil, golt.ErrUnknownOp
 			},
 			want: Unimplemented,
+		},
+		{
+			// The record names a Java class, so an unregistered name is golt's answer
+			// rather than a gap: the reference refuses the same spec at the same phase.
+			name: "an unknown name on a reflection record is the answer",
+			line: reflection,
+			produce: func(*golden.Record) (any, error) {
+				return nil, golt.ErrUnknownOp
+			},
+			want: Pass,
 		},
 		{
 			name: "the reference failure mirrors into the report",

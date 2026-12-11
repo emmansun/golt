@@ -49,6 +49,15 @@ type Record struct {
 	// harness therefore accepts a spec-phase refusal here, and only here.
 	ReferenceCrashed bool `json:"referenceCrashed,omitempty"`
 
+	// Reflection marks a record whose operation name is a Java class name. The reference
+	// implementation resolves such a name by reflection; golt has none, so an unregistered
+	// name is its answer: the caller hears that the chain cannot be built, at the same
+	// phase, rather than that the operation is missing from the port. The harness
+	// therefore reads ErrUnknownOp here as agreement instead of as unimplemented, and only
+	// here. S11 is where the boundary is published; these records are what keeps it
+	// measured.
+	Reflection bool `json:"reflection,omitempty"`
+
 	// Where the fixture's own stated expectation and the reference disagreed when
 	// the corpus was generated. Informational: a port is measured against
 	// Expected, not against the fixture.
@@ -155,6 +164,8 @@ func (r *Record) validate() error {
 		return fmt.Errorf("%s: error recorded without expectError", r.ID)
 	case !r.ExpectError && r.ReferenceCrashed:
 		return fmt.Errorf("%s: referenceCrashed without expectError", r.ID)
+	case !r.ExpectError && r.Reflection:
+		return fmt.Errorf("%s: reflection without expectError", r.ID)
 	case !r.ExpectError && !r.HasExpected():
 		return fmt.Errorf("%s: neither an expected output nor an expected failure", r.ID)
 	}

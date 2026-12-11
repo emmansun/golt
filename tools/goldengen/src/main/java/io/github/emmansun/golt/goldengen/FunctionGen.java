@@ -211,6 +211,27 @@ public final class FunctionGen {
         // stands, because only a List takes the distinct() path.
         record(out, functions, "squashDuplicates", value("{\"a\":1}"));
 
+        // The two regex functions, over the characters the dialects read differently. "."
+        // and \s mean the same thing in java.util.regex and in RE2 except at the line
+        // terminators — java.util.regex has five, RE2 one — and at the vertical tab, which
+        // is whitespace in the first and not in the second. A value carrying one of those
+        // is the only case that tells the rewrite apart from a port that kept RE2's
+        // meaning, and no fixture holds one.
+        //
+        // A string argument is handed over as itself rather than through the parser: a
+        // string is the one type the parser returns unchanged, and escaping it into JSON
+        // text first would only be a way to write the same value twice.
+        String[] marks = {"\r", "\u0085", "\u2028", "\u2029", "\n", "\u000b", "\t", " "};
+        for (String mark : marks) {
+            String text = "a" + mark + "b";
+            record(out, functions, "split", ".", text);
+            record(out, functions, "split", "\\s", text);
+            record(out, functions, "split", "\\S", text);
+            record(out, functions, "replaceAll", text, ".", "-");
+            record(out, functions, "replaceAll", text, "\\s", "-");
+            record(out, functions, "replaceAll", text, "\\S", "-");
+        }
+
         return out.toString().split("\n", -1).length - 1;
     }
 

@@ -258,11 +258,21 @@ public final class GoldenGen {
      * accept what JOLT rejects, or to reject what JOLT accepts. Both are bugs a caller
      * cannot work around, which is why these cases are part of the corpus.
      */
-    private record Probe(String name, String op, Object spec, Object input) {
+    private record Probe(String name, String op, Object spec, Object input, boolean reflection) {
     }
 
     private static Probe probe(String op, String name, Object spec, Object input) {
-        return new Probe("rejections/" + op + "/" + name, op, spec, input);
+        return new Probe("rejections/" + op + "/" + name, op, spec, input, false);
+    }
+
+    /**
+     * A probe whose operation name is a Java class, and which therefore sits on the
+     * reflection boundary rather than on a rule. A port without reflection answers with an
+     * unregistered name; the record says so, so that answer can be counted as the same
+     * verdict rather than as a gap.
+     */
+    private static Probe reflectionProbe(String op, String name, Object spec, Object input) {
+        return new Probe("rejections/" + op + "/" + name, op, spec, input, true);
     }
 
     /**
@@ -347,7 +357,21 @@ public final class GoldenGen {
             probe("chainr", "chainr-nests-itself",
                     List.of(spec("operation", "chainr", "spec", List.of())), spec("a", 1)),
             probe("chainr", "step-without-a-spec",
-                    List.of(spec("operation", "shift")), spec("a", 1)));
+                    List.of(spec("operation", "shift")), spec("a", 1)),
+
+            // chainr loads an operation by reflection when the name is not one it knows, so a
+            // spec can name a class. golt has no reflection and refuses an unregistered name
+            // while the chain is built: the same phase, and the same thing the caller has to
+            // do about it (S11). The records carry a reflection mark, so a runner can tell an
+            // unknown name that is the answer from one the port has not built yet. They are
+            // what keeps the boundary measured rather than merely stated: the class that does
+            // not exist, and the one that exists but is not a Transform. The reference's own
+            // suite asserts both, in chainr/specformat.
+            reflectionProbe("chainr", "operation-names-a-missing-class",
+                    List.of(spec("operation", "io.joltcommunity.jolt.ThisShouldNeverResolveToAClass")),
+                    spec("a", 1)),
+            reflectionProbe("chainr", "operation-names-a-class-that-is-no-transform",
+                    List.of(spec("operation", "java.lang.String")), spec("a", 1)));
 
     /**
      * Records the cases where a caller is likely to be wrong: the one fixture JOLT's own
@@ -393,7 +417,7 @@ public final class GoldenGen {
             for (ModifierMode mode : ModifierMode.values()) {
                 String name = String.format("rejections/modifier-validation/%02d.%s",
                         index + 1, mode.suffix);
-                emitProbe(new Probe(name, mode.op, specs.get(index), input), out, stats);
+                emitProbe(new Probe(name, mode.op, specs.get(index), input, false), out, stats);
             }
         }
     }
@@ -405,7 +429,7 @@ public final class GoldenGen {
         try {
             transform = compile(probe.op(), probe.spec());
         } catch (Throwable t) {
-            out.add(rejectionRecord(probe.name(), probe.op(), probe.input(), specSnapshot, "spec", t));
+            out.add(rejected(probe, specSnapshot, "spec", t));
             stats.probeRefused++;
             return;
         }
@@ -418,9 +442,18 @@ public final class GoldenGen {
             stats.probeAccepted++;
             System.err.println("probe accepted: " + probe.name());
         } catch (Throwable t) {
-            out.add(rejectionRecord(probe.name(), probe.op(), probe.input(), specSnapshot, "transform", t));
+            out.add(rejected(probe, specSnapshot, "transform", t));
             stats.probeRefused++;
         }
+    }
+
+    /** A probe's refusal, marked when the probe stands on the reflection boundary. */
+    private static ObjectNode rejected(Probe probe, Object spec, String phase, Throwable t) {
+        ObjectNode rec = rejectionRecord(probe.name(), probe.op(), probe.input(), spec, phase, t);
+        if (probe.reflection()) {
+            rec.put("reflection", true);
+        }
+        return rec;
     }
 
     /** What a probe runs: a compiled transform, called the way a caller would. */
