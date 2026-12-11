@@ -1,7 +1,7 @@
 # goldengen
 
-Produces the three corpora `testdata/golden.jsonl`, `testdata/functions.jsonl` and
-`testdata/utils.jsonl`: JOLT's own behaviour, captured as data.
+Produces the four corpora `testdata/golden.jsonl`, `testdata/functions.jsonl`,
+`testdata/utils.jsonl` and `testdata/json.jsonl`: JOLT's own behaviour, captured as data.
 
 A Go port cannot ask the reference implementation what a spec should do, or which JVM number
 type it works in. This tool answers both questions by running the reference implementation
@@ -14,8 +14,9 @@ against prose.
 - Maven 3.9 or newer: `pom.xml` is where this tool's dependency versions live.
 - A `jolt-community` checkout.
 - The dependencies in the local Maven repository: `jolt-community-core` (or its
-  `target/classes`), Jackson, commons-lang3, jakarta.inject. Running `mvn install` in
-  the JOLT checkout satisfies all of this.
+  `target/classes`), `json-community-utils` (or its `target/classes`, needed by `JsonGen`
+  alone), Jackson, commons-lang3, jakarta.inject. Running `mvn install` in the JOLT
+  checkout satisfies all of this.
 
 ## Usage
 
@@ -24,15 +25,17 @@ against prose.
 ```
 
 `-JavaHome` defaults to `JAVA_HOME`. `-Out` defaults to `<repo root>/testdata/golden.jsonl`,
-or `functions.jsonl` / `utils.jsonl` for the other two corpora:
+or `functions.jsonl` / `utils.jsonl` / `json.jsonl` for the other three corpora:
 
 ```powershell
 ./generate.ps1 -Corpus functions -JoltHome D:\github\jolt-community
 ./generate.ps1 -Corpus utils -JoltHome D:\github\jolt-community
+./generate.ps1 -Corpus json -JoltHome D:\github\jolt-community
 ```
 
 `-Corpus functions` and `-Corpus utils` do not read the fixtures, so `-JoltHome` is optional
-for them; the classes or the installed jar are enough.
+for them; the classes or the installed jar are enough. `-Corpus golden` and `-Corpus json`
+read them, and `json` also quotes four of the smallest commented ones into its corpus.
 
 Dependency versions are declared in `pom.xml` beside the script and nowhere else: the
 script asks Maven for the classpath rather than picking the newest jar in the local
@@ -47,9 +50,10 @@ mvn -q compile exec:java -Djolt.home=D:\github\jolt-community
 
 The script prefers `<JoltHome>/jolt-core/target/classes` over the installed jar, so the
 corpus tracks the checkout you built rather than whichever version was published last;
-`-UseJar` selects the other path. All three — the checkout, the jar, and `mvn exec:java`
-— produce `testdata/golden.jsonl` byte for byte, which is how the corpus is checked
-before a commit.
+`-UseJar` selects the other path. `json-utils` is a module of its own — `jolt-core` does not
+depend on it — so `<JoltHome>/json-utils/target/classes` is preferred the same way when it
+exists. All three — the checkout, the jar, and `mvn exec:java` — produce
+`testdata/golden.jsonl` byte for byte, which is how the corpus is checked before a commit.
 
 ## Record format
 
@@ -163,6 +167,29 @@ own key chains. `pathSpellings` and `keyChainRoots` add the cases that need no d
 
 The corpus is 1,108 records. Member order is not recorded — the Go side canonicalises both
 sides before comparing — because neither implementation promises it; array order is.
+
+## The JSON corpus
+
+`JsonUtils` is not a transform either, and no fixture calls it: it is how a caller turns bytes
+into a document. Its one decision of substance is that Jackson's `ALLOW_COMMENTS` is on — 63 of
+the 164 fixtures carry comments and cannot be read without it — and that is a decision a port
+has to make too. `JsonGen` therefore reads each source with `JsonUtils` itself and records what
+came back.
+
+| field | meaning |
+|---|---|
+| `id` | `comments/<case>`, or `fixtures/<dir>/<file>` for a quoted fixture |
+| `fixture` | the fixture the source was copied from, where there is one |
+| `source` | the bytes handed to `JsonUtils.jsonToObject`, verbatim |
+| `result` | the document it answered |
+| `error` | the class of the exception it threw, instead of a result |
+
+The corpus is 34 records: thirty comment positions and four fixtures quoted verbatim. Nine of
+the thirty are refusals — an unclosed block comment, a source that is only a comment, two
+numbers on either side of one — because a boundary is only measured if both sides of it are.
+The cases also pin what a reading of the syntax would get wrong: a line comment ends at a bare
+carriage return, `"http://x"` is a value, and `/*/` is an unclosed comment rather than an
+empty one.
 
 ## Coverage
 

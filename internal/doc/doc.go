@@ -235,9 +235,14 @@ func (a *Array) UnmarshalJSON(data []byte) error {
 }
 
 // Decode parses one JSON value into the document model. Numbers become
-// json.Number, so no literal is rounded on the way in.
+// json.Number, so no literal is rounded on the way in, and comments are
+// dropped, so a spec file written for JOLT reads here too.
 func Decode(data []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
+	uncommented, err := stripComments(data)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(uncommented))
 	dec.UseNumber()
 	value, err := decodeValue(dec)
 	if err != nil {

@@ -20,8 +20,10 @@ func NewArray() *Array { return doc.NewArray() }
 
 // Decode parses a document or a spec.
 //
-// It is json.Unmarshal with the three differences the JOLT contract needs:
-// numbers stay json.Number so that 2 and 2.0 remain distinguishable, objects
-// become *Object so that member order survives, and arrays become *Array so
-// that they can be grown in place.
+// It is json.Unmarshal with the differences the JOLT contract needs: numbers
+// stay json.Number so that 2 and 2.0 remain distinguishable, objects become
+// *Object so that member order survives, arrays become *Array so that they can
+// be grown in place, and // and /* */ comments are dropped, because the
+// reference implementation's own reader accepts them and a spec file written for
+// JOLT therefore may carry them.
 func Decode(data []byte) (any, error) { return doc.Decode(data) }

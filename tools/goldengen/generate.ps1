@@ -1,14 +1,16 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Regenerates testdata/golden.jsonl, testdata/functions.jsonl or testdata/utils.jsonl
-    from JOLT itself.
+    Regenerates testdata/golden.jsonl, testdata/functions.jsonl, testdata/utils.jsonl
+    or testdata/json.jsonl from JOLT itself.
 
 .DESCRIPTION
     Compiles the generators against the reference JOLT implementation and runs one
     of them: GoldenGen walks JOLT's own test fixtures, FunctionGen calls the stock
-    functions over a typed matrix of arguments, and UtilsGen calls JoltUtils over a
-    spread of documents and paths. Any result is committed, so that consumers of
+    functions over a typed matrix of arguments, UtilsGen calls JoltUtils over a
+    spread of documents and paths, and JsonGen reads JSON with JsonUtils, so that
+    the comment syntax a spec file may use is measured the way Jackson measures it.
+    Any result is committed, so that consumers of
     this repository never need a JVM; this script exists only to refresh them when
     JOLT changes or when a generator is extended.
 
@@ -22,16 +24,17 @@
     same corpus. Maven is therefore required.
 
 .PARAMETER JoltHome
-    Path to a jolt-community checkout, i.e. the directory containing jolt-core.
-    Required for -Corpus golden, which reads JOLT's fixtures; optional for
-    -Corpus functions, which only needs the classes or the jar.
+    Path to a jolt-community checkout, i.e. the directory containing jolt-core. 
+    Required for -Corpus golden and -Corpus json, which read JOLT's fixtures;
+    optional for -Corpus functions and -Corpus utils, which only need the classes
+    or the jar.
 
 .PARAMETER JavaHome
     JDK 21+ home directory. Defaults to JAVA_HOME.
 
 .PARAMETER Out
-    Output file. Defaults to <repo root>/testdata/golden.jsonl, functions.jsonl or
-    utils.jsonl according to -Corpus.
+    Output file. Defaults to <repo root>/testdata/golden.jsonl, functions.jsonl,
+    utils.jsonl or json.jsonl according to -Corpus.
 
 .PARAMETER UseJar
     Use the installed jolt-community-core jar even when the checkout has target/classes.
@@ -39,7 +42,7 @@
     reproducibility.
 
 .PARAMETER Corpus
-    Which corpus to generate: golden (the default), functions or utils.
+    Which corpus to generate: golden (the default), functions, utils or json.
 
 .EXAMPLE
     ./generate.ps1 -JoltHome D:\github\jolt-community
@@ -49,13 +52,16 @@
 
 .EXAMPLE
     ./generate.ps1 -Corpus utils -JoltHome D:\github\jolt-community
+
+.EXAMPLE
+    ./generate.ps1 -Corpus json -JoltHome D:\github\jolt-community
 #>
 param(
     [string] $JoltHome,
     [string] $JavaHome = $env:JAVA_HOME,
     [string] $Out,
     [switch] $UseJar,
-    [ValidateSet('golden', 'functions', 'utils')][string] $Corpus = 'golden'
+    [ValidateSet('golden', 'functions', 'utils', 'json')][string] $Corpus = 'golden'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,7 +76,7 @@ foreach ($exe in @($javac, $java)) {
 }
 
 $fixtures = $null
-if ($Corpus -eq 'golden') {
+if ($Corpus -in @('golden', 'json')) {
     if (-not $JoltHome) {
         throw 'set -JoltHome to a jolt-community checkout; the document corpus is JOLT''s own fixtures'
     }
@@ -81,6 +87,7 @@ if ($Corpus -eq 'golden') {
 }
 
 $joltClasses = if ($JoltHome) { Join-Path $JoltHome 'jolt-core\target\classes' } else { $null }
+$jsonClasses = if ($JoltHome) { Join-Path $JoltHome 'json-utils\target\classes' } else { $null }
 
 $here = $PSScriptRoot
 $srcDir = Join-Path $here 'src\main\java'
@@ -107,10 +114,21 @@ $env:JAVA_HOME = $previousJavaHome
 if ($mvnExit -ne 0) { throw 'mvn dependency:build-classpath failed' }
 
 $entries = @((Get-Content $classpathFile -Raw).Trim() -split ';' | Where-Object { $_ })
-if (-not $UseJar -and $joltClasses -and (Test-Path $joltClasses)) {
+if (-not $UseJar) {
     # The checkout wins over the installed jar, so the corpus tracks the code being
-    # ported rather than whichever build was published last.
-    $entries = @($joltClasses) + @($entries | Where-Object { $_ -notmatch 'jolt-community-core.*\.jar$' })
+    # ported rather than whichever build was published last. json-utils is a module of
+    # its own -- jolt-core does not depend on it -- so it has its own target/classes,
+    # and JsonGen reads its JsonUtils from there when it is built.
+    $checkouts = @()
+    if ($joltClasses -and (Test-Path $joltClasses)) {
+        $checkouts += $joltClasses
+        $entries = @($entries | Where-Object { $_ -notmatch 'jolt-community-core.*\.jar$' })
+    }
+    if ($jsonClasses -and (Test-Path $jsonClasses)) {
+        $checkouts += $jsonClasses
+        $entries = @($entries | Where-Object { $_ -notmatch 'json-community-utils.*\.jar$' })
+    }
+    if ($checkouts.Count -gt 0) { $entries = @($checkouts) + @($entries) }
 }
 $classpath = $entries -join ';'
 
@@ -119,6 +137,7 @@ if (-not $Out) {
         'golden' { 'golden.jsonl' }
         'functions' { 'functions.jsonl' }
         'utils' { 'utils.jsonl' }
+        'json' { 'json.jsonl' }
     }
     $Out = Join-Path (Resolve-Path (Join-Path $here '..\..')).Path "testdata\$name"
 }
@@ -140,9 +159,10 @@ $generator = switch ($Corpus) {
     'golden' { 'GoldenGen' }
     'functions' { 'FunctionGen' }
     'utils' { 'UtilsGen' }
+    'json' { 'JsonGen' }
 }
 $generatorArgs = @($Out)
-if ($Corpus -eq 'golden') { $generatorArgs = @($fixtures, $Out) }
+if ($Corpus -in @('golden', 'json')) { $generatorArgs = @($fixtures, $Out) }
 
 & $java -cp "$classes;$classpath" "io.github.emmansun.golt.goldengen.$generator" @generatorArgs
 $generatorExit = $LASTEXITCODE

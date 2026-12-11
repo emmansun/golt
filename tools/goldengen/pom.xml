@@ -57,6 +57,17 @@
         </dependency>
 
         <!--
+          jolt-core does not depend on it: its readers are what a caller uses, not what a
+          transform uses, so JsonGen's dependency on JsonUtils has to be stated here. It is
+          only needed by -Corpus json; the other generators run without it.
+        -->
+        <dependency>
+            <groupId>io.github.jolt-community.jolt</groupId>
+            <artifactId>json-community-utils</artifactId>
+            <version>${jolt.version}</version>
+        </dependency>
+
+        <!--
           Jackson is what the generator uses to read fixtures and to write values in
           JOLT's own rendering: a different minor version can render a number
           differently, which is exactly what the corpus records. jackson-annotations
