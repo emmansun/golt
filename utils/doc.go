@@ -9,4 +9,10 @@
 // or ErrUnsupported, so a caller can branch on the kind with errors.Is. The two
 // cast overloads are not here — Go has neither erasure nor overloads, so they
 // would be the identity function twice.
+//
+// What the helpers do is measured against the reference implementation, not
+// inferred from it: tools/goldengen/UtilsGen calls JoltUtils over a spread of
+// documents and paths and writes testdata/utils.jsonl, which TestTheUtilsCorpus
+// replays. The reference's own test classes are ported beside it, for the cases
+// a corpus record cannot name.
 package utils

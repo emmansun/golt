@@ -1,14 +1,16 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Regenerates testdata/golden.jsonl or testdata/functions.jsonl from JOLT itself.
+    Regenerates testdata/golden.jsonl, testdata/functions.jsonl or testdata/utils.jsonl
+    from JOLT itself.
 
 .DESCRIPTION
     Compiles the generators against the reference JOLT implementation and runs one
-    of them: GoldenGen walks JOLT's own test fixtures, and FunctionGen calls the
-    stock functions over a typed matrix of arguments. Either result is committed,
-    so that consumers of this repository never need a JVM; this script exists only
-    to refresh them when JOLT changes or when a generator is extended.
+    of them: GoldenGen walks JOLT's own test fixtures, FunctionGen calls the stock
+    functions over a typed matrix of arguments, and UtilsGen calls JoltUtils over a
+    spread of documents and paths. Any result is committed, so that consumers of
+    this repository never need a JVM; this script exists only to refresh them when
+    JOLT changes or when a generator is extended.
 
     JOLT is compiled for a recent JDK, so a JDK 21 or newer is required. The
     transformers themselves come either from <JoltHome>/jolt-core/target/classes
@@ -28,8 +30,8 @@
     JDK 21+ home directory. Defaults to JAVA_HOME.
 
 .PARAMETER Out
-    Output file. Defaults to <repo root>/testdata/golden.jsonl, or functions.jsonl
-    when -Corpus functions is selected.
+    Output file. Defaults to <repo root>/testdata/golden.jsonl, functions.jsonl or
+    utils.jsonl according to -Corpus.
 
 .PARAMETER UseJar
     Use the installed jolt-community-core jar even when the checkout has target/classes.
@@ -37,20 +39,23 @@
     reproducibility.
 
 .PARAMETER Corpus
-    Which corpus to generate: golden (the default) or functions.
+    Which corpus to generate: golden (the default), functions or utils.
 
 .EXAMPLE
     ./generate.ps1 -JoltHome D:\github\jolt-community
 
 .EXAMPLE
     ./generate.ps1 -Corpus functions -JoltHome D:\github\jolt-community
+
+.EXAMPLE
+    ./generate.ps1 -Corpus utils -JoltHome D:\github\jolt-community
 #>
 param(
     [string] $JoltHome,
     [string] $JavaHome = $env:JAVA_HOME,
     [string] $Out,
     [switch] $UseJar,
-    [ValidateSet('golden', 'functions')][string] $Corpus = 'golden'
+    [ValidateSet('golden', 'functions', 'utils')][string] $Corpus = 'golden'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -110,7 +115,11 @@ if (-not $UseJar -and $joltClasses -and (Test-Path $joltClasses)) {
 $classpath = $entries -join ';'
 
 if (-not $Out) {
-    $name = if ($Corpus -eq 'golden') { 'golden.jsonl' } else { 'functions.jsonl' }
+    $name = switch ($Corpus) {
+        'golden' { 'golden.jsonl' }
+        'functions' { 'functions.jsonl' }
+        'utils' { 'utils.jsonl' }
+    }
     $Out = Join-Path (Resolve-Path (Join-Path $here '..\..')).Path "testdata\$name"
 }
 
@@ -127,7 +136,11 @@ if ($javacExit -ne 0) { throw 'javac failed' }
 
 # Kept as an array in both branches: splatting a single string is not splatting a
 # one-element list, and the generator would read the path one character at a time.
-$generator = if ($Corpus -eq 'golden') { 'GoldenGen' } else { 'FunctionGen' }
+$generator = switch ($Corpus) {
+    'golden' { 'GoldenGen' }
+    'functions' { 'FunctionGen' }
+    'utils' { 'UtilsGen' }
+}
 $generatorArgs = @($Out)
 if ($Corpus -eq 'golden') { $generatorArgs = @($fixtures, $Out) }
 

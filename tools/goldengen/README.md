@@ -1,7 +1,7 @@
 # goldengen
 
-Produces the two corpora `testdata/golden.jsonl` and `testdata/functions.jsonl`: JOLT's own
-behaviour, captured as data.
+Produces the three corpora `testdata/golden.jsonl`, `testdata/functions.jsonl` and
+`testdata/utils.jsonl`: JOLT's own behaviour, captured as data.
 
 A Go port cannot ask the reference implementation what a spec should do, or which JVM number
 type it works in. This tool answers both questions by running the reference implementation
@@ -24,14 +24,15 @@ against prose.
 ```
 
 `-JavaHome` defaults to `JAVA_HOME`. `-Out` defaults to `<repo root>/testdata/golden.jsonl`,
-or `functions.jsonl` for `-Corpus functions`:
+or `functions.jsonl` / `utils.jsonl` for the other two corpora:
 
 ```powershell
 ./generate.ps1 -Corpus functions -JoltHome D:\github\jolt-community
+./generate.ps1 -Corpus utils -JoltHome D:\github\jolt-community
 ```
 
-`-Corpus functions` does not read the fixtures, so `-JoltHome` is optional for it; the
-classes or the installed jar are enough.
+`-Corpus functions` and `-Corpus utils` do not read the fixtures, so `-JoltHome` is optional
+for them; the classes or the installed jar are enough.
 
 Dependency versions are declared in `pom.xml` beside the script and nowhere else: the
 script asks Maven for the classpath rather than picking the newest jar in the local
@@ -132,6 +133,30 @@ the exception. The corpus is 1,714 records.
 `list`, `map` or `empty`. The text of a number is its own `toString`; a list or a map is
 written with sorted keys, so that a container compares on content.
 
+## The helper corpus
+
+`JoltUtils` is public API, and no fixture calls it: a helper is not a transform, so
+`golden.jsonl` says nothing about the package. `UtilsGen` therefore calls `JoltUtils` itself,
+the way `FunctionGen` calls the stock functions, over seventeen documents — the two its own
+tests build, then a scalar, an empty container, containers holding nothing but empty
+containers, and a document with a null, an empty object and an empty array at the same level —
+and up to twelve paths each: the eight that name nothing or name it the wrong way (including a
+Double, a Boolean and a nil step, which `Object[]` allows), then the prefixes of the document's
+own key chains. `pathSpellings` and `keyChainRoots` add the cases that need no document.
+
+| field | meaning |
+|---|---|
+| `call` | which helper: `navigate`, `navigateStrict`, `navigateOrDefault`, `navigateSafe`, `store`, `remove`, `compactJson`, `removeRecursive`, `isVacantJson`, `isBlankJson`, `listKeyChains`, `listKeyChainsFrom`, `toSimpleTraversrPath` |
+| `source` | the document, freshly parsed for every call |
+| `path` | the arguments after the document, with their Java types: a string, an integer, a double, a boolean or null |
+| `value` / `key` / `default` | the other arguments the call takes, where it takes them |
+| `result` | what the call answered |
+| `after` | the document afterwards, for the calls that mutate |
+| `error` | the class of the exception the call threw, instead of a result |
+
+The corpus is 1,108 records. Member order is not recorded — the Go side canonicalises both
+sides before comparing — because neither implementation promises it; array order is.
+
 ## Coverage
 
 183 records over 141 fixtures in `golden.jsonl`, plus 65 records that pin what JOLT refuses.
@@ -199,7 +224,7 @@ deviation itself is written down as S20 in [docs/semantics.md](../../docs/semant
 - `chainr/{context,increments,specformat,specloading,transforms}` — spec loading and
   chain sequencing, asserted from Java code rather than from `{input, spec, expected}`
 - `deepcopy`, `sample`, `utils` — exercise Java API helpers (`DeepCopy`, `JoltUtils`)
-  rather than transformer behaviour
+  rather than transformer behaviour. `JoltUtils` has [a corpus of its own](#the-helper-corpus).
 - `cardinality/failCardinalityType` — a negative case whose driver asserts the exception
   type from Java code
 
