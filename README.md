@@ -4,7 +4,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Status: `v0.3.0` is released.** All 11 spec aliases —
+**Status: `v0.4.0` is released.** All 11 spec aliases —
 `shift`, `default`, `remove`, `sort`, `cardinality` and the six `modify-*` names — plus the
 `chainr` that runs them in sequence are implemented, and the differential corpus is green in
 full: 250 records, none unimplemented, none mismatching. 67 of them pin what JOLT *refuses*,
@@ -16,10 +16,14 @@ them, leaving `$` the one residual), and the reflection boundary, which two reco
 instead of a paragraph in the semantics contract. `v0.3.0` is the first minor release since
 `v0.2.0`: it adds `DecodeReader` and `Chain` as one-line entry points, reads a spec file the way
 `JsonUtils` does — comments included, measured by 34 records in `testdata/json.jsonl` — and states
-the concurrency contract correctly, with CI running the suite under `-race`. Of `json-utils`, the
-one part a caller depends on is the reader; the rest of the module is a Jackson facade. What the
-library still does not contain is stated in
-[the v0.3.0 release notes](docs/release-notes/v0.3.0.md),
+the concurrency contract correctly, with CI running the suite under `-race`. `v0.4.0` is the third
+minor release: it finishes the chain — the `Chainr` type, the sublist call, the two reports about
+a chain's steps and `RegisterNoSpec` — and changes what a call costs, with reading a 64 KiB
+document going from 4.9 ms to 0.68 ms and a round trip from 9.3 ms to 1.5 ms. Of `json-utils`,
+the one part a caller depends on is the reader; the rest of the module is a Jackson facade. What
+the library still does not contain is stated in
+[the v0.4.0 release notes](docs/release-notes/v0.4.0.md),
+[the v0.3.0 ones](docs/release-notes/v0.3.0.md),
 [the v0.2.2 ones](docs/release-notes/v0.2.2.md),
 [the v0.2.1 ones](docs/release-notes/v0.2.1.md),
 [the v0.2.0 ones](docs/release-notes/v0.2.0.md),
@@ -294,6 +298,8 @@ Go 1.26 or later. No cgo.
 to extend it, and both are deliberately narrow. `v0.2.1` is a patch, and it does change an
 answer: `utils.Remove` now pads an array the way the reference does. `v0.3.0` is the second minor
 release, and the first to use the clause below: it adds two names and removes or renames none.
+`v0.4.0` is the third: it finishes the chain with `Chainr`, `Contextual` and `RegisterNoSpec`, and
+changes what a call costs rather than what it returns.
 The promise is compatibility with the reference, so where the two disagree it is the port that
 moves — in any release, since a difference is a bug rather than a promise.
 

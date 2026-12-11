@@ -22,7 +22,8 @@ that had no one-line form, and a concurrency note that said the opposite of what
 P11 finished the chain: the sublist call, and the two reports about its steps, which had no
 counterpart because a Go transform has no second interface to implement. `v0.2.2` is the patch
 that narrowed the regex and reflection entries; `v0.3.0` is the minor release that carries P9
-and P10; P11 is unreleased.
+and P10; `v0.4.0` is the minor release that carries P11 and the performance work of P12 to P14,
+whose three defects a review then found.
 
 ## Operations
 
