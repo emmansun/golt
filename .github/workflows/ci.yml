@@ -31,6 +31,13 @@ jobs:
       - name: Run tests
         run: go test ./...
 
+      # The corpus says what JOLT does with the specs its own suite writes. This says
+      # what golt does with specs nobody wrote, which is where the crashes were. A
+      # failure prints the input; the seed file itself is worth committing when it
+      # turns out to be a regression.
+      - name: Fuzz the spec space
+        run: go test -run '^$' -fuzz '^FuzzSpecAndDocument$' -fuzztime 30s .
+
       - name: Build command
         run: go build ./cmd/goltdiff
 

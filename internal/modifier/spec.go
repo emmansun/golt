@@ -242,14 +242,33 @@ func (l *leaf) applyElement(input optional, thisLevel *pathelement.MatchedElemen
 // value. A list is a list of alternatives: "=toInteger" that cannot make an
 // integer leaves the key to the literal that follows it.
 func (l *leaf) firstAvailable(input optional, walked *pathelement.WalkedPath, context *doc.Object) optional {
-	var value optional
 	for _, expression := range l.evaluators {
-		value = expression.evaluate(input, walked, context)
-		if value.present {
+		value := expression.evaluate(input, walked, context)
+		if value.present && writeable(value.value, walked) {
 			return value
 		}
 	}
-	return value
+	return absent()
+}
+
+// writeable reports whether value can be stored in the level above the one just
+// walked.
+//
+// A function result can contain the document itself. BaseFunction turns two or
+// more arguments into the list of those arguments, so "=toLower(@2, 'x')" is a
+// list whose first element is whatever "@2" resolved to, and at a shallow enough
+// level that is the whole document; a leaf then writes the document into itself.
+// The reference implementation builds that value too and only fails later, with a
+// StackOverflowError when something tries to serialise it, so there is no output
+// to match. Such a result is treated as no result — the way every other value a
+// function cannot produce is treated — and the key keeps what it had. See
+// semantics S21.
+func writeable(value any, walked *pathelement.WalkedPath) bool {
+	parent, found := walked.FromEnd(1)
+	if !found {
+		return true
+	}
+	return !doc.Contains(value, parent.TreeRef)
 }
 
 // setData writes value into parent, the level above the one that matched.

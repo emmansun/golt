@@ -285,6 +285,74 @@ func Clone(value any) any {
 	return value
 }
 
+// Contains reports whether target is value itself or one of the objects and
+// arrays reachable from it.
+//
+// It exists so that a write can refuse to make a document contain itself. JSON
+// has no syntax for a cycle, so a document that contains itself cannot be
+// written out: the marshaller recurses until the stack runs out, and in Go that
+// is a fatal error rather than an error a caller can handle. The reference
+// implementation builds such a document in the same places and then dies while
+// serialising it, which is why there is no behaviour to copy; see semantics S21.
+//
+// Scalars are never containers, so a scalar target is never contained.
+func Contains(value, target any) bool {
+	if !isContainer(value) {
+		return false
+	}
+	return reachable(value, target, make(map[any]bool))
+}
+
+func reachable(value, target any, visited map[any]bool) bool {
+	switch typed := value.(type) {
+	case *Object:
+		if typed == nil {
+			// A typed nil is written as null, so it holds nothing. Without this
+			// guard Keys would dereference it.
+			return false
+		}
+		if other, ok := target.(*Object); ok && typed == other {
+			return true
+		}
+		if visited[typed] {
+			// Not a tree. The answer is already known from the members that
+			// were searched before this container was met again.
+			return false
+		}
+		visited[typed] = true
+		for _, key := range typed.keys {
+			if reachable(typed.values[key], target, visited) {
+				return true
+			}
+		}
+	case *Array:
+		if typed == nil {
+			return false
+		}
+		if other, ok := target.(*Array); ok && typed == other {
+			return true
+		}
+		if visited[typed] {
+			return false
+		}
+		visited[typed] = true
+		for _, item := range typed.items {
+			if reachable(item, target, visited) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isContainer(value any) bool {
+	switch value.(type) {
+	case *Object, *Array:
+		return true
+	}
+	return false
+}
+
 // decodeValue reads one value, building Objects and Arrays rather than maps and
 // slices so that member order survives.
 func decodeValue(dec *json.Decoder) (any, error) {

@@ -6,6 +6,49 @@ import (
 	"testing"
 )
 
+// TestContains covers the predicate a write uses to refuse a cycle. Identity is
+// what matters, not equality: two separately decoded subtrees with the same
+// members are not the same container.
+func TestContains(t *testing.T) {
+	inner := NewObject()
+	inner.Set("leaf", 1)
+	outer := NewArray()
+	outer.Append(inner)
+
+	tests := []struct {
+		name   string
+		value  any
+		target any
+		want   bool
+	}{
+		{name: "the container itself", value: outer, target: outer, want: true},
+		{name: "a member of an object", value: outer, target: inner, want: true},
+		{name: "a scalar", value: inner, target: "leaf", want: false},
+		{name: "a different container", value: outer, target: NewObject(), want: false},
+		{name: "a scalar value", value: 3, target: outer, want: false},
+		{name: "a typed nil", value: (*Object)(nil), target: inner, want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := Contains(test.value, test.target); got != test.want {
+				t.Errorf("Contains(%v, %v) = %v, want %v", marshal(t, test.value), marshal(t, test.target), got, test.want)
+			}
+		})
+	}
+}
+
+// TestContainsTerminatesOnACycle: NewObject and NewArray can build a document
+// JSON cannot spell, and a predicate that answers questions about any document
+// must not hang on one.
+func TestContainsTerminatesOnACycle(t *testing.T) {
+	array := NewArray()
+	array.Append(array)
+	if Contains(array, NewObject()) {
+		t.Error("a cycle contains an object that is not in it")
+	}
+}
+
 func marshal(t *testing.T, value any) string {
 	t.Helper()
 	encoded, err := json.Marshal(value)

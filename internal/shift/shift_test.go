@@ -1,6 +1,7 @@
 package shift
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/emmansun/golt/internal/diff"
@@ -113,6 +114,30 @@ func TestShiftRejectsBadSpecs(t *testing.T) {
 				t.Fatalf("%s compiled, want a spec error", test.spec)
 			}
 		})
+	}
+}
+
+// TestShiftRefusesToWriteAContainerIntoItself: a shift stores the container the
+// input holds, not a copy, so one spec can write the same subtree twice and the
+// second write can reach a member that already is that subtree. Appending it
+// there would leave the output containing itself, which JSON cannot express and
+// the reference implementation cannot serialise (S21), so the write is skipped
+// and the member keeps what it had.
+//
+// The spec reaches one array twice: "*ta***" matches "states", "*" walks its
+// items, "Ar*" matches the two item names that start with "Ar", and "@2" is the
+// array itself two levels above each of them.
+func TestShiftRefusesToWriteAContainerIntoItself(t *testing.T) {
+	got := shiftOnce(t,
+		`{"*ta***":{"*":{"Ar*":{"@2":""}}}}`,
+		`{"states":["Alabama","Alaska","Arizona","Arkansas"]}`)
+
+	want := `["Alabama","Alaska","Arizona","Arkansas"]`
+	if differences := diff.Compare(decode(t, want), got); len(differences) != 0 {
+		t.Errorf("shift produced %#v, want %s: %+v", got, want, differences)
+	}
+	if _, err := json.Marshal(got); err != nil {
+		t.Errorf("the output cannot be written as JSON: %v", err)
 	}
 }
 

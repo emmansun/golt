@@ -202,6 +202,26 @@ func TestNewTraversalRejectsWriteOnlyWildcards(t *testing.T) {
 	}
 }
 
+// TestNewTraversalRejectsAPathWithNoElement: a dot notation that splits into
+// nothing describes no walk at all, and the reference implementation builds a
+// traverser without a root for it and dereferences the null on the first read.
+// Refusing the spec is the same verdict one step earlier (S20).
+func TestNewTraversalRejectsAPathWithNoElement(t *testing.T) {
+	tests := []string{
+		".",
+		"..",
+		"\\",
+	}
+
+	for _, path := range tests {
+		t.Run(path, func(t *testing.T) {
+			if traversal, err := NewTraversal(path, traversr.Shift{}); err == nil {
+				t.Fatalf("%q compiled to %v, want a spec error", path, traversal.CanonicalForm())
+			}
+		})
+	}
+}
+
 // TestNewTraversalEscapesStar: an escaped star is a literal star, not a
 // wildcard, so a write path may hold one.
 func TestNewTraversalEscapesStar(t *testing.T) {

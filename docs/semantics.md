@@ -259,6 +259,68 @@ would only keep the mistake hidden from the caller for longer.
 
 - [x] S20 implemented (`internal/defaultr`, `internal/harness`)
 
+### S21. A value that would make a document contain itself is not written
+
+*Added after S20, and filed here for the same reason: it is a deviation, numbered when it was
+written down.*
+
+**Java:** nothing stops a transform from storing a container inside itself, and two shipped
+code paths do exactly that:
+
+- `Function.BaseFunction.apply` answers a call with two or more arguments with
+  `Arrays.asList(args)`, and `SingleFunction.applyList` keeps an element it cannot convert. At
+  a level shallow enough, `=toLower(@2, 'x')` therefore answers a list whose first element is
+  the document being modified, and the leaf writes that list under a key of that document.
+- `Shiftr` stores the subtree the input holds rather than a copy, and its final set appends
+  when the destination already holds a list. A spec that writes one array to the same output
+  path twice appends that array to itself.
+
+Neither is checked. Jackson finds out while serialising the output, where it recurses until
+its stack runs out and throws `StackOverflowError`. A crash names no rule, so there is no
+output to match and no record the corpus could carry.
+
+**golt:** `doc.Contains` says whether one container is reachable from another, by identity
+rather than by value, and every write asks it first.
+
+- `internal/modifier` asks about each value a function produced; one that contains the level
+  it would be written into counts as no result, exactly like a function that could not make a
+  value, so a list of alternatives moves on to the next expression.
+- `internal/traversr` asks at the write itself, because a shift can reach the same place with
+  no function involved. A write whose value contains the container it would go into is
+  skipped, and the member keeps what it had.
+
+A scalar never contains anything, so the usual write pays one type switch. What changes is
+only the unrepresentable case: the output stays a tree, which is the only shape JSON can
+spell, and a caller never meets a document that cannot be serialised.
+
+**Verified by:** `TestRefusesToWriteTheDocumentIntoItself` (`internal/modifier`),
+`TestShiftRefusesToWriteAContainerIntoItself` (`internal/shift`), `TestContains` and
+`TestContainsTerminatesOnACycle` (`internal/doc`), plus the seeds the fuzz target wrote into
+`testdata/fuzz/FuzzSpecAndDocument` when it found each case.
+
+- [x] S21 implemented (`internal/doc`, `internal/modifier`, `internal/traversr`)
+
+### S22. A path that names no element is refused while the spec is compiled
+
+*Added after S21.*
+
+**Java:** `PathEvaluatingTraversal` splits the dot notation and hands the pieces to a
+`Traversr`. A notation such as `.` splits into nothing, so the traverser is built with a null
+root and a length of zero; the first read calls `traverse` on that null and throws
+`NullPointerException`. `TransposePathElement` reaches it through `@(1,.)`, a key as ordinary
+to write down as `@(1,a)`.
+
+**golt:** `pathelement.NewTraversal` refuses a notation that parses to no element, with the
+`*SpecError` a malformed path gets anyway. The reference implementation crashes instead of
+refusing, so this is the same verdict one step earlier — the rule S20 already applies to
+`Defaultr`. Nothing that works is affected: a path with no element describes no walk, and
+the only way to reach one is a spec key that names no path.
+
+**Verified by:** `TestNewTraversalRejectsAPathWithNoElement` (`internal/pathelement`), and the
+fuzz seed that found it.
+
+- [x] S22 implemented (`internal/pathelement`)
+
 ---
 
 ## Part 4 — Implementation hazards (not JOLT behaviour, but port-specific)

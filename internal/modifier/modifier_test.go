@@ -1,6 +1,7 @@
 package modifier
 
 import (
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -188,6 +189,24 @@ func TestFunctions(t *testing.T) {
 				t.Errorf("modify produced %#v, want %s: %+v", got, test.want, differences)
 			}
 		})
+	}
+}
+
+// TestRefusesToWriteTheDocumentIntoItself: a function with two arguments answers
+// with the list of those arguments, so a call can produce a container that holds
+// the document being modified. Storing it under a key of that document would
+// leave the document containing itself, which JSON cannot express and the
+// reference implementation cannot serialise (S21). The result counts as one the
+// function could not produce, and the key keeps what it had.
+func TestRefusesToWriteTheDocumentIntoItself(t *testing.T) {
+	got := modifyOnce(t, `{"lower":{"leading":"=toLower(@2, 'x')"}}`, `{"lower":{"leading":"tuna"}}`, Overwritr)
+
+	want := `{"lower":{"leading":"tuna"}}`
+	if differences := diff.Compare(decode(t, want), got); len(differences) != 0 {
+		t.Errorf("modify produced %#v, want %s: %+v", got, want, differences)
+	}
+	if _, err := json.Marshal(got); err != nil {
+		t.Errorf("the document cannot be written as JSON: %v", err)
 	}
 }
 

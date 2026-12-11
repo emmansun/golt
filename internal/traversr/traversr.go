@@ -135,12 +135,26 @@ type Shift struct{ Simple }
 //  1. nothing is there, so store the data;
 //  2. an array is there, so append to it;
 //  3. anything else is there, so make it the first element of a new array.
+//
+// A shift never copies: what it stores is the container the input document
+// holds, so the output ends up sharing it with the input. A later write can then
+// point that container at itself — store this array in the array it already is. A
+// cycle has no JSON form, and the reference implementation dies serialising one,
+// so the write is not performed and the member keeps what it had. That is the
+// same rule a modifier applies to a function result that cannot be stored; see
+// semantics S21.
 func (Shift) FinalSet(step Step, tree any, key string, data any) {
 	existing, present := step.Get(tree, key)
 	switch {
 	case !present || existing == nil:
+		if !storable(tree, data) {
+			return
+		}
 		step.OverwriteSet(tree, key, data)
 	case isArray(existing):
+		if !storable(existing, data) {
+			return
+		}
 		existing.(*doc.Array).Append(data)
 	default:
 		array := doc.NewArray()
@@ -148,6 +162,13 @@ func (Shift) FinalSet(step Step, tree any, key string, data any) {
 		array.Append(data)
 		step.OverwriteSet(tree, key, array)
 	}
+}
+
+// storable reports whether data can be stored in container without the document
+// ending up containing itself. A container that has not been written yet is
+// always storable: nothing can point back at it.
+func storable(container, data any) bool {
+	return !doc.Contains(data, container)
 }
 
 func isArray(value any) bool {
@@ -159,8 +180,12 @@ func isArray(value any) bool {
 // setting. Reads therefore never modify the tree.
 type Simple struct{}
 
-// FinalSet overwrites whatever is there.
+// FinalSet overwrites whatever is there, unless the value would make the
+// document contain itself; see Shift.FinalSet for why that cannot be stored.
 func (Simple) FinalSet(step Step, tree any, key string, data any) {
+	if !storable(tree, data) {
+		return
+	}
 	step.OverwriteSet(tree, key, data)
 }
 

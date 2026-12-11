@@ -66,6 +66,7 @@ testability, not by feature count:
 - [x] P4 — `remove`, `sort` and `chainr`: the whole corpus green, none unimplemented
 - [x] P5 — Compatibility hardening: the numeric matrix (`testdata/functions.jsonl`, 1,714 records) and the regex dialect gate
 - [x] P6 — Rejection coverage: 62 records for malformed specs, so refusing the wrong spec is measured too
+- [x] P7 — Fuzzing: a target over the spec space, seeded from the corpus, and the two crashes it found
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -84,6 +85,15 @@ P5 closed the semantics contract. `testdata/functions.jsonl` holds 1,714 calls t
 implementation answered, replayed by `TestTheStockFunctionMatrix`, and `internal/javaregex`
 refuses the patterns RE2 cannot read the way `java.util.regex` does, so a dialect gap is a
 construction error instead of a silent "no value".
+
+P7 added the instrument a corpus cannot be. `FuzzSpecAndDocument` feeds arbitrary specs and
+documents to all nine operations and asserts the one property no record can state: the answer
+is a `*SpecError`, an `ErrUnknownOp` or a document, never a panic. Two crashes fell out of the
+first minutes, both a write that would have made the document contain itself — something JSON
+cannot express and the reference implementation only notices while serialising — and the
+third finding was a spec key whose path names no element. They are closed and written down as
+S21 and S22; the crashing inputs are committed under `testdata/fuzz/`, and CI fuzzes for 30
+seconds on every push.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
