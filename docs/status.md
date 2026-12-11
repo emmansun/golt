@@ -19,6 +19,8 @@ found on the first run. P9 read `json-utils` and ported its one decision of subs
 reader's comment tolerance — and left the Jackson facade that surrounds it alone. P10 turned to
 what a caller does with the package rather than with the spec language: the two entry points
 that had no one-line form, and a concurrency note that said the opposite of what the code does.
+`v0.2.2` is the patch that narrowed the regex and reflection entries; `v0.3.0` is the minor
+release that carries P9 and P10.
 
 ## Operations
 

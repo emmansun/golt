@@ -4,20 +4,23 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Status: `v0.2.2` is released.** All 11 spec aliases —
+**Status: `v0.3.0` is released.** All 11 spec aliases —
 `shift`, `default`, `remove`, `sort`, `cardinality` and the six `modify-*` names — plus the
 `chainr` that runs them in sequence are implemented, and the differential corpus is green in
 full: 250 records, none unimplemented, none mismatching. 67 of them pin what JOLT *refuses*,
 so a malformed spec is measured as well as a correct one. `v0.2.0` added `utils`, the port of
 `JoltUtils`, with a corpus of its own — 1,108 records the reference answered — and `v0.2.1` is
-the patch that corpus found. `v0.2.2` narrows what the compatibility contract leaves open: the
+the patch that corpus found. `v0.2.2` narrowed what the compatibility contract leaves open: the
 `java.util.regex` constructs RE2 reads differently (`.`, `\s` and `\S` now read as Java reads
 them, leaving `$` the one residual), and the reflection boundary, which two records now measure
-instead of a paragraph in the semantics contract. The exported names are frozen with `v0.2.0`.
-Of `json-utils`, the one part a caller depends on — the reader, which turns Jackson's
-`ALLOW_COMMENTS` on — is ported after `v0.2.2` and measured by `testdata/json.jsonl`; the rest
-of that module is a Jackson facade. What the library still does not contain is stated in
-[the v0.2.2 release notes](docs/release-notes/v0.2.2.md),
+instead of a paragraph in the semantics contract. `v0.3.0` is the first minor release since
+`v0.2.0`: it adds `DecodeReader` and `Chain` as one-line entry points, reads a spec file the way
+`JsonUtils` does — comments included, measured by 34 records in `testdata/json.jsonl` — and states
+the concurrency contract correctly, with CI running the suite under `-race`. Of `json-utils`, the
+one part a caller depends on is the reader; the rest of the module is a Jackson facade. What the
+library still does not contain is stated in
+[the v0.3.0 release notes](docs/release-notes/v0.3.0.md),
+[the v0.2.2 ones](docs/release-notes/v0.2.2.md),
 [the v0.2.1 ones](docs/release-notes/v0.2.1.md),
 [the v0.2.0 ones](docs/release-notes/v0.2.0.md),
 [the v0.1.0 ones](docs/release-notes/v0.1.0.md) and [docs/status.md](docs/status.md), rather
@@ -248,14 +251,15 @@ Go 1.26 or later. No cgo.
 
 `v0.1.0` is the first tag, so it is also the first promise. `v0.2.0` is the first minor release
 to extend it, and both are deliberately narrow. `v0.2.1` is a patch, and it does change an
-answer: `utils.Remove` now pads an array the way the reference does. The promise is
-compatibility with the reference, so where the two disagree it is the port that moves — in any
-release, since a difference is a bug rather than a promise.
+answer: `utils.Remove` now pads an array the way the reference does. `v0.3.0` is the second minor
+release, and the first to use the clause below: it adds two names and removes or renames none.
+The promise is compatibility with the reference, so where the two disagree it is the port that
+moves — in any release, since a difference is a bug rather than a promise.
 
-- The exported names of the root package — `Decode`, `NewObject`, `NewArray`, `Object`,
-  `Array`, `Transform`, `Context`, `SpecError`, `Factory`, `Registry`, `NewRegistry`,
-  `StandardRegistry`, `ErrUnknownOp`, `ChainrOp`, `RegisterFunction` and `Function` — do not
-  change within `0.x`. One may be added in a minor release; one may be removed or renamed
+- The exported names of the root package — `Decode`, `DecodeReader`, `NewObject`, `NewArray`,
+  `Object`, `Array`, `Transform`, `Context`, `SpecError`, `Factory`, `Registry`, `NewRegistry`,
+  `StandardRegistry`, `Chain`, `ErrUnknownOp`, `ChainrOp`, `RegisterFunction` and `Function` —
+  do not change within `0.x`. One may be added in a minor release; one may be removed or renamed
   only by raising the minor version.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
