@@ -273,6 +273,11 @@ cost a server pays at startup. `BenchmarkDecode` reads a small document and two 
 reports megabytes a second. The numbers belong to the machine that ran them; CI runs the
 benchmarks with `-benchtime=10x` only to keep them compiling.
 
+Where the time goes, and what may change without changing an answer, is in
+[docs/performance.md](docs/performance.md). It reads the profile rather than the clock: the
+reader's token loop is the one order-of-magnitude item, and the design starts with a fuzz
+target that compares the reader against `encoding/json` rather than with the rewrite itself.
+
 ## Requirements
 
 Go 1.26 or later. No cgo.
