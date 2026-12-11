@@ -113,8 +113,12 @@ func Remove(source any, path ...any) (any, error) {
 		if index < 0 {
 			return nil, fmt.Errorf("%w: an index cannot be negative, and the last step is %d", ErrUnsupported, index)
 		}
-		// The reference pads up to the index first, so removing past the end
-		// takes away one of the nulls it just added and answers nil.
+		// The reference pads the array up to the index before removing, so a removal
+		// past the end does not leave the array alone: it leaves index nulls there,
+		// having taken away the last of the nulls it just added.
+		for typed.Len() <= index {
+			typed.Append(nil)
+		}
 		previous, _ := typed.At(index)
 		typed.RemoveAt(index)
 		return previous, nil

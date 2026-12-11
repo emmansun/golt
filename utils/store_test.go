@@ -67,9 +67,10 @@ func TestRemove(t *testing.T) {
 		{`["a","b","c"]`, []any{1}, `["a","c"]`, `"b"`},
 		{`{"a":{"b":1}}`, []any{"a", "b"}, `{"a":{}}`, `1`},
 
-		// Removing past the end of an array takes away one of the nulls the
-		// walk added to get there, so the array is unchanged.
-		{`["a"]`, []any{3}, `["a"]`, `null`},
+		// Removing past the end pads the array up to the index before removing, so
+		// the walk adds the nulls and the removal takes the last one back: what is
+		// left is index nulls.
+		{`["a"]`, []any{3}, `["a",null,null]`, `null`},
 
 		// The levels are created before the removal, as the reference does, so
 		// removing from a path that is not there leaves them behind.
