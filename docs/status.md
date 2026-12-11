@@ -15,8 +15,8 @@ of the 250. P7 turned the measuring instrument on specs nobody wrote: a fuzz tar
 spec space, which found two crashes the corpus could not have described. P8 ported
 `JoltUtils`, the helpers a caller uses beside the transformers, and gave it a corpus of its own,
 because no fixture calls it. `v0.2.0` is tagged at that point; `v0.2.1` is the patch its corpus
-found on the first run. `json-utils` would be the next minor version's work, if it is done at
-all — `encoding/json` covers most of it.
+found on the first run. P9 read `json-utils` and ported its one decision of substance — the
+reader's comment tolerance — and left the Jackson facade that surrounds it alone.
 
 ## Operations
 
@@ -128,7 +128,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | --- | --- | --- | --- |
 | `chainr` | 433 lines | `[x]` | Compiles an array of entries and runs them in order, each step receiving the last one's output; the registry is the instantiator |
 | `javaregex` | — | `[x]` | The part of `java.util.regex` that RE2 can be made to read the same way: a dialect gate for spec patterns, a rewriting pass for `.` and the `\s` / `\S` classes, and a translator for replacement strings (S10) |
-| `json` | 1,025 lines (`json-utils`) | `[ ]` | Only if a first-class JSON helper is needed; `encoding/json` covers most of it |
+| `json` | 1,025 lines (`json-utils`) | `[~]` | The reader only: `JsonUtils` turns Jackson's `ALLOW_COMMENTS` on, 63 of the 164 fixtures need it, so `golt.Decode` drops comments the same way — 34 records in `testdata/json.jsonl`, nine of them refusals (S23). The facade around it is `[-]`: `LinkedHashMap` is `Object` already, `cloneJson` is `doc.Clone`, `customJsonUtil` configures a mapper Go does not have, `classpathTo*` is `embed`, and the exception types are an `error` |
 | `chainr/instantiator` equivalent | 88 lines (`guice`) | `[-]` | Closed by design: explicit registry replaces DI, nothing to port |
 | CLI | 499 lines | `[-]` | Out of scope; a `cmd/` binary may follow, not a library concern |
 | `JoltUtils` | 553 lines | `[x]` | `utils`: `Navigate`, `Store`, `Remove`, `CompactJson`, `ListKeyChains` and the rest — 13 of the 15 public statics, measured by `testdata/utils.jsonl` (1,108 records). The two `cast` overloads are not ported: Go has neither erasure nor overloads, so they would be the identity function twice. `listKeyChains(key, value)` becomes `ListKeyChainsFrom`, for the same reason. |
@@ -146,6 +146,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P6 | Rejection coverage: 67 records for malformed specs, each refused at the phase JOLT picks, or one step earlier where JOLT crashed (S20) | `[x]` |
 | P7 | Fuzzing: a target over the spec space, seeded from the corpus, plus the two crashes it found (S21, S22) | `[x]` |
 | P8 | `JoltUtils` ported to `utils`, and `testdata/utils.jsonl` — 1,108 records from calling it directly — replaying green | `[x]` |
+| P9 | The reader: `testdata/json.jsonl` — 34 records from `JsonUtils` itself, comments included — replaying green | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -282,3 +283,17 @@ removes an empty container that is an object member but not one that is an array
 `Remove` creates the levels it walks through, so removing from a path that is not there leaves
 the empty containers it made behind — `Store` with a nil value is the way to keep a member's
 place instead.
+
+P9 is the one part of `json-utils` a caller depends on. The module is 1,025 lines of Jackson
+facade; almost all of it is `encoding/json` in a line, and porting it wholesale would have
+undone a decision the port already made deliberately — golt keeps a number's literal
+(`json.Number`, S1) where Jackson hands back the `Double` it parsed. The part worth having is
+the reader, and its one substantive choice is that `ALLOW_COMMENTS` is on: 63 of the 164
+fixtures carry comments, and `GoldenGen` cannot read them without the same setting.
+`internal/doc` now drops `//` and `/* */` before the decoder sees the bytes, replacing each
+comment with a space rather than deleting it, so that `[1/*x*/2]` stays the two tokens Jackson
+refuses instead of becoming `[12]`. `tools/goldengen/JsonGen.java` asks `JsonUtils` itself
+about thirty comment positions — nine of which it refuses, including an unclosed block, a
+source that is only a comment, and two values on either side of one — and quotes four commented
+fixtures verbatim; `TestTheJSONCorpus` replays the 34 records. Generating both ways — checkout
+and installed jar — produces the file byte for byte, json-utils' own `target/classes` included.

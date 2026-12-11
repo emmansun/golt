@@ -76,6 +76,36 @@ comes back as it stands, because only a `List` takes the `distinct()` path.
 
 - [x] S3 verified (`testdata/functions.jsonl`, `internal/modifier/matrix_test.go`)
 
+### S23. Reading a document: a comment is whitespace
+
+*Added after S22, and filed here rather than in Part 3 because it is not a deviation: golt reads
+a document the way the reference implementation's own reader does. Entries are numbered in the
+order they were written down, not in the order they appear.*
+
+**Java:** `JsonUtils` reads through a Jackson `ObjectMapper` with `ALLOW_COMMENTS` on, so `//`
+to the end of the line and `/* */` are whitespace wherever whitespace is allowed, and nowhere
+else. Inside a string they are text; a block comment that never closes is a parse error; a
+comment between two tokens separates them rather than joining them, so `[1/*x*/2]` is two
+numbers in one slot and is refused. A line comment ends at a line feed or a carriage return,
+whichever comes first. The feature is used, not merely offered: 63 of the 164 fixtures in
+`src/test/resources/json` carry comments and cannot be read without it.
+
+**golt:** `golt.Decode` drops both forms before the bytes reach `encoding/json`, and reads them
+the same way: a comment becomes one space, so it separates tokens instead of concatenating
+them; a string and its escapes are copied untouched, so `"http://x"` is a value; an unclosed
+block comment is an error, and so is a source that is only a comment. `DecodeReader` follows
+`Decode`. What is not ported is the rest of the facade — `customJsonUtil` (a module system for
+configuring a mapper golt does not have), `classpathTo*` (what `embed` is for), the
+`Json*Exception` types (an `error` is enough) — and Jackson's rendering of numbers on the way
+in, which golt replaces with the literal (S1).
+
+**Verified by:** `testdata/json.jsonl` — thirty comment positions plus four fixtures quoted
+verbatim, each of them read by `JsonUtils` itself. Nine of the thirty are refusals, so the
+boundary is measured on both sides, and one of them is a line comment ended by a bare carriage
+return, which is where a reading of the syntax would have gone wrong.
+
+- [x] S23 verified (`testdata/json.jsonl`, `internal/doc/comments.go`)
+
 ---
 
 ## Part 2 — Transform semantics

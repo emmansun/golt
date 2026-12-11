@@ -14,7 +14,9 @@ the patch that corpus found. `v0.2.2` narrows what the compatibility contract le
 `java.util.regex` constructs RE2 reads differently (`.`, `\s` and `\S` now read as Java reads
 them, leaving `$` the one residual), and the reflection boundary, which two records now measure
 instead of a paragraph in the semantics contract. The exported names are frozen with `v0.2.0`.
-What the library still does not contain — `json-utils` — is stated in
+Of `json-utils`, the one part a caller depends on — the reader, which turns Jackson's
+`ALLOW_COMMENTS` on — is ported after `v0.2.2` and measured by `testdata/json.jsonl`; the rest
+of that module is a Jackson facade. What the library still does not contain is stated in
 [the v0.2.2 release notes](docs/release-notes/v0.2.2.md),
 [the v0.2.1 ones](docs/release-notes/v0.2.1.md),
 [the v0.2.0 ones](docs/release-notes/v0.2.0.md),
@@ -76,6 +78,7 @@ testability, not by feature count:
 - [x] P6 — Rejection coverage: 67 records for malformed specs, so refusing the wrong spec is measured too
 - [x] P7 — Fuzzing: a target over the spec space, seeded from the corpus, and the two crashes it found
 - [x] P8 — `JoltUtils`: `utils.Navigate`, `Store`, `Remove`, `CompactJson` and the key-chain walks, plus `testdata/utils.jsonl`
+- [x] P9 — The reader: `golt.Decode` reads a spec file the way `JsonUtils` does, comments included, plus `testdata/json.jsonl`
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -126,6 +129,18 @@ Java class are the cases JOLT's own `chainr/specformat` fixtures assert, and the
 `reflection`, so golt's unregistered-name refusal is measured as the same verdict at the same
 phase rather than described in a paragraph.
 
+P9 came from reading `json-utils` instead of assuming it. The module is a facade over Jackson,
+and all but one decision is `encoding/json` in a line — except that `JsonUtils` turns
+`ALLOW_COMMENTS` on, and 63 of JOLT's 164 fixtures cannot be read without it. A spec file
+written for JOLT may therefore carry `//` and `/* */` notes, and `golt.Decode` now drops both
+forms the way Jackson does: a comment becomes whitespace, so it separates two tokens instead
+of joining them; a string and its escapes are copied untouched; an unclosed block comment is
+an error. `testdata/json.jsonl` holds 34 answers from `JsonUtils` itself — thirty comment
+positions, nine of them refusals because the boundary matters on both sides, and four fixtures
+quoted verbatim — and `TestTheJSONCorpus` replays them. The rest of the module stays out:
+`customJsonUtil` needs a module system to configure a mapper golt does not have, `classpathTo*`
+is what `embed` is for, and an `error` already says what `JsonMarshalException` says.
+
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
 ## Design principles
@@ -151,7 +166,7 @@ if err != nil {
 	return err
 }
 
-spec, err := golt.Decode(raw)        // *golt.Object: member order is kept
+spec, err := golt.Decode(raw)        // *golt.Object: member order kept, comments dropped
 if err != nil {
 	return err
 }
