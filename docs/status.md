@@ -13,9 +13,10 @@ semantics contract — the entries still open were the numeric type model and th
 records the corpus was missing entirely: what the reference implementation *refuses*, now 65
 of the 248. P7 turned the measuring instrument on specs nobody wrote: a fuzz target over the
 spec space, which found two crashes the corpus could not have described. P8 ported
-`JoltUtils`, the helpers a caller uses beside the transformers, with the cases the reference's
-own test classes assert. `v0.2.0` is tagged at that point; `json-utils` would be the next minor
-version's work, if it is done at all — `encoding/json` covers most of it.
+`JoltUtils`, the helpers a caller uses beside the transformers, and gave it a corpus of its own,
+because no fixture calls it. `v0.2.0` is tagged at that point; `v0.2.1` is the patch its corpus
+found on the first run. `json-utils` would be the next minor version's work, if it is done at
+all — `encoding/json` covers most of it.
 
 ## Operations
 
@@ -130,7 +131,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | `json` | 1,025 lines (`json-utils`) | `[ ]` | Only if a first-class JSON helper is needed; `encoding/json` covers most of it |
 | `chainr/instantiator` equivalent | 88 lines (`guice`) | `[-]` | Closed by design: explicit registry replaces DI, nothing to port |
 | CLI | 499 lines | `[-]` | Out of scope; a `cmd/` binary may follow, not a library concern |
-| `JoltUtils` | 553 lines | `[x]` | `utils`: `Navigate`, `Store`, `Remove`, `CompactJson`, `ListKeyChains` and the rest — 13 of the 15 public statics. The two `cast` overloads are not ported: Go has neither erasure nor overloads, so they would be the identity function twice. `listKeyChains(key, value)` becomes `ListKeyChainsFrom`, for the same reason. |
+| `JoltUtils` | 553 lines | `[x]` | `utils`: `Navigate`, `Store`, `Remove`, `CompactJson`, `ListKeyChains` and the rest — 13 of the 15 public statics, measured by `testdata/utils.jsonl` (1,108 records). The two `cast` overloads are not ported: Go has neither erasure nor overloads, so they would be the identity function twice. `listKeyChains(key, value)` becomes `ListKeyChainsFrom`, for the same reason. |
 
 ## Milestones
 
@@ -144,7 +145,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P5 | Semantics S1–S19 all `[x]`, every deviation published | `[x]` |
 | P6 | Rejection coverage: 65 records for malformed specs, each refused at the phase JOLT picks, or one step earlier where JOLT crashed (S20) | `[x]` |
 | P7 | Fuzzing: a target over the spec space, seeded from the corpus, plus the two crashes it found (S21, S22) | `[x]` |
-| P8 | `JoltUtils` ported to `utils`, with the cases the reference's own test classes assert | `[x]` |
+| P8 | `JoltUtils` ported to `utils`, and `testdata/utils.jsonl` — 1,108 records from calling it directly — replaying green | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -227,22 +228,41 @@ seconds on every push, and the three inputs that crashed it are committed under
 reference.
 
 P8 is the first package that came from the reference implementation's *public* surface rather
-than from its transformers, and the corpus has nothing to say about it: no fixture calls
-`JoltUtils`, and a helper's contract is its source. The cases come from the three test classes
-that do — `JoltUtilsNavigateTest`, `JoltUtilsRemoveTest` and `JoltUtilsTest` — not by running
-them again but by porting what they assert: the 25 paths through the two sample documents, the
-shapes `removeRecursive` is asked to leave alone, and the store-remove-compact chain, which is
-written here as separate cases because the fixture behind it
-(`joltUtils-store-remove-compact.json`) holds a few dozen entries and is compared with the
-reference's tolerant diff. Two behaviours are the reference's own and are kept rather than
-corrected: `ToSimpleTraversrPath` writes a dot before an index as well (`a.b.[0]`), and
-`CompactJson` removes an empty container that is an object member but not one that is an array
-element.
+than from its transformers. No fixture calls `JoltUtils`, so the document corpus says nothing
+about it, and the three test classes that do — `JoltUtilsNavigateTest`, `JoltUtilsRemoveTest`
+and `JoltUtilsTest` — assert a handful of cases each. It therefore got the treatment the stock
+functions got in P5: `tools/goldengen/UtilsGen.java` calls `JoltUtils` itself and writes
+`testdata/utils.jsonl`, 1,108 records over seventeen documents — the two the reference's tests
+build, then the shapes the helpers branch on: a scalar, an empty container, containers holding
+nothing but empty containers, and one document with a null, an empty object and an empty array
+at the same level, which is where `compactJson` stops being symmetric. Each document is asked
+about up to twelve paths: the eight that name nothing or name it the wrong way — including a
+Double, a Boolean and a nil step, which Java's `Object[]` allows and which is what makes a
+wrong-typed step testable — followed by the prefixes of its own key chains. `TestTheUtilsCorpus`
+replays them, comparing the value returned and the document left behind in a canonical form, so
+that member order, which neither side promises, is not what is being measured.
+
+The cases the reference's own test classes assert are still written out as Go tests beside it,
+because a test says what it is checking and a corpus record does not: the 25 paths through the
+two sample documents, the shapes `removeRecursive` is asked to leave alone, and the
+store-remove-compact chain, spelled as separate cases in `utils/store_test.go` because the
+fixture behind it (`joltUtils-store-remove-compact.json`) holds a few dozen entries and is
+compared with the reference's tolerant diff.
+
+The corpus found a behaviour on its first run that the port had wrong, and it is one no fixture
+could have described. Removing past the end of an array: the reference pads the array up to the
+index and then removes that index, so what is left is index nulls — the removal *lengthens* the
+array. golt left it alone. Six of the 1,108 records disagreed; `utils/store.go` pads the same
+way now, and because `v0.2.0` was already tagged the fix arrives as `v0.2.1` rather than inside
+the minor release.
 
 Where the reference throws, `utils` returns an error, and the three kinds are `ErrNoPath`,
 `ErrNilSource` and `ErrUnsupported`, so a caller can branch on them with `errors.Is`. One branch
 is narrowed rather than copied: `navigateStrict` checks `index > size` and lets `index == size`
 reach `List.get`, which fails there — both are an error here, and the verdict agrees even though
-the kind of failure does not. `Remove` keeps the reference's oddest behaviour on purpose: it
-creates the levels it walks through, so removing from a path that is not there leaves the empty
-containers it made behind.
+the kind of failure does not. Three behaviours are the reference's own and are kept rather than
+corrected: `ToSimpleTraversrPath` writes a dot before an index as well (`a.b.[0]`), `CompactJson`
+removes an empty container that is an object member but not one that is an array element, and
+`Remove` creates the levels it walks through, so removing from a path that is not there leaves
+the empty containers it made behind — `Store` with a nil value is the way to keep a member's
+place instead.

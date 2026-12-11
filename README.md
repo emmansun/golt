@@ -4,14 +4,16 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Status: `v0.2.0` is released.** All 11 spec aliases —
+**Status: `v0.2.1` is released.** All 11 spec aliases —
 `shift`, `default`, `remove`, `sort`, `cardinality` and the six `modify-*` names — plus the
 `chainr` that runs them in sequence are implemented, and the differential corpus is green in
 full: 248 records, none unimplemented, none mismatching. 65 of them pin what JOLT *refuses*,
-so a malformed spec is measured as well as a correct one. `v0.2.0` adds `utils`, the port of
-`JoltUtils`, and the exported names it brings are frozen with it. What the library still does
-not contain — `json-utils` — is stated in
-[the v0.2.0 release notes](docs/release-notes/v0.2.0.md),
+so a malformed spec is measured as well as a correct one. `v0.2.0` added `utils`, the port of
+`JoltUtils`, with a corpus of its own — 1,108 records the reference answered — and `v0.2.1` is
+the patch that corpus found. The exported names are frozen with `v0.2.0`. What the library
+still does not contain — `json-utils` — is stated in
+[the v0.2.1 release notes](docs/release-notes/v0.2.1.md),
+[the v0.2.0 ones](docs/release-notes/v0.2.0.md),
 [the v0.1.0 ones](docs/release-notes/v0.1.0.md) and [docs/status.md](docs/status.md), rather
 than left to be discovered.
 
@@ -69,7 +71,7 @@ testability, not by feature count:
 - [x] P5 — Compatibility hardening: the numeric matrix (`testdata/functions.jsonl`, 1,714 records) and the regex dialect gate
 - [x] P6 — Rejection coverage: 65 records for malformed specs, so refusing the wrong spec is measured too
 - [x] P7 — Fuzzing: a target over the spec space, seeded from the corpus, and the two crashes it found
-- [x] P8 — `JoltUtils`: `utils.Navigate`, `Store`, `Remove`, `CompactJson` and the key-chain walks
+- [x] P8 — `JoltUtils`: `utils.Navigate`, `Store`, `Remove`, `CompactJson` and the key-chain walks, plus `testdata/utils.jsonl`
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -99,12 +101,15 @@ S21 and S22; the crashing inputs are committed under `testdata/fuzz/`, and CI fu
 seconds on every push.
 
 P8 ported `JoltUtils` to `utils`, the one part of the reference implementation a caller reaches
-for without writing a spec. Its contract is its source, so the cases come from the three test
-classes that exercise it rather than from the corpus, which never calls it. Where the reference
-throws, `utils` returns one of three errors a caller can branch on with `errors.Is`; the
-reference's oddities — the dot before an index in a `SimpleTraversr` path, an empty container
-that is an object member but not an array element — are kept, because a caller relying on them
-is relying on the reference's behaviour.
+for without writing a spec. No fixture calls it, so it got the treatment the stock functions got
+in P5: `tools/goldengen/UtilsGen.java` calls `JoltUtils` itself over seventeen documents and the
+paths that name nothing, and `testdata/utils.jsonl` holds the 1,108 answers, replayed by
+`TestTheUtilsCorpus`. That corpus found a behaviour on its first run that no fixture could have
+described — `Remove` past the end of an array pads it there, so the removal *lengthens* the
+array — and `v0.2.1` is that fix. Where the reference throws, `utils` returns one of three errors
+a caller can branch on with `errors.Is`; the reference's oddities — the dot before an index in a
+`SimpleTraversr` path, an empty container that is an object member but not an array element — are
+kept, because a caller relying on them is relying on the reference's behaviour.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
@@ -194,7 +199,10 @@ Go 1.26 or later. No cgo.
 ## Versioning
 
 `v0.1.0` is the first tag, so it is also the first promise. `v0.2.0` is the first minor release
-to extend it, and both are deliberately narrow.
+to extend it, and both are deliberately narrow. `v0.2.1` is a patch, and it does change an
+answer: `utils.Remove` now pads an array the way the reference does. The promise is
+compatibility with the reference, so where the two disagree it is the port that moves — in any
+release, since a difference is a bug rather than a promise.
 
 - The exported names of the root package — `Decode`, `NewObject`, `NewArray`, `Object`,
   `Array`, `Transform`, `Context`, `SpecError`, `Factory`, `Registry`, `NewRegistry`,
