@@ -113,3 +113,25 @@ func TestChainReportsAnUnknownStep(t *testing.T) {
 		t.Fatalf("got %v, want an ErrUnknownOp", err)
 	}
 }
+
+// TestChainIsTheStandardRegistry: the package level entry point compiles a spec
+// of stock operations, and refuses a bad one the same way New does.
+func TestChainIsTheStandardRegistry(t *testing.T) {
+	chain, err := Chain(decodeChain(t, `[{"operation":"default","spec":{"a":1}}]`))
+	if err != nil {
+		t.Fatalf("compiling the chain: %v", err)
+	}
+	got, err := chain.Transform(decodeDocument(t, `{}`), nil)
+	if err != nil {
+		t.Fatalf("transform failed: %v", err)
+	}
+	if differences := diff.Compare(decodeChain(t, `{"a":1}`), got); len(differences) != 0 {
+		t.Errorf("chain produced %v, want {\"a\":1}: %+v", got, differences)
+	}
+
+	_, err = Chain(decodeChain(t, `[]`))
+	var specErr *SpecError
+	if !errors.As(err, &specErr) {
+		t.Fatalf("compiling an empty array: got %v, want a *SpecError", err)
+	}
+}

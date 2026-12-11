@@ -21,9 +21,14 @@ type Context map[string]any
 
 // Transform is a compiled spec.
 //
-// Implementations may mutate input, so callers that need the original document
-// must pass a copy. Implementations are not required to be safe for concurrent
-// use.
+// The transforms this package compiles keep their spec read only, so one of them
+// may serve documents concurrently, one document per call. (The steps of a chain
+// are such transforms.) The document itself cannot be shared: implementations
+// may mutate input, so a call rewrites the container it is handed, and a caller
+// that needs the original afterwards passes a copy.
+//
+// A Transform registered by the caller may keep state of its own; this interface
+// promises nothing about its concurrent use.
 type Transform interface {
 	// Transform returns the transformed document. A nil Context means the same
 	// as the reference implementation's transform(Object) overload.

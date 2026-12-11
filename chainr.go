@@ -39,6 +39,12 @@ func (r *Registry) Chain(spec any) (Transform, error) {
 	return &chainTransform{steps: steps}, nil
 }
 
+// Chain compiles a chainr spec with the standard registry, which is enough when
+// the spec names only stock operations. A spec that names an operation
+// registered on a Registry of the caller's own needs that registry's Chain
+// method.
+func Chain(spec any) (Transform, error) { return StandardRegistry().Chain(spec) }
+
 // compileEntry turns one entry of a chainr spec into a compiled step.
 func (r *Registry) compileEntry(index int, entry any) (Transform, error) {
 	suffix := fmt.Sprintf(" at index:%d.", index)

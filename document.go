@@ -1,6 +1,10 @@
 package golt
 
-import "github.com/emmansun/golt/internal/doc"
+import (
+	"io"
+
+	"github.com/emmansun/golt/internal/doc"
+)
 
 // Object is a JSON object that remembers its member order.
 //
@@ -27,3 +31,6 @@ func NewArray() *Array { return doc.NewArray() }
 // reference implementation's own reader accepts them and a spec file written for
 // JOLT therefore may carry them.
 func Decode(data []byte) (any, error) { return doc.Decode(data) }
+
+// DecodeReader is Decode for a reader, which it reads to the end first.
+func DecodeReader(r io.Reader) (any, error) { return doc.DecodeReader(r) }
