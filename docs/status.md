@@ -12,8 +12,10 @@ semantics contract — the entries still open were the numeric type model and th
 `java.util.regex` dialect — and added a second corpus for the first of those. P6 added the
 records the corpus was missing entirely: what the reference implementation *refuses*, now 65
 of the 248. P7 turned the measuring instrument on specs nobody wrote: a fuzz target over the
-spec space, which found two crashes the corpus could not have described. `v0.1.1` is tagged at
-that point; the next minor version is where `JoltUtils` and `json-utils` would land.
+spec space, which found two crashes the corpus could not have described. P8 ported
+`JoltUtils`, the helpers a caller uses beside the transformers, with the cases the reference's
+own test classes assert. `v0.1.1` is tagged before P8, so the names it adds land in the next
+minor version — which is also where `json-utils` would.
 
 ## Operations
 
@@ -128,7 +130,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | `json` | 1,025 lines (`json-utils`) | `[ ]` | Only if a first-class JSON helper is needed; `encoding/json` covers most of it |
 | `chainr/instantiator` equivalent | 88 lines (`guice`) | `[-]` | Closed by design: explicit registry replaces DI, nothing to port |
 | CLI | 499 lines | `[-]` | Out of scope; a `cmd/` binary may follow, not a library concern |
-| `JoltUtils` | 553 lines | `[ ]` | `navigate` / `store` / `remove` / `listKeyChains` are public API in Java |
+| `JoltUtils` | 553 lines | `[x]` | `utils`: `Navigate`, `Store`, `Remove`, `CompactJson`, `ListKeyChains` and the rest — 13 of the 15 public statics. The two `cast` overloads are not ported: Go has neither erasure nor overloads, so they would be the identity function twice. `listKeyChains(key, value)` becomes `ListKeyChainsFrom`, for the same reason. |
 
 ## Milestones
 
@@ -142,6 +144,7 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P5 | Semantics S1–S19 all `[x]`, every deviation published | `[x]` |
 | P6 | Rejection coverage: 65 records for malformed specs, each refused at the phase JOLT picks, or one step earlier where JOLT crashed (S20) | `[x]` |
 | P7 | Fuzzing: a target over the spec space, seeded from the corpus, plus the two crashes it found (S21, S22) | `[x]` |
+| P8 | `JoltUtils` ported to `utils`, with the cases the reference's own test classes assert | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -222,3 +225,24 @@ refuses the spec at the same phase with a spec error (S22). The target runs in C
 seconds on every push, and the three inputs that crashed it are committed under
 `testdata/fuzz/`; three probes under `rejections/shift` measure the same shape against the
 reference.
+
+P8 is the first package that came from the reference implementation's *public* surface rather
+than from its transformers, and the corpus has nothing to say about it: no fixture calls
+`JoltUtils`, and a helper's contract is its source. The cases come from the three test classes
+that do — `JoltUtilsNavigateTest`, `JoltUtilsRemoveTest` and `JoltUtilsTest` — not by running
+them again but by porting what they assert: the 25 paths through the two sample documents, the
+shapes `removeRecursive` is asked to leave alone, and the store-remove-compact chain, which is
+written here as separate cases because the fixture behind it
+(`joltUtils-store-remove-compact.json`) holds a few dozen entries and is compared with the
+reference's tolerant diff. Two behaviours are the reference's own and are kept rather than
+corrected: `ToSimpleTraversrPath` writes a dot before an index as well (`a.b.[0]`), and
+`CompactJson` removes an empty container that is an object member but not one that is an array
+element.
+
+Where the reference throws, `utils` returns an error, and the three kinds are `ErrNoPath`,
+`ErrNilSource` and `ErrUnsupported`, so a caller can branch on them with `errors.Is`. One branch
+is narrowed rather than copied: `navigateStrict` checks `index > size` and lets `index == size`
+reach `List.get`, which fails there — both are an error here, and the verdict agrees even though
+the kind of failure does not. `Remove` keeps the reference's oddest behaviour on purpose: it
+creates the levels it walks through, so removing from a path that is not there leaves the empty
+containers it made behind.

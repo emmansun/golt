@@ -4,13 +4,14 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Status: `v0.1.1` is released.** All 11 spec aliases — `shift`, `default`, `remove`, `sort`,
-`cardinality` and the six `modify-*` names — plus the `chainr` that runs them in sequence are
-implemented, and the differential corpus is green in full: 248 records, none unimplemented,
-none mismatching. 65 of them pin what JOLT *refuses*, so a malformed spec is measured as well
-as a correct one. The tag freezes the exported names listed under [Versioning](#versioning),
-and v0.1.1 adds none. What the library deliberately does not contain — `json-utils` and
-`JoltUtils` — is stated in [the v0.1.1 release notes](docs/release-notes/v0.1.1.md),
+**Status: `v0.1.1` is released, and `JoltUtils` is on `main`.** All 11 spec aliases —
+`shift`, `default`, `remove`, `sort`, `cardinality` and the six `modify-*` names — plus the
+`chainr` that runs them in sequence are implemented, and the differential corpus is green in
+full: 248 records, none unimplemented, none mismatching. 65 of them pin what JOLT *refuses*,
+so a malformed spec is measured as well as a correct one. The tag freezes the exported names
+listed under [Versioning](#versioning), and v0.1.1 adds none; `utils` came after it, so its
+names land in the next minor version. What the library still does not contain — `json-utils` —
+is stated in [the v0.1.1 release notes](docs/release-notes/v0.1.1.md),
 [the v0.1.0 ones](docs/release-notes/v0.1.0.md) and [docs/status.md](docs/status.md), rather
 than left to be discovered.
 
@@ -68,6 +69,7 @@ testability, not by feature count:
 - [x] P5 — Compatibility hardening: the numeric matrix (`testdata/functions.jsonl`, 1,714 records) and the regex dialect gate
 - [x] P6 — Rejection coverage: 65 records for malformed specs, so refusing the wrong spec is measured too
 - [x] P7 — Fuzzing: a target over the spec space, seeded from the corpus, and the two crashes it found
+- [x] P8 — `JoltUtils`: `utils.Navigate`, `Store`, `Remove`, `CompactJson` and the key-chain walks
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -95,6 +97,14 @@ cannot express and the reference implementation only notices while serialising �
 third finding was a spec key whose path names no element. They are closed and written down as
 S21 and S22; the crashing inputs are committed under `testdata/fuzz/`, and CI fuzzes for 30
 seconds on every push.
+
+P8 ported `JoltUtils` to `utils`, the one part of the reference implementation a caller reaches
+for without writing a spec. Its contract is its source, so the cases come from the three test
+classes that exercise it rather than from the corpus, which never calls it. Where the reference
+throws, `utils` returns one of three errors a caller can branch on with `errors.Is`; the
+reference's oddities — the dot before an index in a `SimpleTraversr` path, an empty container
+that is an object member but not an array element — are kept, because a caller relying on them
+is relying on the reference's behaviour.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
@@ -166,6 +176,17 @@ case where the reference implementation expects its test to reach in by reflecti
 Registration belongs in `init`; a stock name cannot be replaced, and a spec compiled
 before the call keeps the bindings it was built with.
 
+The helpers that sit beside the transformers are in `utils`, under the names `JoltUtils` gave
+them. They walk and write the same documents `Decode` produces:
+
+```go
+value := utils.Navigate(document, "a", "b", 0)          // the value, or nil
+previous, err := utils.Store(document, 9, "a", "b", 0)  // writes, answers what was there
+if err != nil {
+	return err                       // ErrNoPath, ErrNilSource or ErrUnsupported
+}
+```
+
 ## Requirements
 
 Go 1.26 or later. No cgo.
@@ -181,6 +202,11 @@ Go 1.26 or later. No cgo.
   only by raising the minor version.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
+- `utils` carries the same promise, and its names are the first the minor version after `v0.1.0`
+  adds: `Navigate`, `NavigateStrict`, `NavigateOrDefault`, `NavigateSafe`, `Store`, `Remove`,
+  `RemoveRecursive`, `CompactJson`, `IsVacantJson`, `IsBlankJson`, `ListKeyChains`,
+  `ListKeyChainsFrom`, `ToSimpleTraversrPath`, `ErrNoPath`, `ErrNilSource` and
+  `ErrUnsupported`.
 - Behaviour is promised by [docs/semantics.md](docs/semantics.md). Its deviation list may
   shrink; widening one is a breaking change and needs a minor version.
 - A spec the reference implementation accepts will not start failing at spec-construction

@@ -1,9 +1,3 @@
-// Package utils holds the helpers JOLT publishes beside its transformers, so that a
-// caller porting from Java finds them where JoltUtils put them.
-//
-// They operate on the documents golt.Decode produces — golt.Object and golt.Array —
-// and a path step is a string for an object member and an int for an array index,
-// which is what Java's Map and List keys are.
 package utils
 
 import (
