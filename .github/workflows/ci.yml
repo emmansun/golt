@@ -52,6 +52,15 @@ jobs:
       - name: Build commands
         run: go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace
 
+      # The project skill is mirrored into each directory agents look in,
+      # because not every agent reads the cross-tool .agents/skills path yet.
+      # This catches a copy that was edited on its own or left behind.
+      - name: Check skill copies
+        run: |
+          for copy in .claude/skills/golt/SKILL.md .github/skills/golt/SKILL.md .qoder/skills/golt/SKILL.md; do
+            cmp .agents/skills/golt/SKILL.md "$copy"
+          done
+
       # The playground ships every example, so every example has to run through
       # the browser build before it can ship. This is also what keeps the wasm
       # entry points compiling when the library changes.
