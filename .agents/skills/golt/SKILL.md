@@ -11,6 +11,10 @@ a JSON-to-JSON transformation.
 Start with a **mapping table**. Reach for a hand-written **chainr spec** only
 when a table cannot express the transform.
 
+Reference documents are under `docs/` in a golt checkout; outside one, read
+them at <https://github.com/emmansun/golt/tree/main/docs> (also listed under
+References).
+
 ## Mapping table first
 
 A table is a JSON object with a non-empty `rules` array. Use it for renaming,
@@ -116,7 +120,7 @@ source of truth and follow the protocol in `docs/editing.md`:
 3. Compare at the rule level before fixtures:
 
    ```sh
-   go run ./cmd/goltmap -before old.json -after mapping.json -text
+   goltmap -before old.json -after mapping.json -text
    ```
 
    Confirm every reported rule, lookup and template change is intended:
@@ -141,9 +145,18 @@ source of truth and follow the protocol in `docs/editing.md`:
 
 ## Workflow
 
-The commands below assume the golt repository. With the commands installed,
-use `goltmap`, `golttrace` and `goltlint` directly instead of
-`go run ./cmd/...`.
+The commands below use the installed `goltmap`, `golttrace` and `goltlint`
+commands so this skill works outside a golt checkout. If they are not on PATH,
+install them once with `go install`:
+
+```sh
+go install github.com/emmansun/golt/cmd/goltmap@latest
+go install github.com/emmansun/golt/cmd/goltlint@latest
+go install github.com/emmansun/golt/cmd/golttrace@latest
+```
+
+Inside a golt checkout without the commands installed, use
+`go run ./cmd/goltmap` and the matching `go run ./cmd/...` form instead.
 
 1. Read the input and the desired output. Name every source and target path
    before writing rules.
@@ -151,7 +164,7 @@ use `goltmap`, `golttrace` and `goltlint` directly instead of
 3. Compile it without an input:
 
    ```sh
-   go run ./cmd/goltmap -table table.json
+   goltmap -table table.json
    ```
 
    Fix every `mapping: rule N: ...` error before continuing. The compiler
@@ -161,9 +174,9 @@ use `goltmap`, `golttrace` and `goltlint` directly instead of
 4. Lint the table, and the compiled spec when it is written to a file:
 
    ```sh
-   go run ./cmd/goltlint -table table.json
-   go run ./cmd/goltmap -table table.json -out spec.json
-   go run ./cmd/goltlint -spec spec.json
+   goltlint -table table.json
+   goltmap -table table.json -out spec.json
+   goltlint -spec spec.json
    ```
 
    `goltlint` exits 1 on error findings and non-intentional duplicate
@@ -176,13 +189,13 @@ use `goltmap`, `golttrace` and `goltlint` directly instead of
 5. Run it over a representative document:
 
    ```sh
-   go run ./cmd/goltmap -table table.json -input input.json
+   goltmap -table table.json -input input.json
    ```
 
 6. Trace it and treat coverage as part of the answer:
 
    ```sh
-   go run ./cmd/golttrace -table table.json -input input.json -strict
+   golttrace -table table.json -input input.json -strict
    ```
 
    The JSON report goes to stdout (or `-out`) and a summary to stderr. Read
@@ -251,6 +264,9 @@ use `goltmap`, `golttrace` and `goltlint` directly instead of
   witness report to the gaps the fixtures left.
 
 ## References
+
+In a golt checkout these files are under `docs/`; outside one, read the same
+paths under <https://github.com/emmansun/golt/tree/main/docs>.
 
 - Mapping table syntax and compiler refusals: `docs/mapping.md`
 - Safe edit protocol and rule-level diff: `docs/editing.md`, `docs/mapping.md`
