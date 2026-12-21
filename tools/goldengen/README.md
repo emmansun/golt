@@ -1,7 +1,8 @@
 # goldengen
 
-Produces the four corpora `testdata/golden.jsonl`, `testdata/functions.jsonl`,
-`testdata/utils.jsonl` and `testdata/json.jsonl`: JOLT's own behaviour, captured as data.
+Produces the five corpora `testdata/golden.jsonl`, `testdata/functions.jsonl`,
+`testdata/utils.jsonl`, `testdata/json.jsonl` and `testdata/stock.jsonl`: JOLT's own
+behaviour, captured as data.
 
 A Go port cannot ask the reference implementation what a spec should do, or which JVM number
 type it works in. This tool answers both questions by running the reference implementation
@@ -25,17 +26,21 @@ against prose.
 ```
 
 `-JavaHome` defaults to `JAVA_HOME`. `-Out` defaults to `<repo root>/testdata/golden.jsonl`,
-or `functions.jsonl` / `utils.jsonl` / `json.jsonl` for the other three corpora:
+or `functions.jsonl` / `utils.jsonl` / `json.jsonl` / `stock.jsonl` for the other four
+corpora:
 
 ```powershell
 ./generate.ps1 -Corpus functions -JoltHome D:\github\jolt-community
 ./generate.ps1 -Corpus utils -JoltHome D:\github\jolt-community
 ./generate.ps1 -Corpus json -JoltHome D:\github\jolt-community
+./generate.ps1 -Corpus stock -JoltHome D:\github\jolt-community
 ```
 
 `-Corpus functions` and `-Corpus utils` do not read the fixtures, so `-JoltHome` is optional
 for them; the classes or the installed jar are enough. `-Corpus golden` and `-Corpus json`
 read them, and `json` also quotes four of the smallest commented ones into its corpus.
+`-Corpus stock` also needs the Go toolchain: it first runs `./tools/stockcases` to compile
+the synthetic mapping tables into stock chainr specs, then runs `StockGen` on them.
 
 Dependency versions are declared in `pom.xml` beside the script and nowhere else: the
 script asks Maven for the classpath rather than picking the newest jar in the local
@@ -190,6 +195,24 @@ numbers on either side of one — because a boundary is only measured if both si
 The cases also pin what a reading of the syntax would get wrong: a line comment ends at a bare
 carriage return, `"http://x"` is a value, and `/*/` is an unclosed comment rather than an
 empty one.
+
+## The stock corpus
+
+`testdata/stock.jsonl` measures the specs `mapping` generates in `"mode": "stock"`, which
+are ordinary stock JOLT specs but are written by golt rather than by a person. The source
+tables are the synthetic cases in `mapping/testdata/stock_cases.json` — generated names and
+values, no production data — covering copy, function, default and drop rules, inline and
+deduped stock lookups, reverse tables, special keys and values, arrays and staging-name
+collisions. `tools/stockcases` compiles each table with `mapping.CompileJSON` and writes one
+intermediate record per input document; `StockGen` runs the compiled spec through the Java
+reference and writes the output as `expected`.
+
+Each record carries `id` (`<case>/<input>`), `op` (`chainr`), `fixture` (`stock/<case>`),
+`input`, `table`, `spec` and `expected` (the value JOLT produced, with object keys sorted).
+The corpus is 117 records from 24 tables. `TestStockGolden` compiles every table again,
+requires the compiled spec to equal the frozen `spec`, and checks the transform output both
+from the table and from the frozen spec against `expected`. Regenerate it with
+`./generate.ps1 -Corpus stock -JoltHome D:\github\jolt-community`.
 
 ## Coverage
 

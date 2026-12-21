@@ -1,0 +1,653 @@
+[
+  {
+    "id": "scalar-policies",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "region": {
+          "entries": {
+            "Arland": "AR",
+            "Borealia": "BO",
+            "Côte d'Ivoire": "CI"
+          }
+        }
+      },
+      "rules": [
+        {"from": "origin", "to": "originCode", "lookup": "region", "unknown": "drop"},
+        {"from": "backup", "to": "backupCode", "lookup": "region", "unknown": "default", "default": "UNKNOWN"},
+        {"from": "raw", "to": "rawCode", "lookup": "region", "unknown": "keep"}
+      ]
+    },
+    "inputs": [
+      {"id": "found", "input": {"origin": "Arland", "backup": "Borealia", "raw": "Côte d'Ivoire"}},
+      {"id": "unknown", "input": {"origin": "Atlantis", "backup": "Atlantis", "raw": "Atlantis"}},
+      {"id": "mixed", "input": {"origin": "Arland", "backup": "Arland", "raw": "Atlantis"}},
+      {"id": "nulls", "input": {"origin": null, "backup": null, "raw": null}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "scalar-text-types",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "status": {
+          "entries": {"1": "one", "true": "yes", "01": "zero-one"}
+        }
+      },
+      "rules": [
+        {"from": "status", "to": "label", "lookup": "status", "unknown": "default", "default": "other"},
+        {"from": "flag", "to": "flagLabel", "lookup": "status", "unknown": "drop"},
+        {"from": "number", "to": "numberLabel", "lookup": "status", "unknown": "keep"}
+      ]
+    },
+    "inputs": [
+      {"id": "match", "input": {"status": "1", "flag": true, "number": 1}},
+      {"id": "miss", "input": {"status": "missing", "flag": false, "number": 2}},
+      {"id": "literal", "input": {"status": "01", "flag": "true", "number": true}},
+      {"id": "nulls", "input": {"status": null, "flag": null, "number": null}}
+    ]
+  },
+  {
+    "id": "special-keys",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "m": {
+          "entries": {
+            "*": "star",
+            "@": "at",
+            "$": "dollar",
+            "&": "amp",
+            "#": "hash",
+            "a.b": "dot",
+            "a\\b": "slash",
+            "a b": "space",
+            "'": "quote",
+            "#(x)": "hashkey",
+            "@(0,)": "paren",
+            "é": "accent",
+            "a+b": "plus",
+            "a~b": "tilde",
+            "a_b": "underscore"
+          }
+        }
+      },
+      "rules": [
+        {"from": "s", "to": "out", "lookup": "m", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {"id": "star", "input": {"s": "*"}},
+      {"id": "at", "input": {"s": "@"}},
+      {"id": "dollar", "input": {"s": "$"}},
+      {"id": "amp", "input": {"s": "&"}},
+      {"id": "hash", "input": {"s": "#"}},
+      {"id": "dot", "input": {"s": "a.b"}},
+      {"id": "slash", "input": {"s": "a\\b"}},
+      {"id": "space", "input": {"s": "a b"}},
+      {"id": "quote", "input": {"s": "'"}},
+      {"id": "hashkey", "input": {"s": "#(x)"}},
+      {"id": "paren", "input": {"s": "@(0,)"}},
+      {"id": "accent", "input": {"s": "é"}},
+      {"id": "plus", "input": {"s": "a+b"}},
+      {"id": "tilde", "input": {"s": "a~b"}},
+      {"id": "underscore", "input": {"s": "a_b"}},
+      {"id": "unknown", "input": {"s": "unknown"}},
+      {"id": "null", "input": {"s": null}}
+    ]
+  },
+  {
+    "id": "special-values",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "m": {
+          "entries": {
+            "a": "",
+            "b": "x\\y",
+            "c": "a(b)c",
+            "d": "a'b",
+            "e": "a\"b",
+            "f": "@(0)",
+            "g": "$*&[x]\\",
+            "h": "a\\@b$c*d&e[f]",
+            "i": "-plus~tilde_under"
+          }
+        }
+      },
+      "rules": [
+        {"from": "s", "to": "out", "lookup": "m", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {"id": "empty", "input": {"s": "a"}},
+      {"id": "backslash", "input": {"s": "b"}},
+      {"id": "parens", "input": {"s": "c"}},
+      {"id": "quote", "input": {"s": "d"}},
+      {"id": "double-quote", "input": {"s": "e"}},
+      {"id": "at-parens", "input": {"s": "f"}},
+      {"id": "symbols", "input": {"s": "g"}},
+      {"id": "mixed", "input": {"s": "h"}},
+      {"id": "modify-prefix", "input": {"s": "i"}}
+    ]
+  },
+  {
+    "id": "fallback-specials",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "m": {"entries": {"x": "a.b"}}
+      },
+      "rules": [
+        {"from": "s", "to": "out", "lookup": "m", "unknown": "default", "default": "d.e\\"}
+      ]
+    },
+    "inputs": [
+      {"id": "found", "input": {"s": "x"}},
+      {"id": "fallback", "input": {"s": "none"}},
+      {"id": "unknown", "input": {"s": "$*&[x]\\"}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "array-aligned",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "status": {"entries": {"new": "N", "done": "D"}}
+      },
+      "rules": [
+        {"from": "items[].id", "to": "lines[].id"},
+        {"from": "items[].status", "to": "lines[].status", "lookup": "status", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {
+        "id": "mixed",
+        "input": {"items": [
+          {"id": 1, "status": "new"},
+          {"id": 2, "status": "weird"},
+          {"id": 3, "status": "done"}
+        ]}
+      },
+      {"id": "empty-array", "input": {"items": []}},
+      {
+        "id": "null-status",
+        "input": {"items": [{"id": 1, "status": null}]}
+      },
+      {
+        "id": "missing-status",
+        "input": {"items": [{"id": 1}]}
+      }
+    ]
+  },
+  {
+    "id": "array-keep-default",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "status": {"entries": {"new": "N"}}
+      },
+      "rules": [
+        {"from": "items[].status", "to": "keepLines[].status", "lookup": "status", "unknown": "keep"},
+        {"from": "items[].status", "to": "defaultLines[].status", "lookup": "status", "unknown": "default", "default": "X"}
+      ]
+    },
+    "inputs": [
+      {
+        "id": "mix",
+        "input": {"items": [
+          {"status": "new"},
+          {"status": "C"},
+          {"status": null},
+          {}
+        ]}
+      },
+      {"id": "empty-array", "input": {"items": []}},
+      {"id": "missing-items", "input": {}}
+    ]
+  },
+  {
+    "id": "nested-arrays",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "status": {"entries": {"new": "N", "done": "D"}}
+      },
+      "rules": [
+        {"from": "groups[].items[].status", "to": "rows[][].status", "lookup": "status", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {
+        "id": "groups",
+        "input": {"groups": [
+          {"items": [{"status": "new"}, {"status": "weird"}]},
+          {"items": [{"status": "done"}]}
+        ]}
+      },
+      {"id": "empty-inner", "input": {"groups": [{"items": []}]}},
+      {"id": "empty", "input": {"groups": []}}
+    ]
+  },
+  {
+    "id": "shared-reverse",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "country": {
+          "entries": {"Arland": "AR", "Borealia": "BO", "Cyrenia": "CY"}
+        },
+        "countryName": {"reverseOf": "country"}
+      },
+      "rules": [
+        {"from": "origin", "to": "originCode", "lookup": "country", "unknown": "drop"},
+        {"from": "destination", "to": "destinationCode", "lookup": "country", "unknown": "drop"},
+        {"from": "destinationCode", "to": "destinationName", "lookup": "countryName", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {
+        "id": "found",
+        "input": {"origin": "Arland", "destination": "Borealia", "destinationCode": "CY"}
+      },
+      {
+        "id": "reverse",
+        "input": {"origin": "Arland", "destination": "Borealia", "destinationCode": "AR"}
+      },
+      {
+        "id": "unknown",
+        "input": {"origin": "None", "destination": "Arland", "destinationCode": "ZZ"}
+      },
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "shared-source-two-tables",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "m1": {"entries": {"A": "one", "B": "two"}},
+        "m2": {"reverseOf": "m1"}
+      },
+      "rules": [
+        {"from": "s", "to": "out1", "lookup": "m1", "unknown": "drop"},
+        {"from": "s", "to": "out2", "lookup": "m2", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {"id": "forward", "input": {"s": "A"}},
+      {"id": "reverse", "input": {"s": "one"}},
+      {"id": "unknown", "input": {"s": "C"}},
+      {"id": "null", "input": {"s": null}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "beside-copy",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "status": {"entries": {"new": "N"}}
+      },
+      "rules": [
+        {"from": "items[].status", "to": "lines[].raw"},
+        {"from": "items[].status", "to": "lines[].code", "lookup": "status", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {
+        "id": "mix",
+        "input": {"items": [{"status": "new"}, {"status": "C"}, {"status": null}, {}]}
+      },
+      {"id": "empty", "input": {"items": []}}
+    ]
+  },
+  {
+    "id": "beside-function",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "status": {"entries": {"new": "N"}}
+      },
+      "rules": [
+        {"from": "items[].status", "to": "lines[].tag", "fn": "toUpper"},
+        {"from": "items[].status", "to": "lines[].code", "lookup": "status", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {
+        "id": "mix",
+        "input": {"items": [{"status": "new"}, {"status": "C"}, {"status": null}, {}]}
+      },
+      {"id": "empty", "input": {"items": []}}
+    ]
+  },
+  {
+    "id": "ordinary-writer-at-key",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "m": {"entries": {"@": "at"}}
+      },
+      "rules": [
+        {"from": "s", "to": "raw"},
+        {"from": "s", "to": "out", "lookup": "m", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {"id": "at", "input": {"s": "@"}},
+      {"id": "other", "input": {"s": "C"}},
+      {"id": "null", "input": {"s": null}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "keep-beside-copy",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "m": {"entries": {"A": "one"}}
+      },
+      "rules": [
+        {"from": "s", "to": "raw"},
+        {"from": "s", "to": "out", "lookup": "m", "unknown": "keep"}
+      ]
+    },
+    "inputs": [
+      {"id": "found", "input": {"s": "A"}},
+      {"id": "unknown", "input": {"s": "C"}},
+      {"id": "null", "input": {"s": null}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "full-chain",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "status": {"entries": {"new": "N", "done": "D"}},
+        "statusName": {"reverseOf": "status"}
+      },
+      "rules": [
+        {"from": "order.id", "to": "orderId"},
+        {"from": "items[].sku", "to": "lines[].code"},
+        {"from": "items[].qty", "to": "lines[].quantity", "fn": "toInteger"},
+        {"to": "lines[].label", "fn": "concat", "args": [
+          {"from": "items[].sku"}, {"value": "-"}, {"from": "items[].unit"}
+        ]},
+        {"from": "items[].status", "to": "lines[].status", "lookup": "status", "unknown": "default", "default": "X"},
+        {"from": "items[].status", "to": "lines[].statusName", "lookup": "statusName", "unknown": "drop"},
+        {"from": "order.secret", "drop": true},
+        {"to": "currency", "default": "USD"}
+      ]
+    },
+    "inputs": [
+      {
+        "id": "complete",
+        "input": {
+          "order": {"id": "A1", "secret": "hidden"},
+          "items": [
+            {"sku": "X", "qty": "2", "unit": "kg", "status": "new"},
+            {"sku": "Y", "qty": "5", "unit": "box", "status": "done"}
+          ]
+        }
+      },
+      {
+        "id": "unknown-status",
+        "input": {
+          "order": {"id": "A2"},
+          "items": [
+            {"sku": "X", "qty": "3", "unit": "kg", "status": "other"},
+            {"sku": "Y", "qty": "not-a-number", "unit": "box", "status": null}
+          ]
+        }
+      },
+      {
+        "id": "missing-order",
+        "input": {
+          "items": [
+            {"sku": "X", "qty": "1", "unit": "kg", "status": "new"}
+          ]
+        }
+      },
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "template-stock",
+    "table": {
+      "mode": "stock",
+      "templates": {
+        "party": {
+          "params": ["source", "label"],
+          "rules": [
+            {"from": "{source}.id", "to": "parties.{label}.id"},
+            {"to": "parties.{label}.name", "fn": "concat", "args": [
+              {"value": "{label}"}, {"value": ":"}, {"from": "{source}.id"}
+            ]}
+          ]
+        }
+      },
+      "lookups": {
+        "roles": {"entries": {"shipper": "SHP", "consignee": "CNS"}}
+      },
+      "rules": [
+        {"expand": "party", "with": {"source": "shipper", "label": "shipper"}},
+        {"expand": "party", "with": {"source": "consignee", "label": "consignee"}},
+        {"from": "shipper.role", "to": "shipper.roleCode", "lookup": "roles", "unknown": "drop"},
+        {"from": "consignee.role", "to": "consignee.roleCode", "lookup": "roles", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {
+        "id": "found",
+        "input": {
+          "shipper": {"id": "S1", "role": "shipper"},
+          "consignee": {"id": "C1", "role": "consignee"}
+        }
+      },
+      {
+        "id": "unknown-role",
+        "input": {
+          "shipper": {"id": "S2", "role": "carrier"},
+          "consignee": {"id": "C2", "role": "consignee"}
+        }
+      },
+      {"id": "partial", "input": {"shipper": {"id": "S3"}}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "lookup-with-ordinary-default",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "m": {"entries": {"a": "A", "b": "B"}}
+      },
+      "rules": [
+        {"from": "s", "to": "raw"},
+        {"from": "s", "to": "code", "lookup": "m", "unknown": "default", "default": "Z"},
+        {"from": "flag", "to": "status", "lookup": "m", "unknown": "keep"}
+      ]
+    },
+    "inputs": [
+      {"id": "found", "input": {"s": "a", "flag": "a"}},
+      {"id": "unknown", "input": {"s": "x", "flag": "x"}},
+      {"id": "nulls", "input": {"s": null, "flag": null}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "nested-object",
+    "table": {
+      "mode": "stock",
+      "lookups": {
+        "m": {"entries": {"alpha": "A", "beta": "B"}}
+      },
+      "rules": [
+        {"from": "meta.region", "to": "metaOut.regionCode", "lookup": "m", "unknown": "drop"},
+        {"from": "meta.name", "to": "metaOut.name"},
+        {"from": "meta.secret", "drop": true}
+      ]
+    },
+    "inputs": [
+      {"id": "found", "input": {"meta": {"region": "alpha", "name": "n1", "secret": "x"}}},
+      {"id": "unknown", "input": {"meta": {"region": "gamma", "name": "n2"}}},
+      {"id": "empty-meta", "input": {"meta": {}}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "plain-stock",
+    "table": {
+      "mode": "stock",
+      "rules": [
+        {"from": "a", "to": "b"},
+        {"from": "c", "to": "d", "fn": "toUpper"},
+        {"to": "f", "fn": "concat", "args": [{"from": "e"}, {"value": "-"}, {"value": "x"}]},
+        {"to": "g", "default": 7},
+        {"from": "h", "drop": true}
+      ]
+    },
+    "inputs": [
+      {"id": "full", "input": {"a": 1, "c": "mixed", "e": "tail", "h": true}},
+      {"id": "partial", "input": {"c": "abc", "e": ""}},
+      {"id": "empty", "input": {}},
+      {"id": "nulls", "input": {"a": null, "c": null, "e": null, "h": null}}
+    ]
+  },
+  {
+    "id": "dedupe-shared-dictionary",
+    "table": {
+      "mode": "stock",
+      "dedupe": true,
+      "lookups": {
+        "region": {
+          "entries": {
+            "Arland": "AR",
+            "Borealia": "BO",
+            "Côte d'Ivoire": "CI"
+          }
+        }
+      },
+      "rules": [
+        {"from": "shipper.region", "to": "parties.shipper.regionCode", "lookup": "region", "unknown": "default", "default": "UNKNOWN"},
+        {"from": "consignee.region", "to": "parties.consignee.regionCode", "lookup": "region", "unknown": "default", "default": "UNKNOWN"},
+        {"from": "origin", "to": "parties.originCode", "lookup": "region", "unknown": "default", "default": "UNKNOWN"}
+      ]
+    },
+    "inputs": [
+      {"id": "found", "input": {"shipper": {"region": "Arland"}, "consignee": {"region": "Borealia"}, "origin": "Côte d'Ivoire"}},
+      {"id": "unknown", "input": {"shipper": {"region": "Atlantis"}, "consignee": {}, "origin": null}},
+      {"id": "partial", "input": {"shipper": {"region": "Arland"}, "consignee": {"region": "France"}}},
+      {"id": "nulls", "input": {"shipper": null, "consignee": null, "origin": null}},
+      {"id": "extra", "input": {"shipper": {"region": "Arland", "other": 1}, "untouched": [1, 2]}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "dedupe-policies",
+    "table": {
+      "mode": "stock",
+      "dedupe": true,
+      "lookups": {
+        "region": {"entries": {"Arland": "AR", "Borealia": "BO"}},
+        "status": {"entries": {"new": "N", "done": "D"}}
+      },
+      "rules": [
+        {"from": "a", "to": "outA", "lookup": "region", "unknown": "drop"},
+        {"from": "b", "to": "outB", "lookup": "region", "unknown": "drop"},
+        {"from": "c", "to": "outC", "lookup": "region", "unknown": "keep"},
+        {"from": "d", "to": "outD", "lookup": "region", "unknown": "keep"},
+        {"from": "e", "to": "outE", "lookup": "region", "unknown": "default", "default": "OTHER"},
+        {"from": "f", "to": "outF", "lookup": "region", "unknown": "default", "default": "OTHER"},
+        {"from": "g", "to": "outG", "lookup": "status", "unknown": "drop"},
+        {"from": "h", "to": "outH", "lookup": "status", "unknown": "drop"}
+      ]
+    },
+    "inputs": [
+      {"id": "mixed", "input": {"a": "Borealia", "b": "Atlantis", "c": "Atlantis", "d": "Borealia", "e": "Atlantis", "f": "Borealia", "g": "done", "h": "weird"}},
+      {"id": "typed", "input": {"a": 1, "b": true, "c": 1, "d": true, "e": "", "f": null, "g": "new", "h": null}},
+      {"id": "nulls", "input": {"a": null, "b": null, "c": null, "d": null, "e": null, "f": null, "g": null, "h": null}},
+      {"id": "partial", "input": {"a": "Arland"}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "dedupe-mixed-rules",
+    "table": {
+      "mode": "stock",
+      "dedupe": true,
+      "lookups": {"status": {"entries": {"new": "N", "done": "D"}}},
+      "rules": [
+        {"from": "items[].status", "to": "lines[].code", "lookup": "status", "unknown": "drop"},
+        {"from": "a.status", "to": "a.code", "lookup": "status", "unknown": "drop"},
+        {"from": "b.status", "to": "b.code", "lookup": "status", "unknown": "drop"},
+        {"from": "a.status", "to": "a.raw"},
+        {"from": "b.status", "to": "b.label", "fn": "toUpper"},
+        {"from": "c", "to": "c.code", "lookup": "status", "unknown": "default", "default": "X"},
+        {"to": "fixed", "default": "D"},
+        {"from": "secret", "drop": true},
+        {"to": "combined", "fn": "concat", "args": [
+          {"from": "a.status"}, {"value": "-"}, {"from": "b.status"}
+        ]}
+      ]
+    },
+    "inputs": [
+      {"id": "mix", "input": {"a": {"status": "new"}, "b": {"status": "done"}, "c": "weird", "items": [{"status": "new"}, {"status": "x"}], "secret": "hide", "fixed": 1}},
+      {"id": "empty-array", "input": {"a": {"status": "new"}, "b": {"status": "done"}, "c": "weird", "items": []}},
+      {"id": "nulls", "input": {"a": {"status": null}, "b": {}, "items": [{"status": null}, {}]}},
+      {"id": "missing", "input": {"a": {}, "b": {"status": "done"}, "items": [{"status": "done"}]}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "dedupe-specials",
+    "table": {
+      "mode": "stock",
+      "dedupe": true,
+      "lookups": {"m": {"entries": {
+        "@": "at", "a.b": "dot", "a\\b": "slash",
+        "#(x)": "hashkey", "é": "accent", "1": "one", "true": "yes"
+      }}},
+      "rules": [
+        {"from": "s1", "to": "out1", "lookup": "m", "unknown": "keep"},
+        {"from": "s2", "to": "out2", "lookup": "m", "unknown": "keep"}
+      ]
+    },
+    "inputs": [
+      {"id": "special-keys", "input": {"s1": "@", "s2": "a.b"}},
+      {"id": "escaped", "input": {"s1": "a\\b", "s2": "#(x)"}},
+      {"id": "accent", "input": {"s1": "é", "s2": "@"}},
+      {"id": "typed-match", "input": {"s1": 1, "s2": true}},
+      {"id": "typed-keep", "input": {"s1": 2, "s2": false}},
+      {"id": "nulls", "input": {"s1": null, "s2": null}},
+      {"id": "empty", "input": {}}
+    ]
+  },
+  {
+    "id": "dedupe-staging-names",
+    "table": {
+      "mode": "stock",
+      "dedupe": true,
+      "lookups": {"status": {"entries": {"new": "N"}}},
+      "rules": [
+        {"from": "_golt_input", "to": "out1", "lookup": "status", "unknown": "drop"},
+        {"from": "_golt_dict", "to": "out2", "lookup": "status", "unknown": "drop"},
+        {"from": "_golt_codes.value", "to": "out3", "lookup": "status", "unknown": "drop"},
+        {"from": "_golt_codes.value", "to": "_golt_codes", "lookup": "status", "unknown": "drop"},
+        {"from": "_golt_input", "to": "_golt_input", "lookup": "status", "unknown": "drop"},
+        {"from": "_golt_dict", "to": "copied"},
+        {"from": "plain", "to": "_golt_mapping"}
+      ]
+    },
+    "inputs": [
+      {"id": "collide", "input": {"_golt_input": "new", "_golt_dict": "new", "_golt_codes": {"value": "new"}, "plain": "kept", "else": {"a": 1}}},
+      {"id": "partial", "input": {"_golt_input": "unknown", "_golt_dict": "new", "_golt_codes": {"value": "unknown"}, "plain": "kept"}},
+      {"id": "nulls", "input": {"_golt_codes": {"value": null}, "_golt_dict": null, "plain": null}},
+      {"id": "empty", "input": {}}
+    ]
+  }
+]

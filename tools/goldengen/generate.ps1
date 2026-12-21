@@ -1,16 +1,17 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Regenerates testdata/golden.jsonl, testdata/functions.jsonl, testdata/utils.jsonl
-    or testdata/json.jsonl from JOLT itself.
+    Regenerates testdata/golden.jsonl, testdata/functions.jsonl, testdata/utils.jsonl,
+    testdata/json.jsonl or testdata/stock.jsonl from JOLT itself.
 
 .DESCRIPTION
     Compiles the generators against the reference JOLT implementation and runs one
     of them: GoldenGen walks JOLT's own test fixtures, FunctionGen calls the stock
     functions over a typed matrix of arguments, UtilsGen calls JoltUtils over a
-    spread of documents and paths, and JsonGen reads JSON with JsonUtils, so that
-    the comment syntax a spec file may use is measured the way Jackson measures it.
-    Any result is committed, so that consumers of
+    spread of documents and paths, JsonGen reads JSON with JsonUtils, so that
+    the comment syntax a spec file may use is measured the way Jackson measures it,
+    and StockGen runs the stock specs compiled from the synthetic mapping tables in
+    mapping/testdata/stock_cases.json. Any result is committed, so that consumers of
     this repository never need a JVM; this script exists only to refresh them when
     JOLT changes or when a generator is extended.
 
@@ -26,15 +27,15 @@
 .PARAMETER JoltHome
     Path to a jolt-community checkout, i.e. the directory containing jolt-core. 
     Required for -Corpus golden and -Corpus json, which read JOLT's fixtures;
-    optional for -Corpus functions and -Corpus utils, which only need the classes
-    or the jar.
+    optional for -Corpus functions, -Corpus utils and -Corpus stock, which only need
+    the classes or the jar.
 
 .PARAMETER JavaHome
     JDK 21+ home directory. Defaults to JAVA_HOME.
 
 .PARAMETER Out
     Output file. Defaults to <repo root>/testdata/golden.jsonl, functions.jsonl,
-    utils.jsonl or json.jsonl according to -Corpus.
+    utils.jsonl, json.jsonl or stock.jsonl according to -Corpus.
 
 .PARAMETER UseJar
     Use the installed jolt-community-core jar even when the checkout has target/classes.
@@ -42,7 +43,9 @@
     reproducibility.
 
 .PARAMETER Corpus
-    Which corpus to generate: golden (the default), functions, utils or json.
+    Which corpus to generate: golden (the default), functions, utils, json or stock.
+    -Corpus stock also needs the Go toolchain: it first compiles the synthetic
+    mapping tables into specs with ./tools/stockcases, then runs StockGen.
 
 .EXAMPLE
     ./generate.ps1 -JoltHome D:\github\jolt-community
@@ -55,16 +58,20 @@
 
 .EXAMPLE
     ./generate.ps1 -Corpus json -JoltHome D:\github\jolt-community
+
+.EXAMPLE
+    ./generate.ps1 -Corpus stock -JoltHome D:\github\jolt-community
 #>
 param(
     [string] $JoltHome,
     [string] $JavaHome = $env:JAVA_HOME,
     [string] $Out,
     [switch] $UseJar,
-    [ValidateSet('golden', 'functions', 'utils', 'json')][string] $Corpus = 'golden'
+    [ValidateSet('golden', 'functions', 'utils', 'json', 'stock')][string] $Corpus = 'golden'
 )
 
 $ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
 if (-not $JavaHome) {
     throw 'set JAVA_HOME or pass -JavaHome; a JDK 21 or newer is required'
@@ -138,8 +145,9 @@ if (-not $Out) {
         'functions' { 'functions.jsonl' }
         'utils' { 'utils.jsonl' }
         'json' { 'json.jsonl' }
+        'stock' { 'stock.jsonl' }
     }
-    $Out = Join-Path (Resolve-Path (Join-Path $here '..\..')).Path "testdata\$name"
+    $Out = Join-Path $root "testdata\$name"
 }
 
 $sources = (Get-ChildItem $srcDir -Recurse -Filter *.java).FullName
@@ -153,6 +161,13 @@ $ErrorActionPreference = 'Continue'
 $javacExit = $LASTEXITCODE
 if ($javacExit -ne 0) { throw 'javac failed' }
 
+if ($Corpus -eq 'stock') {
+    $stockCases = Join-Path $here 'target\stock-cases.jsonl'
+    $stockSource = Join-Path $root 'mapping\testdata\stock_cases.json'
+    & go -C $root run ./tools/stockcases -in $stockSource -out $stockCases
+    if ($LASTEXITCODE -ne 0) { throw 'stockcases failed' }
+}
+
 # Kept as an array in both branches: splatting a single string is not splatting a
 # one-element list, and the generator would read the path one character at a time.
 $generator = switch ($Corpus) {
@@ -160,9 +175,11 @@ $generator = switch ($Corpus) {
     'functions' { 'FunctionGen' }
     'utils' { 'UtilsGen' }
     'json' { 'JsonGen' }
+    'stock' { 'StockGen' }
 }
 $generatorArgs = @($Out)
 if ($Corpus -in @('golden', 'json')) { $generatorArgs = @($fixtures, $Out) }
+if ($Corpus -eq 'stock') { $generatorArgs = @($stockCases, $Out) }
 
 & $java -cp "$classes;$classpath" "io.github.emmansun.golt.goldengen.$generator" @generatorArgs
 $generatorExit = $LASTEXITCODE

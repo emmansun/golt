@@ -2,6 +2,7 @@
 /bin/
 /dist/
 /build/
+/target/
 *.exe
 *.test
 *.out
