@@ -162,10 +162,16 @@ func summarize(w io.Writer, report *golt.Trace) {
 	unused := report.Coverage.UnusedRules()
 	if len(unused) == 0 {
 		fmt.Fprintln(w, "unused rules: none")
-		return
+	} else {
+		fmt.Fprintf(w, "unused rules (%d):\n", len(unused))
+		for _, rule := range unused {
+			fmt.Fprintf(w, "  step %d %s %s\n", rule.Step, rule.Operation, rule.Rule)
+		}
 	}
-	fmt.Fprintf(w, "unused rules (%d):\n", len(unused))
-	for _, rule := range unused {
-		fmt.Fprintf(w, "  step %d %s %s\n", rule.Step, rule.Operation, rule.Rule)
+	if len(report.Coverage.Tables) > 0 {
+		fmt.Fprintln(w, "tables:")
+		for _, table := range report.Coverage.Tables {
+			fmt.Fprintf(w, "  %s (%s): %d/%d entries used\n", table.Name, table.Mode, table.UsedEntries, table.TotalEntries)
+		}
 	}
 }

@@ -142,6 +142,64 @@ func TestSummaryWithoutCoverage(t *testing.T) {
 	}
 }
 
+// TestTraceTableReportsEntryCoverage: tracing a mapping table reports which
+// entries of its lookup tables the run used, both in the JSON coverage and in
+// the stderr summary.
+func TestTraceTableReportsEntryCoverage(t *testing.T) {
+	dir := t.TempDir()
+	runtimeTable := writeFile(t, dir, "runtime.json", `{
+		"lookups": {"country": {"entries": {"United States": "US", "France": "FR"}}},
+		"rules": [{"from": "country", "to": "code", "lookup": "country", "unknown": "drop"}]
+	}`)
+	stockTable := writeFile(t, dir, "stock.json", `{
+		"mode": "stock",
+		"lookups": {"country": {"entries": {"United States": "US", "France": "FR"}}},
+		"rules": [{"from": "country", "to": "code", "lookup": "country", "unknown": "drop"}]
+	}`)
+	france := writeFile(t, dir, "france.json", `{"country": "France"}`)
+	unitedStates := writeFile(t, dir, "united-states.json", `{"country": "United States"}`)
+
+	tests := []struct {
+		name      string
+		table     string
+		input     string
+		output    string
+		mode      string
+		covered   string
+		uncovered string
+	}{
+		{"runtime", runtimeTable, france, `{"code": "FR"}`, "runtime", `["France"]`, `["United States"]`},
+		{"stock", stockTable, unitedStates, `{"code": "US"}`, "stock", `["United States"]`, `["France"]`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"-table", test.table, "-input", test.input}, &stdout, &stderr); code != 0 {
+				t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+			}
+			report := decodeDocument(t, stdout.Bytes())
+			checkDocument(t, test.output, field(t, report, "output"))
+			coverage := field(t, report, "coverage")
+			checkDocument(t, `[{
+				"name": "country",
+				"mode": "`+test.mode+`",
+				"businessRules": [0],
+				"totalEntries": 2,
+				"usedEntries": 1,
+				"coveredEntries": `+test.covered+`,
+				"uncoveredEntries": `+test.uncovered+`
+			}]`, field(t, coverage, "tables"))
+			wantSummary := "tables:\n  country (" + test.mode + "): 1/2 entries used\n"
+			if !strings.HasSuffix(stderr.String(), wantSummary) {
+				t.Errorf("stderr is:\n%s\nwant suffix:\n%s", stderr.String(), wantSummary)
+			}
+			if !strings.Contains(stderr.String(), "unused rules: none\n") {
+				t.Errorf("stderr is %q, want no unused rules", stderr.String())
+			}
+		})
+	}
+}
+
 // TestTraceOutWritesAFile: -out redirects the report to a file, leaving stdout
 // empty, while the summary still goes to stderr.
 func TestTraceOutWritesAFile(t *testing.T) {

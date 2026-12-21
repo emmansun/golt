@@ -9,9 +9,16 @@ import (
 // Compile turns a mapping table into the chainr spec it stands for.
 //
 // The table is the decoded JSON object described by the package comment: one
-// holding a "rules" array. The returned array is an ordinary chainr spec built
-// from the stock shift, modify-overwrite-beta, default and remove operations;
-// a caller may inspect it, write it out, or compile it with golt.Chain.
+// holding a "rules" array and optional "lookups", "templates" and "mode"
+// members. Template expand entries are replaced by their substituted rules
+// before the chain is built. The returned array is a chainr spec built from
+// the stock shift, modify-overwrite-beta, default and remove operations.
+// Lookup rules follow the table's optional "mode": in the
+// default "runtime" mode they call the modifier function [LookupFunctionName]
+// that this package registers, so a spec carrying such a rule must not be
+// handed to another JOLT implementation; with "mode": "stock" the entries are
+// expanded at compile time into literal shift rules that need no function. A
+// caller may inspect the spec, write it out, or compile it with golt.Chain.
 //
 // The table itself is validated as it is compiled: a path a stock operation
 // could not express, a rule that reads an unknown function, a target written

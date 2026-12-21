@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,122 @@ func TestOutWritesAFile(t *testing.T) {
 		t.Fatalf("reading the output file: %v", err)
 	}
 	checkDocument(t, `[{"operation": "shift", "spec": {"a": "b"}}]`, decodeDocument(t, written))
+}
+
+// TestHashWritesCanonicalDigest: -hash writes only the lowercase SHA-256 of
+// the canonical spec JSON and leaves stderr empty.
+func TestHashWritesCanonicalDigest(t *testing.T) {
+	dir := t.TempDir()
+	table := writeFile(t, dir, "table.json", `{
+		"lookups": {"country": {"entries": {"France": "FR"}}},
+		"rules": [{"from": "country", "to": "code", "lookup": "country", "unknown": "drop"}]
+	}`)
+
+	var specOut, specErr bytes.Buffer
+	if code := run([]string{"-table", table}, &specOut, &specErr); code != 0 {
+		t.Fatalf("compiling exit is %d, want 0: %s", code, specErr.String())
+	}
+	want, err := golt.CanonicalHash(decodeDocument(t, specOut.Bytes()))
+	if err != nil {
+		t.Fatalf("CanonicalHash: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-table", table, "-hash"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("hash exit is %d, want 0: %s", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr is %q, want empty", stderr.String())
+	}
+	digest := strings.TrimSpace(stdout.String())
+	if digest != want {
+		t.Errorf("digest is %s, want %s", digest, want)
+	}
+	if len(digest) != 64 {
+		t.Errorf("digest has %d characters, want 64", len(digest))
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		t.Errorf("digest %s is not hexadecimal: %v", digest, err)
+	}
+	if !strings.HasSuffix(stdout.String(), "\n") {
+		t.Errorf("stdout is %q, want a trailing newline", stdout.String())
+	}
+}
+
+// TestComposeWritesSpecAndTransforms: -compose combines fragments into one
+// chainr spec, runs the composed chain over -input, and hashes the same spec
+// with -hash.
+func TestComposeWritesSpecAndTransforms(t *testing.T) {
+	dir := t.TempDir()
+	fragments := writeFile(t, dir, "fragments.json", `[
+		{"rules": [{"from": "a", "to": "b"}]},
+		[{"operation": "default", "spec": {"seen": true}}]
+	]`)
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-compose", fragments}, &stdout, &stderr); code != 0 {
+		t.Fatalf("compose exit is %d, want 0: %s", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr is %q, want empty", stderr.String())
+	}
+	spec := decodeDocument(t, stdout.Bytes())
+	checkDocument(t, `[
+		{"operation": "shift", "spec": {"a": "b"}},
+		{"operation": "default", "spec": {"seen": true}}
+	]`, spec)
+
+	input := writeFile(t, dir, "input.json", `{"a": 1}`)
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"-compose", fragments, "-input", input}, &stdout, &stderr); code != 0 {
+		t.Fatalf("compose transform exit is %d, want 0: %s", code, stderr.String())
+	}
+	checkDocument(t, `{"b": 1, "seen": true}`, decodeDocument(t, stdout.Bytes()))
+
+	want, err := golt.CanonicalHash(spec)
+	if err != nil {
+		t.Fatalf("CanonicalHash: %v", err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"-compose", fragments, "-hash"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("compose hash exit is %d, want 0: %s", code, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != want {
+		t.Errorf("composed digest is %s, want %s", got, want)
+	}
+}
+
+// TestComposeAndHashUsage: conflicting flags exit 2 and rejected fragments
+// exit 1.
+func TestComposeAndHashUsage(t *testing.T) {
+	dir := t.TempDir()
+	table := writeFile(t, dir, "table.json", `{"rules": [{"from": "a", "to": "b"}]}`)
+	fragments := writeFile(t, dir, "fragments.json", `[{"rules": [{"from": "a", "to": "b"}]}]`)
+	input := writeFile(t, dir, "input.json", `{"a": 1}`)
+	notArray := writeFile(t, dir, "notarray.json", `{}`)
+	malformed := writeFile(t, dir, "broken.json", `[`)
+
+	tests := []struct {
+		name string
+		args []string
+		code int
+	}{
+		{"table and compose", []string{"-table", table, "-compose", fragments}, 2},
+		{"hash with input", []string{"-table", table, "-hash", "-input", input}, 2},
+		{"unreadable compose", []string{"-compose", filepath.Join(dir, "absent.json")}, 2},
+		{"compose is not an array", []string{"-compose", notArray}, 1},
+		{"malformed compose", []string{"-compose", malformed}, 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run(test.args, &stdout, &stderr); code != test.code {
+				t.Errorf("exit is %d, want %d: %s", code, test.code, stderr.String())
+			}
+		})
+	}
 }
 
 // TestExitCodes: usage and I/O failures exit 2, a rejected table or a bad

@@ -1,26 +1,43 @@
-// Package mapping compiles a declarative mapping table into a standard golt
-// chainr spec.
+// Package mapping compiles a declarative mapping table into a golt chainr
+// spec.
 //
 // A mapping table describes which input path goes to which output path, with
-// optional function calls, defaults and drops. It is a compact way to write the
-// common data-shaping mappings; the result is an ordinary chainr spec made of
-// the stock shift, modify-overwrite-beta, default and remove operations, so
-// everything the spec does is JOLT behaviour and can be inspected, traced or
-// replaced by a hand written spec.
+// optional function calls, lookups, defaults and drops. It is a compact way to
+// write the common data-shaping mappings; the result is a chainr spec made of
+// the stock shift, modify-overwrite-beta, default and remove operations, so it
+// can be inspected, traced or replaced by a hand written spec. A lookup rule
+// uses the table's optional "mode": the default "runtime" calls the modifier
+// function this package registers as [LookupFunctionName], so its compiled spec
+// must run in a process where this package is present, not on another JOLT
+// implementation; "stock" expands the entries at compile time into literal
+// shift rules that need no function, at the cost of larger specs and limited
+// entries (string values and defaults, no normalize, no "|", scalar source
+// values).
 //
-// The table is a JSON object with one member, "rules", holding a non-empty
-// array of rule objects:
+// The table is a JSON object with an optional "lookups" member, an optional
+// "templates" member, an optional "mode" member and a required "rules" member
+// holding a non-empty array of rule objects:
 //
-//	{"rules": [
+//	{"lookups": {
+//	  "country": {"entries": {"US": "United States", "FR": "France"}}
+//	 },
+//	 "rules": [
 //	  {"from": "order.id", "to": "orderId"},
 //	  {"from": "items[].sku", "to": "lines[].code"},
 //	  {"to": "lines[].quantity", "fn": "toInteger", "from": "items[].qty"},
 //	  {"to": "lines[].label", "fn": "concat", "args": [
 //	    {"from": "items[].sku"}, {"value": "-"}, {"from": "items[].unit"}
 //	  ]},
+//	  {"from": "origin", "to": "originCountry", "lookup": "country", "unknown": "drop"},
 //	  {"to": "currency", "default": "USD"},
 //	  {"from": "order.secret", "drop": true}
-//	]}
+//	 ]}
+//
+// A template under "templates" is a named rule list with declared parameters
+// written "{name}" in rule strings. A rule {"expand": "name", "with": {...}}
+// is replaced at compile time by the template's rules with the parameters
+// substituted, and the expanded rules go through the same checks as rules
+// written directly. Templates may not expand other templates.
 //
 // A path is a dot separated list of literal keys, each optionally ending in
 // "[]" to walk an array. The first segment is always a literal key. Literal
@@ -51,6 +68,7 @@ const (
 	ruleFunction
 	ruleDefault
 	ruleDrop
+	ruleLookup
 )
 
 // segment is one dot separated piece of a mapping path: either a literal key
@@ -107,6 +125,14 @@ type mappingRule struct {
 	args    []functionArg
 	hasArgs bool
 
+	// lookupName names the top-level lookup table a lookup rule reads, and
+	// lookup is the resolved table. unknown is keep, drop or default, and
+	// lookupDefault is the value written by the default policy.
+	lookupName    string
+	lookup        *lookupTable
+	unknown       string
+	lookupDefault any
+
 	defaultValue any
 
 	// needsCheck is true for a function rule whose target is created by the
@@ -121,14 +147,65 @@ type mappingRule struct {
 // call or transpose argument, and the quote.
 const forbiddenPathChars = `.*@$&[]|#?\',()"`
 
-// parseTable reads the top-level table object and its rules.
-func parseTable(table any) ([]mappingRule, error) {
+// mode says how lookup rules are compiled. In runtime mode, the default, a
+// lookup calls a modifier function registered by this package. In stock mode a
+// lookup is expanded at compile time into literal shift rules.
+const (
+	modeRuntime = "runtime"
+	modeStock   = "stock"
+)
+
+// mappingTable is a parsed table: its rules and the lookup tables they share.
+// dedupe asks stock mode to compile lookup rules that share a table and policy
+// through one dictionary instead of one expanded dictionary per rule.
+type mappingTable struct {
+	mode    string
+	dedupe  bool
+	rules   []mappingRule
+	lookups map[string]*lookupTable
+	order   []string
+}
+
+// parseTable reads the top-level table object, its lookup tables and its rules.
+func parseTable(table any) (*mappingTable, error) {
 	object, ok := table.(*doc.Object)
 	if !ok {
 		return nil, fmt.Errorf("mapping table must be a JSON object with a \"rules\" array, got %s", describeValue(table))
 	}
-	if err := checkKeys(object, "rules"); err != nil {
+	if err := checkKeys(object, "rules", "lookups", "mode", "dedupe", "templates"); err != nil {
 		return nil, fmt.Errorf("mapping table: %v", err)
+	}
+	mode := modeRuntime
+	if rawMode, present := object.Get("mode"); present {
+		text, ok := rawMode.(string)
+		if !ok {
+			return nil, fmt.Errorf("mapping table \"mode\" must be a string, got %s", describeValue(rawMode))
+		}
+		switch text {
+		case modeRuntime, modeStock:
+			mode = text
+		default:
+			return nil, fmt.Errorf("mapping table \"mode\" must be \"runtime\" or \"stock\", got %q", text)
+		}
+	}
+	dedupe := false
+	if rawDedupe, present := object.Get("dedupe"); present {
+		value, ok := rawDedupe.(bool)
+		if !ok {
+			return nil, fmt.Errorf("mapping table \"dedupe\" must be true or false, got %s", describeValue(rawDedupe))
+		}
+		if mode != modeStock {
+			return nil, fmt.Errorf("mapping table \"dedupe\" is only allowed with \"mode\": \"stock\"")
+		}
+		dedupe = value
+	}
+	lookups, order, err := parseLookups(object)
+	if err != nil {
+		return nil, err
+	}
+	templates, templateOrder, err := parseTemplates(object)
+	if err != nil {
+		return nil, err
 	}
 	rawRules, present := object.Get("rules")
 	if !present {
@@ -142,22 +219,263 @@ func parseTable(table any) ([]mappingRule, error) {
 		return nil, fmt.Errorf("mapping table \"rules\" must not be empty")
 	}
 	rules := make([]mappingRule, 0, rulesArray.Len())
-	for index, item := range rulesArray.Items() {
+	used := make(map[string]bool, len(lookups))
+	for _, definition := range lookups {
+		if definition.reverseOf != "" {
+			used[definition.reverseOf] = true
+		}
+	}
+	usedTemplates := make(map[string]bool, len(templates))
+	accept := func(rule mappingRule) error {
+		if rule.kind == ruleLookup {
+			used[rule.lookupName] = true
+			if mode == modeStock {
+				if err := validateStockLookupRule(rule); err != nil {
+					return err
+				}
+			}
+		}
+		rules = append(rules, rule)
+		return nil
+	}
+	for _, item := range rulesArray.Items() {
 		object, ok := item.(*doc.Object)
 		if !ok {
-			return nil, fmt.Errorf("rule %d: expected an object, got %s", index, describeValue(item))
+			return nil, fmt.Errorf("rule %d: expected an object, got %s", len(rules), describeValue(item))
 		}
-		rule, err := parseRule(index, object)
+		if _, hasExpand := object.Get("expand"); hasExpand {
+			rawExpand, _ := object.Get("expand")
+			expanded, err := expandTemplateRule(len(rules), object, templates)
+			if err != nil {
+				return nil, err
+			}
+			usedTemplates[rawExpand.(string)] = true
+			for _, expandedObject := range expanded {
+				rule, err := parseRule(len(rules), expandedObject, lookups)
+				if err != nil {
+					return nil, err
+				}
+				if err := accept(rule); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		rule, err := parseRule(len(rules), object, lookups)
 		if err != nil {
 			return nil, err
 		}
-		rules = append(rules, rule)
+		if err := accept(rule); err != nil {
+			return nil, err
+		}
 	}
-	return rules, nil
+	for _, name := range templateOrder {
+		if !usedTemplates[name] {
+			return nil, fmt.Errorf("template %q is not used by any expand rule", name)
+		}
+	}
+	for _, name := range order {
+		if !used[name] {
+			return nil, fmt.Errorf("lookup %q is not used by any rule or reverseOf", name)
+		}
+	}
+	return &mappingTable{mode: mode, dedupe: dedupe, rules: rules, lookups: lookups, order: order}, nil
+}
+
+// validateStockLookupRule rejects a lookup the compile-time expansion cannot
+// express in stock shift rules. Each message names the runtime mode as the
+// alternative that supports the feature.
+func validateStockLookupRule(rule mappingRule) error {
+	table := rule.lookup
+	if len(table.normalize) > 0 {
+		return fmt.Errorf("rule %d: stock lookup %q cannot normalize the input; use \"mode\": \"runtime\"", rule.index, rule.lookupName)
+	}
+	for _, key := range table.order {
+		if strings.ContainsRune(key, '|') {
+			return fmt.Errorf("rule %d: stock lookup %q entry key %q cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName, key)
+		}
+		if key == "*" && rule.unknown != "drop" {
+			return fmt.Errorf("rule %d: stock lookup %q entry key \"*\" conflicts with its \"unknown\": %q fallback; use \"mode\": \"runtime\"", rule.index, rule.lookupName, rule.unknown)
+		}
+		value := table.entries[key]
+		text, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("rule %d: stock lookup %q entry %q value must be a string; use \"mode\": \"runtime\" for number and boolean values", rule.index, rule.lookupName, key)
+		}
+		if strings.ContainsRune(text, '|') {
+			return fmt.Errorf("rule %d: stock lookup %q entry %q value cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName, key)
+		}
+	}
+	if rule.unknown == "default" {
+		text, ok := rule.lookupDefault.(string)
+		if !ok {
+			return fmt.Errorf("rule %d: stock lookup %q default must be a string; use \"mode\": \"runtime\" for number and boolean defaults", rule.index, rule.lookupName)
+		}
+		if strings.ContainsRune(text, '|') {
+			return fmt.Errorf("rule %d: stock lookup %q default cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName)
+		}
+	}
+	return nil
+}
+
+// parseLookups reads the top-level "lookups" object and resolves every
+// reverseOf entry into its own entries.
+func parseLookups(table *doc.Object) (map[string]*lookupTable, []string, error) {
+	lookups := make(map[string]*lookupTable)
+	raw, present := table.Get("lookups")
+	if !present {
+		return lookups, nil, nil
+	}
+	object, ok := raw.(*doc.Object)
+	if !ok {
+		return nil, nil, fmt.Errorf("mapping table \"lookups\" must be an object, got %s", describeValue(raw))
+	}
+	order := make([]string, 0, object.Len())
+	for _, name := range object.Keys() {
+		if !validFunctionName(name) {
+			return nil, nil, fmt.Errorf("lookup name %q is not a valid identifier", name)
+		}
+		rawDefinition, _ := object.Get(name)
+		definitionObject, ok := rawDefinition.(*doc.Object)
+		if !ok {
+			return nil, nil, fmt.Errorf("lookup %q: expected an object, got %s", name, describeValue(rawDefinition))
+		}
+		definition, err := parseLookupDefinition(name, definitionObject)
+		if err != nil {
+			return nil, nil, err
+		}
+		lookups[name] = definition
+		order = append(order, name)
+	}
+	for _, name := range order {
+		definition := lookups[name]
+		if definition.reverseOf == "" {
+			continue
+		}
+		if err := resolveReverse(name, definition, lookups); err != nil {
+			return nil, nil, err
+		}
+	}
+	return lookups, order, nil
+}
+
+// parseLookupDefinition validates one lookup table definition: either entries,
+// or a reverseOf reference to a forward table.
+func parseLookupDefinition(name string, object *doc.Object) (*lookupTable, error) {
+	fail := func(format string, args ...any) (*lookupTable, error) {
+		return nil, fmt.Errorf("lookup %q: %s", name, fmt.Sprintf(format, args...))
+	}
+	if err := checkKeys(object, "entries", "reverseOf", "normalize"); err != nil {
+		return fail("%v", err)
+	}
+	rawEntries, hasEntries := object.Get("entries")
+	rawReverse, hasReverse := object.Get("reverseOf")
+	if hasEntries == hasReverse {
+		return fail("needs exactly one of \"entries\" and \"reverseOf\"")
+	}
+	definition := &lookupTable{name: name}
+	if hasReverse {
+		text, ok := rawReverse.(string)
+		if !ok || text == "" {
+			return fail("\"reverseOf\" must be a non-empty string")
+		}
+		definition.reverseOf = text
+	} else {
+		entriesObject, ok := rawEntries.(*doc.Object)
+		if !ok {
+			return fail("\"entries\" must be an object, got %s", describeValue(rawEntries))
+		}
+		if entriesObject.Len() == 0 {
+			return fail("\"entries\" must not be empty")
+		}
+		definition.entries = make(map[string]any, entriesObject.Len())
+		for _, key := range entriesObject.Keys() {
+			if key == "" {
+				return fail("entry key must not be empty")
+			}
+			value, _ := entriesObject.Get(key)
+			if err := validateLookupEntryValue(value); err != nil {
+				return fail("entry %q: %v", key, err)
+			}
+			definition.entries[key] = value
+			definition.order = append(definition.order, key)
+		}
+	}
+	if rawNormalize, present := object.Get("normalize"); present {
+		array, ok := rawNormalize.(*doc.Array)
+		if !ok {
+			return fail("\"normalize\" must be an array, got %s", describeValue(rawNormalize))
+		}
+		for index, item := range array.Items() {
+			step, ok := item.(string)
+			if !ok {
+				return fail("normalize step %d must be a string, got %s", index, describeValue(item))
+			}
+			switch step {
+			case "trim", "lower", "upper":
+				definition.normalize = append(definition.normalize, step)
+			default:
+				return fail("normalize step %d is %q, want \"trim\", \"lower\" or \"upper\"", index, step)
+			}
+		}
+	}
+	return definition, nil
+}
+
+// resolveReverse fills definition.entries with the inverse of its source table.
+// The source values become keys, so each has to be a unique non-empty string.
+func resolveReverse(name string, definition *lookupTable, lookups map[string]*lookupTable) error {
+	fail := func(format string, args ...any) error {
+		return fmt.Errorf("lookup %q: %s", name, fmt.Sprintf(format, args...))
+	}
+	if definition.reverseOf == name {
+		return fail("\"reverseOf\" cannot name itself")
+	}
+	source, ok := lookups[definition.reverseOf]
+	if !ok {
+		return fail("\"reverseOf\" names unknown lookup table %q", definition.reverseOf)
+	}
+	if source.reverseOf != "" {
+		return fail("\"reverseOf\" must name a forward lookup table, but %q is itself reverseOf", definition.reverseOf)
+	}
+	definition.entries = make(map[string]any, len(source.order))
+	seen := make(map[string]string, len(source.order))
+	for _, key := range source.order {
+		value := source.entries[key]
+		text, ok := value.(string)
+		if !ok {
+			return fail("cannot reverse %q: entry %q value must be a string to become a key, got %s", definition.reverseOf, key, describeValue(value))
+		}
+		if text == "" {
+			return fail("cannot reverse %q: entry %q has an empty value", definition.reverseOf, key)
+		}
+		if previous, duplicate := seen[text]; duplicate {
+			return fail("cannot reverse %q: value %q is produced by both %q and %q", definition.reverseOf, text, previous, key)
+		}
+		seen[text] = key
+		definition.entries[text] = key
+		definition.order = append(definition.order, text)
+	}
+	return nil
+}
+
+// validateLookupEntryValue checks that a lookup table maps to a scalar the
+// generated output can hold.
+func validateLookupEntryValue(value any) error {
+	switch typed := value.(type) {
+	case string, bool:
+		return nil
+	case json.Number:
+		return validateNumber(typed)
+	}
+	return fmt.Errorf("value must be a string, number or boolean, got %s", describeValue(value))
 }
 
 // parseRule validates one rule object and the shape of its paths.
-func parseRule(index int, object *doc.Object) (mappingRule, error) {
+func parseRule(index int, object *doc.Object, lookups map[string]*lookupTable) (mappingRule, error) {
+	if _, hasLookup := object.Get("lookup"); hasLookup {
+		return parseLookupRule(index, object, lookups)
+	}
 	rule := mappingRule{index: index}
 	fail := func(format string, args ...any) (mappingRule, error) {
 		return mappingRule{}, fmt.Errorf("rule %d: %s", index, fmt.Sprintf(format, args...))
@@ -313,7 +631,83 @@ func parseRule(index int, object *doc.Object) (mappingRule, error) {
 		return rule, nil
 	}
 
-	return fail("expected {\"from\", \"to\"}, {\"to\", \"fn\", ...}, {\"to\", \"default\"} or {\"from\", \"drop\": true}")
+	return fail("expected {\"from\", \"to\"}, {\"from\", \"to\", \"lookup\", ...}, {\"to\", \"fn\", ...}, {\"to\", \"default\"} or {\"from\", \"drop\": true}")
+}
+
+// parseLookupRule validates one {"from", "to", "lookup", "unknown"} rule. The
+// target must have the same array wildcards as the source and end in a literal
+// member, because the value is written in place by the modify step.
+func parseLookupRule(index int, object *doc.Object, lookups map[string]*lookupTable) (mappingRule, error) {
+	fail := func(format string, args ...any) (mappingRule, error) {
+		return mappingRule{}, fmt.Errorf("rule %d: %s", index, fmt.Sprintf(format, args...))
+	}
+	if err := checkKeys(object, "from", "to", "lookup", "unknown", "default"); err != nil {
+		return fail("%v", err)
+	}
+	rawFrom, hasFrom := object.Get("from")
+	rawTo, hasTo := object.Get("to")
+	if !hasFrom || !hasTo {
+		return fail("a lookup rule needs \"from\" and \"to\"")
+	}
+	from, err := parsePath(rawFrom, "from")
+	if err != nil {
+		return fail("%v", err)
+	}
+	to, err := parsePath(rawTo, "to")
+	if err != nil {
+		return fail("%v", err)
+	}
+	if to.wildcards != from.wildcards {
+		return fail("target %q has %d [] but source %q has %d; a lookup needs the same number",
+			to.raw, to.wildcards, from.raw, from.wildcards)
+	}
+	if to.segments[len(to.segments)-1].wildcard {
+		return fail("a lookup target must end in a literal key: %q", to.raw)
+	}
+	rawLookup, _ := object.Get("lookup")
+	lookupName, ok := rawLookup.(string)
+	if !ok {
+		return fail("\"lookup\" must be a string")
+	}
+	table, exists := lookups[lookupName]
+	if !exists {
+		return fail("unknown lookup table %q", lookupName)
+	}
+	rawUnknown, hasUnknown := object.Get("unknown")
+	if !hasUnknown {
+		return fail("a lookup rule needs \"unknown\": \"keep\", \"drop\" or \"default\"")
+	}
+	unknown, ok := rawUnknown.(string)
+	if !ok {
+		return fail("\"unknown\" must be a string")
+	}
+	switch unknown {
+	case "keep", "drop", "default":
+	default:
+		return fail("\"unknown\" must be \"keep\", \"drop\" or \"default\", got %q", unknown)
+	}
+	rawDefault, hasDefault := object.Get("default")
+	if unknown == "default" {
+		if !hasDefault {
+			return fail("\"unknown\": \"default\" needs a \"default\" value")
+		}
+		if err := validateDefaultValue(rawDefault); err != nil {
+			return fail("%v", err)
+		}
+	} else if hasDefault {
+		return fail("\"default\" is only allowed when \"unknown\" is \"default\"")
+	}
+	return mappingRule{
+		index:         index,
+		kind:          ruleLookup,
+		from:          from,
+		to:            to,
+		lookupName:    lookupName,
+		lookup:        table,
+		unknown:       unknown,
+		lookupDefault: rawDefault,
+		needsCheck:    true,
+	}, nil
 }
 
 // parseFunctionArg reads one {"from": path} or {"value": scalar} argument and
@@ -381,7 +775,7 @@ func parsePath(value any, what string) (mappingPath, error) {
 		if key == "" {
 			return mappingPath{}, fmt.Errorf("%s %q must name a key before []", what, raw)
 		}
-		if strings.IndexAny(key, forbiddenPathChars) >= 0 {
+		if strings.ContainsAny(key, forbiddenPathChars) {
 			return mappingPath{}, fmt.Errorf("%s %q segment %q contains a reserved character", what, raw, key)
 		}
 		if strings.IndexFunc(key, unicode.IsSpace) >= 0 {
