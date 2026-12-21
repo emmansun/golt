@@ -25,7 +25,8 @@ that narrowed the regex and reflection entries; `v0.3.0` is the minor release th
 and P10; `v0.4.0` is the minor release that carries P11 and the performance work of P12 to P14,
 whose three defects a review then found. P15 and later turn from the reference implementation
 to the person writing and changing a mapping table: compile, trace, lint, review at the
-rule level and inspect the rules' relations.
+rule level and inspect the rules' relations. `v0.5.0` is the minor release that carries P15
+to P20, with the playground, the rewritten README and the portable agent skill.
 
 ## Operations
 
