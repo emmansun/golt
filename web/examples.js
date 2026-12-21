@@ -256,7 +256,7 @@ window.GOLT_EXAMPLES = [
 		group: "mapping",
 		mode: "mapping",
 		name: "Compile a mapping table",
-		note: "A mapping table names source and target paths with optional functions, defaults and drops. It compiles to an ordinary chainr spec of stock operations: switch the output pane to Compiled spec to see it, or to Trace to see which input no rule claimed.",
+		note: "A mapping table names source and target paths with optional functions, lookups, defaults and drops; reusable rule groups can be declared under templates and inserted with expand. It compiles to a chainr spec of stock operations (lookup rules call a registered function by default, or expand into plain shift rules with mode \"stock\"): switch the output pane to Compiled spec to see it, or to Trace to see which input no rule claimed.",
 		spec: `{
   "rules": [
     {"from": "order.id", "to": "orderId"},

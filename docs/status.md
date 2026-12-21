@@ -159,6 +159,10 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P12 | Benchmarks: a compiled transform over each operation's corpus records, `Registry.New` over their specs, and `Decode` at three sizes | `[x]` |
 | P13 | The reader's scanner: `doc.Decode` off `json.Decoder.Token`, 4.9x to 6.9x, with `FuzzDecodeAgreesWithEncodingJSON` holding it to `encoding/json` | `[x]` |
 | P14 | The rest of the design: capacity hints for the reader and `Clone` (D2), and a writer that appends into one buffer instead of marshalling every key (D3) | `[x]` |
+| P15 | Mapping tables: `mapping` compiles a rule table of `from`/`to`/`fn`/`lookup`/`default`/`drop` entries (with templates and both runtime and stock lookup modes) into a chainr spec, with `cmd/goltmap` and `docs/mapping.md` | `[x]` |
+| P16 | Trace and coverage: `Chainr.Trace` reports every step's changes and rule statistics, with `cmd/golttrace` and `docs/trace.md` | `[x]` |
+| P17 | Provenance, fragments and lint: compiled chains keep rule provenance and lookup entry coverage, `mapping.Compose` joins fragments, `golt.CanonicalJSON`/`CanonicalHash` give stable content identity, and `lint` / `cmd/goltlint` check specs before they run | `[x]` |
+| P18 | Stock lookups without repetition: `"mode": "stock"` expands lookups into portable shift literals, `"dedupe": true` shares one dictionary per rule group, and `testdata/stock.jsonl` replays the 117 Java-produced records | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -399,3 +403,56 @@ The writer of P14 refused `json.Number("")` where `json.Marshal` writes `0`, a r
 against the path it replaced, for the one value of the type a caller gets without writing
 anything. `appendJSON` writes the zero literal as `0` now, and
 `TestEncodingWritesTheZeroNumber` compares with the marshaller rather than with a fixed string.
+
+P15 turned from the reference implementation to the person writing a spec. `mapping` compiles
+a declarative table of `from`/`to`/`fn`/`lookup`/`default`/`drop` rules into a chainr spec of
+the stock operations, so copy, function, default and drop rules behave like any hand written
+spec and can still be inspected, traced or replaced. `templates` expand reusable rule lists
+at compile time; `lookups` hold shared entries or `reverseOf` tables, with an optional
+`normalize` list. Lookup rules have two compilation modes chosen by `mode`: the default
+`runtime` calls `_golt_lookup`, a modifier function `mapping` registers with `golt`, keeping
+table data in the process; `stock` expands each lookup at compile time into escaped literal
+shift rules, producing a portable JOLT spec with exact string entries and its own stated
+limits. `testdata`-backed unit tests and `docs/mapping.md` pin the compiler's refusals, and
+`cmd/goltmap` prints the spec, composes fragments, transforms a document or hashes the spec.
+
+P16 made a transform explain itself. `Chainr.Trace` runs a chain on copies and reports every
+step's input, output and changes, the rule and paths of every write, every unresolved write,
+the input leaves no rule claimed (`Coverage.UnmatchedInput`), the rules the data never
+exercised (`Coverage.UnusedRules`) and, for compiled mappings, which lookup entries were used.
+`cmd/golttrace` wraps that report and `-strict` turns either coverage gap into a failing exit
+status, so a fixture can be a coverage gate. `docs/trace.md` defines the report shape and
+coverage rules; only `shift` and `modify-*` report rules, while every operation still appears
+with snapshots and changes.
+
+P17 answered the questions after "does it transform?": why a generated rule exists, what a
+chain is made of, and what is wrong with a spec before it runs. A mapping chain attaches
+`Provenance` to its `Chainr`, so `Trace` reports each rule's business rules, lookup table and
+entries and `Coverage.Tables` reports used and uncovered entries for both runtime and stock
+lookups, while `UnusedRules` leaves generated table rules to that report. `mapping.Compose`
+joins mapping tables and chainr fragments into one chain, shifting provenance steps and
+renaming colliding table names in the report. `golt.CanonicalJSON` and `CanonicalHash` write
+one compact encoding that keeps member order and number literals, which `goltmap -hash`
+exposes. The `lint` package and `cmd/goltlint` check specs, tables and documents for unknown
+operations and functions, undefined lookup tables, nested chainr, duplicate
+`ruleSetId`/`version` pairs, specs hidden in escaped JSON strings, duplicate canonical
+subtrees and the largest subtree contributors, with `docs/lint.md` defining the findings.
+
+P18 made stock-mode lookup specs portable without letting their size grow linearly with every
+rule that reads a table. `"dedupe": true` (stock mode only) groups scalar lookup rules by
+table, `unknown` policy and default text; a group of at least two rules compiles to a gather
+shift, one dictionary shift that maps all slots of the group through a single copy of the
+entries, and the main shift that scatters codes to targets. The staging members
+`_golt_input`, `_golt_dict` and `_golt_codes` exist only between steps. Differential tests
+compare the deduped and plain stock chains over missing, null, typed, special-key and
+staging-name inputs, and a table with no group compiles byte for byte like `"dedupe": false`.
+The generated stock specs are measured against Java: the synthetic tables in
+`mapping/testdata/stock_cases.json` pass through `tools/stockcases` and `StockGen.java` to
+produce `testdata/stock.jsonl` (117 records from 24 tables), and `TestStockGolden` requires
+both the frozen spec and the Java output to match. A read-only measurement against a private
+rule set, whose names and data are not committed, recorded the practical effect: its 84-kB
+forward table was 82.1% lookup dictionaries (11 tables of 83 entries), which stock mode
+compiled to 46,283 bytes; dedupe reduced that by 92.8% to 3,310 bytes (96.1% smaller than the
+original). Its 46-kB reverse table was 83.3% dictionaries; stock mode produced 34,866 bytes
+and dedupe 3,272 bytes, 90.6% smaller than the non-deduped stock spec and 92.9% smaller than
+the original. Java JOLT and golt agreed on every fixture run for both tables.

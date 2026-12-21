@@ -11,11 +11,15 @@ keep it that way.
 
 Key entry points:
 
-- Root package `golt`: `Decode`, `Chain`, `Chainr`, `Chainr.Trace`, `Registry`
+- Root package `golt`: `Decode`, `Chain`, `Chainr`, `Chainr.Trace`, `Registry`,
+  `CanonicalJSON`, `CanonicalHash`, `Provenance`
 - `mapping`: mapping table compiler (`Compile`, `CompileJSON`, `Chain`,
-  `ChainJSON`)
-- `cmd/goltmap`: compile a mapping table or run it over a document
+  `ChainJSON`) and fragment composition (`Compose`, `ComposeJSON`)
+- `lint`: spec and document checks (`Check`, `CheckSpec`, `CheckTable`,
+  `CheckDocument`)
+- `cmd/goltmap`: compile a mapping table, compose fragments or run over a document
 - `cmd/golttrace`: run a chain or table and write the trace/coverage report
+- `cmd/goltlint`: check specs, tables and documents and write the lint report
 - `cmd/goltdiff`: differential corpus runner over `testdata/`
 - `cmd/goltwasm` and `web/`: browser playground
 - `internal/`: operations, document model, modifier functions, path elements,
@@ -50,7 +54,7 @@ gofmt -l .                                   # must print nothing
 go vet ./...
 go test -count=1 ./...
 go test -run '^$' -bench . -benchtime=10x ./...   # keep benchmarks running
-go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace
+go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace ./cmd/goltlint
 go run ./cmd/goltdiff                            # differential corpus
 ```
 
@@ -80,15 +84,18 @@ copy, refresh the three copies, and CI checks that they match:
 
 1. Prefer a mapping table for copies, functions, defaults and drops.
 2. Compile with `goltmap`; fix every `mapping:` error before running input.
-3. Verify with `golttrace` and treat `unmatchedInput`, unused rules and
-   unresolved writes as findings, not noise.
+3. Run `goltlint` over the table or spec; fix every error and review warnings
+   such as escaped JSON before proceeding.
+4. Verify with `golttrace` and treat `unmatchedInput`, unused business rules,
+   unused lookup entries and unresolved writes as findings, not noise.
 
 ## Documentation map
 
 - `README.md`: overview, usage, milestone checklist, versioning promise
 - `docs/semantics.md`: JOLT compatibility contract
-- `docs/mapping.md`: mapping table syntax, compiler refusals, generated chain
-- `docs/trace.md`: trace report schema, coverage and CLI
+- `docs/mapping.md`: mapping table syntax, compiler refusals, provenance, composition, generated chain
+- `docs/trace.md`: trace report schema, provenance/table coverage, CLI
+- `docs/lint.md`: lint findings, duplicate kinds, intentional markers and CLI
 - `docs/status.md`: implementation status and stock functions
 - `docs/runner.md`: corpus runner
 - `docs/performance.md`: measured performance notes

@@ -23,6 +23,7 @@ if err != nil {
 
 fmt.Println(report.Output)                  // what Transform would return
 fmt.Println(report.Coverage.UnusedRules())  // rules that matched nothing
+fmt.Println(report.Coverage.Tables)         // lookup table entry coverage, for compiled mappings
 ```
 
 The document passed in is left untouched: the trace runs on a copy, and every
@@ -100,13 +101,16 @@ step deletes it.
 | `UnresolvedWrite` | `rule`, `from` | the rule that matched and the document path it matched |
 | `Coverage` | `unmatchedInput` | input leaves the first step claimed nothing for; `null` when the first step does not report rules |
 | | `rules` | every rule of every traced step, in step order then spec order |
+| | `tables` | lookup table entry coverage for a compiled mapping (`omitempty`) |
 | `RuleCoverage` | `step`, `operation` | where the rule lives |
 | | `rule` | the left hand side path of the rule in the spec |
 | | `matches`, `writes`, `unresolved` | how often the rule claimed, wrote and failed to place |
+| | `origin` | the business rule or lookup entry that produced the rule, when the chain carries provenance (`omitempty`) |
 
 `Coverage.UnusedRules()` returns the entries of `Coverage.Rules` with
-`matches == 0`, in the same order. `json.Marshal` of a `*Trace` is what
-`golttrace` writes.
+`matches == 0`, in the same order, except generated table rules (see
+[Provenance and table coverage](#provenance-and-table-coverage)).
+`json.Marshal` of a `*Trace` is what `golttrace` writes.
 
 ### Paths in a report
 
@@ -195,11 +199,80 @@ that no rule claimed:
   `json` report writes `null` for "not measured" and `[]` for "measured, all
   claimed".
 
+A compiled stock table with `"dedupe": true` starts with a generated gather
+shift whose root `*` rule copies every top-level member, so its
+`Coverage.UnmatchedInput` is normally `[]` even when a business path is missing;
+the missing path shows up under `Coverage.Tables` and `UnusedRules()` instead.
+
 `Coverage.UnusedRules()` complements it from the other side: a rule that
 matched nothing is a rule the input never exercised, which on a fixture that is
 supposed to cover a mapping means the mapping names a path the data no longer
 has, or the table has a rule left over. `golttrace -strict` fails on either
 gap.
+
+### Provenance and table coverage
+
+A chain compiled from a mapping table carries provenance, available as
+`chain.Provenance()`; a chain compiled from a hand written spec has none. For
+every generated spec rule a trace can report, the provenance names the business
+rules of the mapping table that produced it (`businessRules`, 0-based positions
+after template expansion), the lookup tables it reads or belongs to (`tables`),
+the specific lookup entries it stands for (`tableEntries`), and its kind:
+
+| Kind | Meaning |
+| --- | --- |
+| `rule` | an ordinary business rule of the table |
+| `table-entry` | a generated rule for one entry of a lookup table whose expansion named the entry |
+| `table-fallback` | a generated rule for values that match no entry (`keep` or `default`) |
+| `generated` | a compiler helper that creates or removes intermediate paths |
+
+`RuleCoverage.Origin` carries that origin for each rule of the trace; it is
+`null` for a hand written spec. `Coverage.Tables` reports one `TableCoverage`
+per lookup table the chain's mapping defined and used, in table order:
+
+```json
+"tables": [
+  {
+    "name": "country",
+    "mode": "runtime",
+    "businessRules": [0],
+    "totalEntries": 3,
+    "usedEntries": 1,
+    "coveredEntries": ["France"],
+    "uncoveredEntries": ["United States", "Hong Kong, China"]
+  }
+]
+```
+
+| `TableCoverage` field | Meaning |
+| --- | --- |
+| `name` | the lookup table's name |
+| `mode` | `runtime` or `stock`: how lookup rules reading the table were compiled |
+| `businessRules` | the table's mapping rules that read it, in rule order |
+| `totalEntries` | the number of entries the table defines |
+| `usedEntries` | how many entries the run used |
+| `coveredEntries` | the used entries, in table order |
+| `uncoveredEntries` | the entries the run never used, in table order |
+
+A runtime lookup marks an entry used when a `_golt_lookup` call matched it; a
+stock lookup marks an entry used when the generated shift rule for that entry
+claimed input. Fallback rules are not entries, so they never appear in these
+lists, and a value matching no entry leaves `usedEntries` unchanged.
+
+With stock dedupe (`"dedupe": true`), the gather and scatter rules and the
+dictionary root copy have kind `generated`; each dictionary entry rule is
+`table-entry` and each fallback rule is `table-fallback`, both carrying every
+business rule of their group in `businessRules`, so one matched entry or
+fallback covers the group's rules. The business rules keep their origins in the
+main shift under the `$._golt_input` prefix; the gather shift is step 0, the
+dictionary shift step 1 and the main shift step 2.
+
+`Coverage.UnusedRules()` skips rules whose origin kind is `table-entry`,
+`table-fallback` or `generated`: generated dictionary rules are reported through
+`Coverage.Tables` instead of as unused business rules, because a dictionary
+with hundreds of entries would hide a table rule the input missed. A `rule`
+kind rule that matched nothing is still listed, and `golttrace -strict` fails
+on those as before.
 
 ## Command line
 
@@ -233,7 +306,16 @@ unused rules: none
 `unmatched input` reads `none` when the first step reported rules and every
 leaf was claimed, `not reported (the first step does not report rules)` when
 `unmatchedInput` is null, and otherwise lists the paths. `unused rules` reads
-`none` or lists `step <n> <operation> <rule>` per unused rule.
+`none` or lists `step <n> <operation> <rule>` per unused rule. A compiled
+mapping table with lookup tables adds a `tables` section after the
+unused rules:
+
+```
+tables:
+  country (runtime): 1/3 entries used
+```
+
+A hand written spec prints no `tables` section.
 
 | exit | meaning |
 |---|---|

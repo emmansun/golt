@@ -93,8 +93,10 @@ testability, not by feature count:
 - [x] P12 — Benchmarks: a compiled transform per operation, `Registry.New` on the same specs, and `Decode`, so that an optimisation has a before
 - [x] P13 — The reader's scanner: `doc.Decode` no longer goes through `json.Decoder.Token`, 4.9x to 6.9x, with a fuzz target holding it to `encoding/json`
 - [x] P14 — Capacity hints in the reader and `Clone`, and a writer that appends once instead of marshalling every key: a 64 KiB round trip from 9.3 ms to 1.5 ms
-- [x] P15 — Mapping tables: `mapping` compiles a rule table of `from`/`to`/`fn`/`default`/`drop` entries into a stock chainr spec, with `cmd/goltmap` and [docs/mapping.md](docs/mapping.md)
+- [x] P15 — Mapping tables: `mapping` compiles a rule table of `from`/`to`/`fn`/`lookup`/`default`/`drop` entries into a chainr spec, with `cmd/goltmap` and [docs/mapping.md](docs/mapping.md)
 - [x] P16 — Trace and coverage: `Chainr.Trace` reports every step's changes and rule statistics, with `cmd/golttrace` and [docs/trace.md](docs/trace.md)
+- [x] P17 — Provenance, fragments and lint: compiled chains keep rule provenance and lookup entry coverage, `mapping.Compose` joins fragments, `golt.CanonicalJSON`/`CanonicalHash` give stable content identity, and `lint` / `cmd/goltlint` check specs before they run
+- [x] P18 — Stock lookups without repetition: `"mode": "stock"` expands lookups into portable shift literals, `"dedupe": true` shares one dictionary per rule group, and `testdata/stock.jsonl` replays the 117 Java-produced records
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -179,14 +181,52 @@ none. The two fixtures the reference has for this, `chainr/increments` and `chai
 the cases in `chainr_range_test.go` and `chainr_context_test.go`.
 
 P15 and P16 turn from the reference implementation to the person writing a spec.
-`mapping` compiles a compact table of source-to-target rules, with functions and
-defaults, into a chainr spec built from the stock operations only — so nothing in
-the compatibility contract changes, and the result can be inspected, traced, or
-replaced by a hand written spec. `Chainr.Trace` runs a chain on copies and reports
-what each step changed, where every rule wrote, which input leaves no rule
+`mapping` compiles a compact table of source-to-target rules, with functions,
+lookups and defaults, into a chainr spec built from the stock operations. Copy,
+function, default and drop rules are portable JOLT behaviour. Lookup rules
+follow the table's optional `mode`: the default `"runtime"` calls
+`_golt_lookup`, a modifier function the package registers for the process, so
+the spec must be run through golt rather than handed to another JOLT
+implementation; `"stock"` expands each lookup at compile time into literal shift
+rules, a portable stock spec with a larger size and exact string entries (see
+[docs/mapping.md](docs/mapping.md)). The result can still be inspected, traced,
+or replaced by a hand written spec. `Chainr.Trace` runs a chain on copies and
+reports what each step changed, where every rule wrote, which input leaves no rule
 claimed and which rules the data never exercised; `docs/trace.md` gives the report
 format and the coverage rules, and `cmd/golttrace -strict` turns either gap into a
 failing exit status.
+
+P17 answers the questions after "does it transform?": why a generated rule
+exists, what a chain is made of, and what is wrong with a spec before it runs.
+A mapping compiled chain attaches `Provenance` to its `Chainr`, so `Trace`
+reports each rule's business rules and lookup table entry and `Coverage.Tables`
+says which lookup entries a run used and which it did not, in both runtime and
+stock mode; `UnusedRules` leaves generated table rules to that report instead
+of hiding a business rule among dictionary entries. `mapping.Compose` combines
+mapping tables and chainr fragments into one chain, shifting provenance steps
+and renaming colliding lookup table names in the report. `golt.CanonicalJSON`
+and `CanonicalHash` write one compact encoding that keeps member order and
+number literals, which `goltmap -hash` uses as a stable content hash. The
+`lint` package and `cmd/goltlint` check specs, tables and documents for unknown
+operations and functions, undefined lookup tables, nested chainr, duplicate
+`ruleSetId`/`version` pairs, specs hidden in escaped JSON strings, duplicate
+subtrees and the largest subtree contributors; [docs/lint.md](docs/lint.md) has
+the details.
+
+P18 made stock-mode lookup specs portable without letting their size grow linearly with every
+rule that reads a table. `"dedupe": true` (stock mode only) groups scalar lookup rules by
+table, `unknown` policy and default text and compiles a group of at least two rules into a
+gather shift, one dictionary shift and the main scatter shift; the staging members never
+reach the output, and tests compare deduped and plain stock output over every corpus case.
+The generated stock specs are measured against Java: the synthetic tables in
+`mapping/testdata/stock_cases.json` pass through `tools/stockcases` and `StockGen.java` to
+produce `testdata/stock.jsonl` (117 records from 24 tables), and `TestStockGolden` requires
+both the frozen spec and the Java output to match. A read-only measurement against a private
+rule set, whose names and data are not committed, recorded the practical effect: its 84-kB
+forward table was 82.1% lookup dictionaries and compiled to 46,283 bytes, with dedupe
+reducing that by 92.8% to 3,310 bytes (96.1% smaller than the original); its 46-kB reverse
+table compiled to 34,866 bytes and dedupe reduced that by 90.6% to 3,272 bytes (92.9% smaller
+than the original), with Java JOLT and golt agreeing on every fixture run.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
@@ -280,15 +320,20 @@ if err != nil {
 ### Mapping tables
 
 Writing a JOLT spec by hand is most of the work of using JOLT, and most real
-specs are a handful of copies, conversions and defaults. The `mapping` package
-compiles a declarative table into an ordinary chainr spec of the stock
-operations — adding nothing to the DSL and changing nothing in the contract:
+specs are a handful of copies, conversions, lookups and defaults. The `mapping`
+package compiles a declarative table into a chainr spec of the stock operations —
+adding nothing to the DSL and changing nothing in the compatibility contract for
+copy, function, default and drop rules:
 
 ```json
-{"rules": [
+{"lookups": {
+  "country": {"entries": {"US": "United States", "FR": "France"}}
+},
+ "rules": [
   {"from": "order.id", "to": "orderId"},
   {"from": "items[].sku", "to": "lines[].code"},
   {"to": "lines[].quantity", "fn": "toInteger", "from": "items[].qty"},
+  {"from": "origin", "to": "originCountry", "lookup": "country", "unknown": "drop"},
   {"to": "currency", "default": "USD"},
   {"from": "order.secret", "drop": true}
 ]}
@@ -302,12 +347,35 @@ if err != nil {
 out, err := chain.Transform(document, nil)
 ```
 
+By default a lookup rule calls `mapping.LookupFunctionName` (`_golt_lookup`), a
+modifier function the package registers with `golt` for the process, and its
+table data stays in that process rather than in the generated spec. A compiled
+spec with a runtime lookup rule must therefore run through golt, not be handed
+to another JOLT implementation; keep the table and run it through `mapping`.
+Add `"mode": "stock"` to expand lookups at compile time into literal shift
+rules: the compiled spec is portable stock JOLT, at the cost of a larger spec
+and the limits listed in [docs/mapping.md](docs/mapping.md) (exact string
+entries and defaults, no `normalize`, scalar source values). For a table whose
+scalar lookup rules share a table, `"dedupe": true` compiles each group as one
+dictionary shift instead of repeating the entries in every rule; the output is
+identical and the spec shrinks accordingly.
+
 The table is validated as it is compiled: conflicting paths, a target written
-twice, an unknown function or a malformed path is an error before any document
-arrives. Paths, wildcard alignment, function arguments, defaults and the
-generated chain are described in [docs/mapping.md](docs/mapping.md); `goltmap`
-on the command line prints the spec a table compiles to or transforms a
-document with it.
+twice, an unknown function or lookup table, an unused lookup table, or a
+malformed path is an error before any document arrives. Repeated rule groups can
+be declared under `templates` and inserted with
+`{"expand": name, "with": {...}}`: parameters are declared explicitly and
+substituted as strings when the table is compiled, and templates cannot expand
+other templates. Paths, wildcard alignment, function arguments, lookup tables,
+templates, defaults and the generated chain are described in
+[docs/mapping.md](docs/mapping.md); `goltmap` on the command line prints the
+spec a table compiles to or transforms a document with it.
+
+`mapping.Compose` joins mapping tables and chainr specs into one chain and
+returns its spec and compiled chain; `goltmap -compose` does the same from JSON
+and `goltmap -hash` prints the canonical spec hash. A compiled chain keeps
+provenance, so a trace reports which business rule or lookup entry produced
+each generated rule and which entries of each lookup table a run used.
 
 ### Tracing and coverage
 
@@ -324,13 +392,33 @@ if err != nil {
 // report.Steps[i].Writes: rule, from and to of every write
 // report.Coverage.UnmatchedInput: input leaves no rule claimed
 // report.Coverage.UnusedRules(): rules the input never exercised
+// report.Coverage.Tables: lookup entries the run used, for compiled mappings
 ```
 
 Only `shift` and `modify-*` report rules, since those walk a spec tree against
-the document. The report format, the meaning of changes and the coverage rules
-are in [docs/trace.md](docs/trace.md); `golttrace` runs the same report from the
-command line, for a spec or a mapping table, and `-strict` fails on unmatched
-input or unused rules.
+the document. The report format, the meaning of changes, provenance and table
+coverage are in [docs/trace.md](docs/trace.md); `golttrace` runs the same report
+from the command line, for a spec or a mapping table, and `-strict` fails on
+unmatched input or unused business rules.
+
+### Checking specs with lint
+
+`lint` finds spec problems before a document arrives: unknown operations or
+modifier functions, undefined lookup tables, nested chainr, duplicate
+`ruleSetId`/`version` pairs, specs hidden in escaped JSON strings, canonical
+duplicate subtrees and the largest subtree contributors. `CheckSpec`,
+`CheckTable` and `CheckDocument` return a JSON-serializable `Report`, and
+`cmd/goltlint` wraps the same checks over files:
+
+```sh
+go run ./cmd/goltlint -table mapping.json -json config.json
+go run ./cmd/goltlint -spec chainr.json -out report.json
+```
+
+The command exits 1 on error findings or non-intentional duplicates, 2 on usage
+or file errors, and 0 otherwise; warnings about escaped JSON and duplicates
+marked intentional are reported without failing. See [docs/lint.md](docs/lint.md)
+for the finding codes, duplicate kinds and the `intentionalDuplicate` marker.
 
 ## Performance
 
@@ -376,11 +464,18 @@ moves — in any release, since a difference is a bug rather than a promise.
   `Object`, `Array`, `Transform`, `Contextual`, `Context`, `SpecError`, `Factory`, `Registry`,
   `NewRegistry`, `StandardRegistry`, `Chain`, `Chainr`, `ErrUnknownOp`, `ChainrOp`,
   `RegisterFunction`, `Function`, `Trace`, `StepTrace`, `ChangeKind`, `ChangeAdded`,
-  `ChangeRemoved`, `ChangeChanged`, `Change`, `TraceWrite`, `UnresolvedWrite`, `Coverage` and
-  `RuleCoverage` — do not change within `0.x`. One may be added in a minor
-  release; one may be removed or renamed only by raising the minor version.
-- `mapping` carries the same promise for its four entry points: `Compile`,
-  `CompileJSON`, `Chain` and `ChainJSON`.
+  `ChangeRemoved`, `ChangeChanged`, `Change`, `TraceWrite`, `UnresolvedWrite`, `Coverage`,
+  `RuleCoverage`, `TableCoverage`, `CanonicalJSON`, `CanonicalHash`, `Provenance`,
+  `RuleOrigin`, `TableOrigin`, `Origin`, `OriginKind`, `OriginRule`, `OriginTableEntry`,
+  `OriginTableFallback`, `OriginGenerated`, `TableEntryRef` and `LookupCall` — do not change
+  within `0.x`. One may be added in a minor release; one may be removed or renamed only by
+  raising the minor version.
+- `mapping` carries the same promise for its entry points: `Compile`,
+  `CompileJSON`, `Chain`, `ChainJSON`, `Compose`, `ComposeJSON` and `LookupFunctionName`.
+- `lint` carries the same promise for `Check`, `CheckSpec`, `CheckTable`,
+  `CheckDocument`, `Options`, `Spec`, `Table`, `Document`, `Report`, `Finding`,
+  `Duplicate`, `SizeEntry`, `Location`, the finding and duplicate code constants and
+  the severity constants.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
 - `utils` carries the same promise, and its names froze with `v0.2.0`: `Navigate`,

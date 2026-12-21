@@ -1,15 +1,29 @@
 # Mapping tables
 
 `mapping` compiles a declarative mapping table — "this input path goes to that
-output path, optionally through a function, with defaults and drops" — into an
-ordinary chainr spec.
+output path, optionally through a function or a lookup table, with defaults and
+drops" — into a chainr spec.
 
 The generated spec uses only the stock `shift`, `modify-overwrite-beta`,
-`default` and `remove` operations, so a compiled mapping is JOLT behaviour like
-any hand written spec: it can be inspected, written out, traced, or replaced. A
-table adds no DSL extension and changes nothing in the
-[compatibility contract](semantics.md); what the generated spec does is what a  
-JOLT implementation does with it.
+`default` and `remove` operations, so copy, function, default and drop rules are
+JOLT behaviour like any hand written spec: they can be inspected, written out,
+traced, or replaced. A table adds no DSL extension and changes nothing in the
+[compatibility contract](semantics.md).
+
+Lookup rules have two compilation modes, selected by the table's top-level
+`"mode"` member. The default, `"runtime"`, calls `_golt_lookup`, a modifier
+function this package registers with `golt.RegisterFunction` for the process.
+The table entries stay in the process, not in the generated spec, so a runtime
+compiled spec must run through golt in a process where `mapping` has been used.
+Do not hand it to another JOLT implementation — it does not know the function
+and treats the call as returning its first argument, writing the internal table
+id instead of a mapped value. With `"mode": "stock"` the lookup is expanded at
+compile time into literal shift rules: the generated spec calls no function, so
+it is ordinary stock JOLT and can run anywhere, at the cost of a larger spec and
+the limitations described under [Lookup modes](#lookup-modes). For a stock
+table whose scalar lookup rules share a table, `"dedupe": true` compiles each
+group of such rules as one dictionary instead of repeating the entries in every
+rule; the output is unchanged (see [Stock dictionary sharing](#stock-dictionary-sharing)).
 
 The [playground](https://emmansun.github.io/golt/) runs the same compiler in
 the browser: switch the rules select to **Mapping table**, open **Compiled
@@ -17,8 +31,13 @@ spec** to read the chainr the table expands to, and **Trace** to see the run.
 
 ## The table
 
-A table is a JSON object with one member, `rules`, holding a non-empty array of
-rule objects:
+A table is a JSON object with a required `rules` member holding a non-empty
+array of rule objects, an optional `lookups` member holding shared lookup
+tables (see [Lookup tables](#lookup-tables)), an optional `templates` member
+holding reusable rule lists (see [Templates](#templates)), an optional
+`dedupe` boolean choosing whether stock lookup rules share dictionaries (see
+[Lookup modes](#lookup-modes)), and an optional `mode` member choosing how
+lookup rules are compiled:
 
 ```json
 {"rules": [
@@ -62,19 +81,23 @@ Only the paths the table names reach the output. A member the table does not
 map is neither copied nor reported; a trace can tell you which members nobody
 claimed (see [trace.md](trace.md)).
 
-A rule has one of four kinds — copy, function, default or drop — and any other member is refused:
+A rule entry has one of five kinds — copy, function, lookup, default or
+drop — or is an `expand` entry that inserts a template's rules. Any other
+member is refused:
 
 | Rule | Meaning |
 | --- | --- |
 | `{"from": path, "to": path}` | copy the value at `from` to `to` |
 | `{"to": path, "fn": name, "from": path}` | copy `from` to `to` and call `name` on the value in place |
 | `{"to": path, "fn": name, "args": [arg, ...]}` | compute `to` by calling `name` over the arguments |
+| `{"from": path, "to": path, "lookup": name, "unknown": policy}` | map `from` through the lookup table `name` |
 | `{"to": path, "default": scalar}` | fill `to` when it is missing or null |
 | `{"from": path, "drop": true}` | claim `from` and write nothing |
+| `{"expand": name, "with": {...}}` | replace the entry with the template's rules (see [Templates](#templates)) |
 
 A table must contain at least one rule that maps input to output — a copy, a
-function with `from`, or a function with a source argument. A table of only
-defaults and drops has nothing to compute its output from and is refused.
+lookup, a function with `from`, or a function with a source argument. A table of
+only defaults and drops has nothing to compute its output from and is refused.
 
 ### Paths
 
@@ -142,6 +165,226 @@ A default may share its leaf with a rule that produces it — that is how a
 mapped member gets a fallback when the input lacks it — but it may not collide
 with any other shape.
 
+### Lookup tables
+
+A lookup table is data-driven mapping shared by rules. It lives in the top-level
+`lookups` object under an identifier name and maps keys to output scalars:
+
+```json
+{
+  "lookups": {
+    "country": {"entries": {
+      "United States": "US",
+      "Hong Kong, China": "HK"
+    }},
+    "countryName": {"reverseOf": "country"}
+  },
+  "rules": [
+    {"from": "origin", "to": "originCode", "lookup": "country", "unknown": "drop"},
+    {"from": "destinationCode", "to": "destinationName", "lookup": "countryName", "unknown": "keep"}
+  ]
+}
+```
+
+A table definition has either `entries` or `reverseOf`, and an optional
+`normalize` array:
+
+| Member | Meaning |
+| --- | --- |
+| `entries` | non-empty object; each key is a non-empty lookup key, each value a string, number or boolean |
+| `reverseOf` | name of a forward table in the same `lookups` object; its entries become `{value: key}` |
+| `normalize` | array of steps applied to the input text before lookup, in order: `trim`, `lower`, `upper` |
+
+- `reverseOf` may only name a forward table (`entries`), not itself or another
+  `reverseOf`; every value of the forward table must be a non-empty string and
+  unique, because it becomes a key.
+- Keys of `entries` are matched exactly as written. `normalize` changes the
+  text of the input value, not the table keys or values.
+- Every lookup table must be used by a rule or referenced by `reverseOf`; an
+  unused table is refused.
+- A definition has no other members.
+
+A lookup rule reads one source member, maps its value and writes the result to
+one target member:
+
+```json
+{"from": "origin", "to": "originCode", "lookup": "country", "unknown": "drop"}
+```
+
+`from` and `to` follow the path syntax; they must have the same number of `[]`,
+and `to` must end in a literal member (`codes[]` is refused). A lookup rule has
+no other members.
+
+The source value is turned into text for lookup: a string as it is, a boolean
+as `true` or `false`, a number as its JSON literal, then `normalize` steps run
+in order. An object or array has no key text and is always unknown.
+
+`unknown` is required and chooses what happens to a present value with no
+entry:
+
+| `unknown` | Result |
+| --- | --- |
+| `drop` | write no member |
+| `keep` | write the source value unchanged (a container is copied) |
+| `default` | write the rule's `default`, a string, number or boolean |
+
+A `default` member is allowed only when `unknown` is `default`.
+
+A missing or null source is not looked up, whatever `unknown` says:
+
+- A missing source writes nothing. When no rule matched anything, the output is
+  `null`, the same as a copy of a missing path.
+- A null source also writes nothing, but the input member is present, so the
+  container the shift step seeded for the target stays: an all-null input to a
+  root-level lookup leaves `{}` rather than `null`.
+
+### Lookup modes
+
+`"mode"` at the top of the table chooses how every lookup rule is compiled:
+
+| `mode` | Lookup rule compiles to | Generated spec |
+| --- | --- | --- |
+| `"runtime"` (default) | a `modify-overwrite-beta` call to `_golt_lookup` | needs golt and the `mapping` package; not portable |
+| `"stock"` | literal shift rules expanded from the table entries | stock `shift`, `default` and `remove`; no function call |
+
+Stock mode is the portable choice. Each lookup rule expands the table entries
+into escaped literal children of its source node, with a `#(constant)` key
+writing each entry value and a `*` child for the `unknown` policy: `keep`
+writes the source value back with `@(1)` and `default` writes its constant. It
+supports scalar keys and values, numbers and booleans matched by their text,
+empty and nested arrays (`&` alignment), reverse tables, shared tables, several
+rules on one source, and a lookup rule sharing a source with copy or function
+rules. By default every rule gets its own expanded literals, so a table used by
+many rules makes a correspondingly larger spec. Setting `"dedupe": true` shares
+one dictionary among the rules of a group; see
+[Stock dictionary sharing](#stock-dictionary-sharing).
+
+Stock mode imposes these restrictions, refused when the table is compiled:
+
+- `normalize` is not available; the shift step matches keys exactly. Use
+  runtime mode.
+- Entry values and an `unknown: "default"` value must be strings; numbers and
+  booleans are written only by runtime mode.
+- Entry keys, entry values and defaults may not contain `|`, which the shift
+  parser reads as its key alternation separator.
+- An entry key `"*"` cannot be combined with `unknown: "keep"` or `"default"`
+  because the fallback literals also use `*`; `"*"` works as a literal key with
+  `unknown: "drop"`.
+- Entry keys are escaped so every character matches literally, and hash
+  constants are escaped so `@`, `$`, `[`, `]`, `&` and `*` in a value do not
+  change how the key is classified while backslashes and parentheses survive.
+  A value that cannot be expressed is refused; runtime mode handles every
+  string.
+- The top-level `"dedupe"` member must be a boolean and is allowed only with
+  `"mode": "stock"`. With `true`, scalar lookup rules that share a table, an
+  `unknown` policy and (for `default`) the same default text form groups; only
+  a group of at least two rules shares a dictionary. Lookup rules with `[]` on
+  either side stay inline, and a table where no group forms compiles byte for
+  byte as `"dedupe": false` (see [Stock dictionary sharing](#stock-dictionary-sharing)).
+- A source node that has both a stock lookup and an ordinary writer cannot use
+  both `@` and `@(0,)` as entry keys, because both forms the ordinary writer
+  could take are already used.
+
+Stock mode matches the source one level deep in the shift tree, so a container
+source value is not treated as unknown the way runtime mode treats it. An
+object value offers its member names to the literal entries and the `*`
+fallback: a member matching an entry writes that entry's constant, other
+members follow the fallback, several members can write several results, and an
+empty object writes nothing. An array value matches none of the literal entry
+keys, while the `*` fallback may still produce output. Use runtime mode when
+the source value can be an object or an array; stock mode is meant for scalar
+input values. Scalar keep and default, missing and null sources, empty and
+nested arrays behave like runtime mode.
+
+### Stock dictionary sharing
+
+Stock mode expands a lookup rule's entries at its source node. When several
+rules read the same lookup table, `"dedupe": true` in a stock table emits one
+copy of the entries per group instead of one per rule:
+
+- A rule joins a group when it is a lookup rule without `[]` in its `from` or
+  `to` path, and its table, `unknown` policy and (when `unknown` is `default`)
+  default text match the other rules of the group. Rules with arrays stay
+  inline, as does a group with a single rule, because nothing is shared.
+- Each group keeps its declaration order and is named `g0`, `g1`, ... in the
+  order its first rule appears in the table; a rule's slot is `r<rule index>`.
+  The generated spec is deterministic.
+- The chain gains two shifts before the business shift: a **gather** shift
+  copies the whole input under `_golt_input` and writes every deduped rule's
+  source value to `_golt_dict.g<group>.r<rule>`; a **dictionary** shift keeps
+  `_golt_input` and maps each slot through the group's single copy of the
+  entries into `_golt_codes.g<group>.r<rule>`, using the same `#(constant)`
+  entry leaves and `keep`/`default` fallback as the inline expansion; the
+  **main** shift then runs the business rules and copies each mapped code from
+  `_golt_codes` to its rule target. The final output contains only rule
+  targets: the staging members never reach it.
+- The output is identical to the table compiled with `"dedupe": false`. Tests
+  compare the two chains over every corpus case, including missing, null,
+  typed, special-key and staging-name inputs; a table whose rules form no
+  group compiles to the exact same bytes either way.
+- The dictionary shift has one entry rule per table entry per group, so a table
+  with hundreds of entries read by several rules shrinks and a large table is
+  not repeated per rule. `goltlint` reports duplicate subtrees; a stock table
+  with repeated dictionaries is the shape `dedupe` removes.
+
+## Templates
+
+A table may declare reusable rules under a top-level `templates` object. Each
+template is named by an identifier and lists its parameters and rules:
+
+```json
+{
+  "templates": {
+    "party": {
+      "params": ["source", "label"],
+      "rules": [
+        {"from": "{source}.id", "to": "parties.{label}.id"},
+        {"to": "parties.{label}.name", "fn": "concat", "args": [
+          {"value": "{label}"}, {"value": ":"}, {"from": "{source}.id"}
+        ]}
+      ]
+    }
+  },
+  "rules": [
+    {"expand": "party", "with": {"source": "shipper", "label": "shipper"}},
+    {"expand": "party", "with": {"source": "consignee", "label": "consignee"}}
+  ]
+}
+```
+
+A template definition has a non-empty `rules` array and an optional `params`
+array:
+
+- Every parameter name is a unique identifier.
+- In a template rule, `{name}` in a string value is a placeholder for a
+declared parameter. Placeholders are substituted in every string value,
+including paths, function constants, defaults and lookup names; object keys
+are structural and not substituted.
+- Braces in a template rule string must form placeholders. A stray brace or a
+placeholder naming an undeclared parameter is refused.
+- Every declared parameter must be used by at least one rule.
+- A template may not use `expand` in its rules, so expansion cannot nest or loop.
+
+A rule `{"expand": name}` or `{"expand": name, "with": {...}}` is replaced at
+compile time by the template's rules with the parameters substituted:
+
+- `with` may only carry parameters the template declares, every declared
+parameter must be supplied, and each value must be a string. A template without
+parameters may be expanded with no `with` or an empty object.
+- Parameter values are written once and are not scanned for placeholders again,
+so braces in a supplied value stay literal text.
+- The substituted rules are validated and compiled like rules written directly:
+path syntax, function and lookup names, wildcard alignment, source and target
+conflicts, stock lookup restrictions and the requirement that the table produce
+something all apply after substitution. Rule numbers in compiler errors count
+the rules after expansion.
+- Every template must be used by an expand rule.
+- Expansion happens before the chain is built, so the generated chain contains
+no template, no parameter and no trace of the expansion.
+
+The example above expands the two `expand` entries into four ordinary rules,
+and creates no runtime object for the template.
+
 ## What the compiler refuses
 
 Everything that a stock operation could not express is refused while the table
@@ -158,33 +401,82 @@ is compiled, not on the first document:
   identifier or not known, both or neither of `from` and `args`, an empty
   `args` array, a path that is empty or malformed, a constant of a type the
   modifier cannot spell.
+- **lookup tables**: a `lookups` member that is not an object, an invalid lookup
+  name, a definition with extra fields, neither or both of `entries` and
+  `reverseOf`, empty `entries`, an empty key, a `null` or container entry value,
+  a malformed `normalize`, a `reverseOf` naming itself, an unknown table or a
+  reverse table, reversing a non-string, empty or duplicated value, and an
+  unused table. A lookup rule missing `from`, `to`, `lookup` or `unknown`, an
+  unknown policy, a misplaced `default`, mismatched `[]` counts, or a target
+  ending in `[]` is refused too.
+- **table options**: a `mode` that is not `"runtime"` or `"stock"`, a `dedupe`
+  that is not a boolean or appears outside stock mode, and every stock lookup
+  restriction listed under [Lookup modes](#lookup-modes).
+- **templates**: a `templates` member that is not an object, an invalid template
+  name, a definition with extra fields, a `params` array that is not an array of
+  unique identifiers, a missing, malformed or empty `rules` array, a template
+  rule using `expand`, a stray brace or a placeholder naming an undeclared
+  parameter, an unused parameter, an unused template, and an expand rule naming
+  an unknown template, carrying extra fields, supplying a missing, undeclared or
+  non-string parameter, or producing a rule that the checks above refuse.
 
 Every error returned by `mapping` begins with `mapping: ` and names the rule
-index (`mapping: rule 1: ...`) where the rule is the problem. `CompileJSON` and
-`ChainJSON` wrap a malformed table document as `mapping: decoding table: ...`.
+index (`mapping: rule 1: ...`) or template (`mapping: template "x": ...`) where
+the problem is. Rule numbers count the rules after template expansion.
+`CompileJSON` and `ChainJSON` wrap a malformed table document as
+`mapping: decoding table: ...`.
 
 ## The generated chain
 
-The steps appear in a fixed order, each only when the table needs it:
+The steps appear in a fixed order, each only when the table needs it. When
+`"mode": "stock", "dedupe": true` has at least one shared group, the first
+three steps are the gather shift, the dictionary shift and the main shift
+described below; the optional steps follow them and their step indices shift
+accordingly.
 
-1. **shift** — always present. Carries every copy, the value a function rule
-   converts in place, and the source arguments a function rule reads. A drop
-   rule becomes a leaf whose right hand side is `null`, which claims the input
-   and writes nothing.
-2. **default** with an empty spec — only when a function rule has no source
+1. **gather shift** — deduped stock only. A root `*` rule copies every input
+   member under `_golt_input`; each top-level member a deduped rule reads gets
+   a literal branch whose `@` child copies it and whose literal children write
+   each deduped rule's source value to `_golt_dict.g<group>.r<rule>` (one slot
+   per rule sharing a source path).
+2. **dictionary shift** — deduped stock only. A root `*` rule keeps
+   `_golt_input`; each group maps every gathered slot through one copy of the
+   table entries into `_golt_codes.g<group>.r<rule>`, with the group's
+   `keep`/`default` fallback under `*`.
+3. **shift** — always present. Carries every copy, the value a function rule
+   converts in place, the source arguments a function rule reads, and each
+   lookup rule's source and target placeholder. In runtime mode a lookup rule
+   stashes its source under `_golt_mapping` and writes a placeholder. In stock
+   mode the source node becomes a composite: each entry is an escaped literal
+   child with a `#(constant)` leaf, the `unknown` policy adds a `*` child, and a
+   `#(_golt_p<rule>)` special key writes the placeholder. A drop rule becomes a
+   leaf whose right hand side is `null`, which claims the input and writes
+   nothing. In deduped stock mode this is the main shift: its `_golt_input`
+   branch holds the business shift tree, its `_golt_codes` branch copies each
+   mapped code to its rule target, and a deduped lookup rule contributes only
+   its placeholder (the dictionary did the lookup).
+4. **default** with an empty spec — only when a function rule has no source
    argument. It turns a null shift output (nothing matched) into `{}` so the
    modify step can create the target instead of walking `null`.
-3. **modify-overwrite-beta** — when the table has any function rule. Each
-   target key carries a `?` suffix when the level is driven by the shift
-   output, so a missing source leaves no empty containers behind; a target
-   created from constants is written without `?`. A literal key beginning with
-   `+`, `~` or `_`, which modify would read as a write mode prefix, is escaped
-   with a leading `\`.
-4. **default** — when the table has default rules.
-5. **remove** — only when a function rule has source arguments. The arguments
-   are stashed under a temporary member, `_golt_mapping` (with `_` appended
-   while the table itself targets that name), at paths shaped
-   `_golt_mapping.r<rule>.a<arg>`, and this step deletes it.
+5. **modify-overwrite-beta** — when the table has a function rule or a runtime
+   lookup rule; stock lookups produce no modify step. Each target key carries a
+   `?` suffix when the level is driven by the shift output, so a missing source
+   leaves no empty containers behind; a target created from constants is
+   written without `?`. A runtime lookup rule calls
+   `=_golt_lookup('<table-id>',@(depth,path))` at its leaf; its ancestors carry
+   `?` like function rules, while the leaf itself is written into the container
+   the shift placeholder created. A literal key beginning with `+`, `~` or `_`,
+   which modify would read as a write mode prefix, is escaped with a leading
+   `\`.
+6. **default** — when the table has default rules.
+7. **remove** — when a function rule has source arguments or the table has
+   lookup rules. Runtime lookup sources are stashed at paths shaped
+   `_golt_mapping.r<rule>.a<arg>`. Runtime and stock lookups both write a
+   placeholder, `_golt_mapping_p<rule>` inside the target's parent (or
+   `_golt_mapping.p<rule>` at the root), to create the target containers
+   without writing the leaf. The temporary member is `_golt_mapping` (with `_`
+   appended while the table itself targets that name). This step deletes the
+   arguments, placeholders and temporary member.
 
 The compiled spec is validated with `golt.Chain` before it is returned, so a
 compiler bug surfaces as `mapping: generated spec could not be compiled: ...`
@@ -243,6 +535,45 @@ shift created. A JSON writer that follows `encoding/json` spells `&` as
 `\u0026` in the text; that is the same string, and `golt.Decode` reads it back
 as `&`.
 
+## Provenance
+
+A chain returned by `Compile` or `Chain` keeps the mapping from its generated
+spec rules back to the table that produced them, available as
+`chain.Provenance()`:
+
+```go
+provenance := chain.Provenance() // *golt.Provenance; nil for a hand written spec
+```
+
+`Provenance.Rules` holds one `RuleOrigin` per reportable rule, keyed by the
+step index and the canonical rule path a trace uses. Its `Origin` says which
+business rules (`businessRules`, 0-based rule positions after template
+expansion) and lookup tables (`tables`) produced the rule, which table entries
+a generated entry rule stands for (`tableEntries`), and its kind: `rule` for an
+ordinary business rule, `table-entry` for one expanded lookup entry,
+`table-fallback` for the `keep`/`default` fallback of a lookup, and `generated`
+for a helper the compiler added. `Provenance.Tables` describes each lookup
+table the table defines and uses: its name, its compile mode, the business
+rules that read it, and its entries in table order.
+
+A trace of the compiled chain copies that origin onto each `RuleCoverage` and
+reports per-table entry coverage under `Coverage.Tables` (covered and uncovered
+entries, total and used counts) for both runtime and stock mode;
+`Coverage.UnusedRules` skips generated table, fallback and helper rules so a
+dictionary does not hide an unused business rule. See [trace.md](trace.md) for
+the report shape.
+
+With stock dedupe the gather and scatter rules and the dictionary's root copy
+have kind `generated`; each dictionary entry rule is `table-entry` and each
+fallback rule is `table-fallback`, both listing every business rule in their
+group, so one matched entry or fallback covers all of them. The business rules
+keep their origins in the main shift under the `$._golt_input` prefix, and the
+step indices are the gather shift (0), the dictionary shift (1) and the main
+shift (2), with later optional steps following. Because the gather shift's
+root `*` rule claims every top-level member, `Coverage.UnmatchedInput` normally
+reports nothing for a deduped chain; table coverage and unused rules are where
+a data gap shows.
+
 ## API
 
 ```go
@@ -272,33 +603,103 @@ through `golt.Decode`). The compiled chain is a stock `*golt.Chainr`, so
 `Transform`, `TransformRange`, `Trace` and the rest work on it unchanged, and
 several goroutines can share it.
 
+When a table has runtime lookup rules, compiling it registers the modifier
+function `mapping.LookupFunctionName` (`_golt_lookup`) with `golt` for the
+process. The resolved table data is kept behind a content-derived id carried in
+the spec, so an identical lookup rule shares one entry, and the function reads
+it safely from concurrent transforms. A compiled spec containing `_golt_lookup`
+is not a portable JOLT spec: another JOLT implementation treats the unknown
+function as returning its first argument. Run such tables through `mapping` in
+golt rather than exporting the generated spec.
+
+A stock lookup rule registers nothing and produces no `_golt_lookup` call. Its
+compiled spec is stock JOLT (apart from any function rule, which calls a
+modifier function the way a hand written spec would), so it can be exported,
+run elsewhere, or replace the table. The entries are expanded into the spec
+itself, once per rule; with `"dedupe": true` the rules of a shared group keep
+one dictionary in the spec instead.
+
+## Composing fragments
+
+`mapping.Compose` assembles several mapping tables and chainr specs into one
+chain and returns both the combined chainr spec and the compiled chain:
+
+```go
+spec, chain, err := mapping.Compose(tableA, steps, tableB) // *golt.Array, *golt.Chainr
+if err != nil {
+	return err
+}
+```
+
+A fragment is either a mapping table — a `*golt.Object` holding `rules` the way
+`Compile` takes it — or a chainr spec, a `*golt.Array` of step objects. Mapping
+table fragments are compiled first and their steps follow the fragments in
+order; chainr spec fragments contribute their steps as written. The combined
+spec is validated as one chain with `golt.Chain`, so a fragment that only
+worked alone but conflicts with another is refused.
+
+Provenance survives composition: mapping fragment rule origins are shifted to
+the step indices they have in the combined chain, and when two fragments define
+a lookup table with the same name the later one is renamed with a `#2` suffix
+(`#3` when that is taken) in provenance and trace coverage. The generated specs
+already carry content-derived ids rather than table names, so renaming changes
+only the report names. Fragments that read lookup tables each keep their own
+lookup observer, tried in fragment order. `ComposeJSON` is the same for the
+JSON text of an array of fragments (`[{table}, [step, ...], ...]`).
+
 ## Command line
 
-`cmd/goltmap` compiles a table, either to its chainr spec or over one document:
+`cmd/goltmap` compiles a table, composes fragments, or runs the result over one
+document:
 
 ```sh
 go run ./cmd/goltmap -table mapping.json                  # the chainr spec on stdout
 go run ./cmd/goltmap -table mapping.json -out spec.json   # write it to a file
 go run ./cmd/goltmap -table mapping.json -input in.json   # transform one document
+go run ./cmd/goltmap -table mapping.json -hash             # lowercase SHA-256 of the canonical spec
+go run ./cmd/goltmap -compose fragments.json              # one chainr spec from fragments
+go run ./cmd/goltmap -compose fragments.json -input in.json
+go run ./cmd/goltmap -compose fragments.json -hash
 ```
 
 `-out` redirects the JSON result; without it the result goes to stdout. The
-command writes indented JSON.
+command writes indented JSON, except with `-hash`, which writes only the
+lowercase hexadecimal SHA-256 of the canonical spec JSON (`golt.CanonicalHash`)
+and a newline, ready for a build or seed step.
+
+| flag | meaning |
+| --- | --- |
+| `-table` | the mapping table to compile |
+| `-compose` | a JSON array of mapping table or chainr fragments to combine; give exactly one of `-table` and `-compose` |
+| `-input` | a document to transform with the table or composed chain instead of writing the spec |
+| `-hash` | write only the canonical spec content hash; cannot be combined with `-input` |
+| `-out` | write the result to this file instead of stdout |
 
 | exit | meaning |
 |---|---|
 | 0 | success (`-h` included) |
-| 1 | the table was rejected, the input could not be decoded, or the transform failed |
+| 1 | the table or fragments were rejected, the input could not be decoded, or the transform failed |
 | 2 | the arguments are wrong, or a file could not be read or written |
 
 ## Checking a table before you ship it
 
 A compiled mapping is traced like any other chain: `golttrace -table` compiles
 the table first, then reports every step, the input leaves no rule claimed and
-the rules the input did not exercise. `-strict` turns a gap into a non-zero
-exit status, which makes a full-coverage fixture a gate. The report format and
-the coverage rules are in [trace.md](trace.md).
+the rules the input did not exercise, plus which entries of each lookup table
+the run used. `-strict` turns a gap into a non-zero exit status, which makes a
+full-coverage fixture a gate. The report format and the coverage rules are in
+[trace.md](trace.md).
 
 ```sh
 go run ./cmd/golttrace -table mapping.json -input in.json -strict
+```
+
+Before running it, `goltlint` checks the table or a compiled spec for unknown
+functions and lookup tables, duplicate dictionary subtrees, colliding
+`ruleSetId`/`version` pairs and specs hidden in escaped JSON strings; see
+[lint.md](lint.md).
+
+```sh
+go run ./cmd/goltlint -table mapping.json
+go run ./cmd/goltmap -table mapping.json -out spec.json && go run ./cmd/goltlint -spec spec.json
 ```
