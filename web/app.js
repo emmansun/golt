@@ -486,6 +486,13 @@
 		return modes.includes(example.mode) ? example.mode : "spec";
 	}
 
+	// Before the mode switch learned to reload examples, switching rules left the
+	// other mode's sample in storage; replace only that exact stale state.
+	function isOtherModeExample(text) {
+		const current = mode();
+		return GOLT_EXAMPLES.some((example) => exampleMode(example) !== current && example.spec === text);
+	}
+
 	function fillExamples() {
 		const current = mode();
 		const previous = els.example.value;
@@ -698,7 +705,7 @@
 		restore();
 		const shared = await restoreFromHash();
 		const available = fillExamples();
-		if (!shared && els.spec.value === "" && available.length > 0) {
+		if (!shared && available.length > 0 && (els.spec.value === "" || isOtherModeExample(els.spec.value))) {
 			loadExample(available[0]);
 		}
 		applyMode();
