@@ -1,0 +1,279 @@
+// Package lint checks chainr specs, mapping tables and JSON documents for
+// mistakes that are hard to see by reading the JSON: unchanged operation or
+// function names, lookup tables and templates that are referenced but never
+// defined, copies of the same rule subtree, rule set versions that collide, and
+// specs hidden inside escaped JSON strings.
+//
+// The package is a library first: a build or CI step passes decoded values and
+// gets a Report back. cmd/goltlint is a thin command line wrapper around it.
+// It knows nothing about a particular project; a string that holds escaped JSON
+// is recognised by its shape (a chainr spec array or a mapping table object),
+// not by the name of the member that holds it.
+package lint
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+
+	"github.com/emmansun/golt"
+	// The mapping package registers the runtime lookup function when it loads,
+	// so importing it here keeps a compiled runtime lookup spec from being
+	// reported as calling an unknown modifier function.
+	_ "github.com/emmansun/golt/mapping"
+)
+
+// Finding and duplicate codes a Report can contain.
+const (
+	CodeInvalidSpec      = "invalid-spec"
+	CodeInvalidTable     = "invalid-table"
+	CodeUnknownOperation = "unknown-operation"
+	CodeNestedChainr     = "nested-chainr"
+	CodeUnknownFunction  = "unknown-function"
+	CodeUndefinedTable   = "undefined-table"
+	CodeDuplicateRuleSet = "duplicate-rule-set"
+	CodeEscapedJSON      = "escaped-json"
+)
+
+// Severity values a Finding carries.
+const (
+	SeverityError   = "error"
+	SeverityWarning = "warning"
+)
+
+// Kinds of duplicate a Report can list.
+const (
+	// DuplicateExact means the canonical JSON of the subtrees is identical.
+	DuplicateExact = "exact"
+	// DuplicateTemplate means only string literal values differ between the
+	// subtrees; member names, member order, array shape and other literals are
+	// the same.
+	DuplicateTemplate = "template"
+	// DuplicateStructure means the subtrees have the same shape, member names
+	// and member order, but scalar literals differ (including strings, which
+	// template duplicates already cover).
+	DuplicateStructure = "structure"
+)
+
+// Defaults used when Options leaves a limit unset.
+const (
+	DefaultMinDuplicateBytes = 256
+	DefaultTopSizes          = 10
+)
+
+// Spec is one chainr spec to check. Name is what findings and duplicates use to
+// identify its source; it is usually a file path.
+type Spec struct {
+	Name  string
+	Value any
+}
+
+// Table is one mapping table to check.
+type Table struct {
+	Name  string
+	Value any
+}
+
+// Document is any JSON document to scan. A document is not validated as a spec
+// or a table, but its subtree duplicates, rule set identities and escaped JSON
+// strings are checked.
+type Document struct {
+	Name  string
+	Value any
+}
+
+// Options tunes a check. The zero value uses the standard registry, the default
+// duplicate size threshold and the default size ranking limit.
+type Options struct {
+	// MinDuplicateBytes is the smallest canonical subtree, in bytes, that takes
+	// part in duplicate detection. Zero or less uses DefaultMinDuplicateBytes.
+	MinDuplicateBytes int
+	// Registry decides which operation names are known. A nil registry means
+	// golt.StandardRegistry().
+	Registry *golt.Registry
+	// Intentional lists duplicate hashes that are deliberately kept. A hash is
+	// the Duplicate.Hash of a reported group; the group is still reported, with
+	// Intentional set, and does not fail a command line run.
+	Intentional []string
+	// TopSizes is how many entries Largest holds. Zero or less uses
+	// DefaultTopSizes.
+	TopSizes int
+}
+
+// Location names a point inside one input.
+type Location struct {
+	Source string `json:"source,omitempty"`
+	Path   string `json:"path"`
+}
+
+// String renders a location as source:path, or just the path without a source.
+func (l Location) String() string {
+	if l.Source == "" {
+		return l.Path
+	}
+	return l.Source + ":" + l.Path
+}
+
+// Finding is one diagnostic.
+type Finding struct {
+	Code     string     `json:"code"`
+	Severity string     `json:"severity"`
+	Message  string     `json:"message"`
+	Source   string     `json:"source,omitempty"`
+	Path     string     `json:"path,omitempty"`
+	Related  []Location `json:"related,omitempty"`
+}
+
+// Duplicate is one group of equivalent subtrees.
+type Duplicate struct {
+	Kind        string     `json:"kind"`
+	Hash        string     `json:"hash"`
+	Size        int        `json:"size"`
+	Paths       []Location `json:"paths"`
+	Intentional bool       `json:"intentional"`
+}
+
+// SizeEntry is one subtree in the size ranking. Bytes is the canonical JSON
+// length of the subtree.
+type SizeEntry struct {
+	Source string `json:"source,omitempty"`
+	Path   string `json:"path"`
+	Bytes  int    `json:"bytes"`
+}
+
+// Report is the result of a check. The slices are never nil, so encoding a
+// report to JSON writes empty arrays rather than null.
+type Report struct {
+	Findings   []Finding   `json:"findings"`
+	Duplicates []Duplicate `json:"duplicates"`
+	Largest    []SizeEntry `json:"largest"`
+}
+
+// HasErrors reports whether the report holds an error finding or a duplicate
+// that was not marked intentional.
+func (r Report) HasErrors() bool {
+	for _, finding := range r.Findings {
+		if finding.Severity == SeverityError {
+			return true
+		}
+	}
+	for _, duplicate := range r.Duplicates {
+		if !duplicate.Intentional {
+			return true
+		}
+	}
+	return false
+}
+
+// Check inspects the given specs, tables and documents in order and returns one
+// combined report.
+func Check(specs []Spec, tables []Table, documents []Document, opts Options) Report {
+	l := newLinter(opts)
+	for _, spec := range specs {
+		l.lintSpec(spec)
+	}
+	for _, table := range tables {
+		l.lintTable(table)
+	}
+	for _, document := range documents {
+		l.scan(document.Name, document.Value, "$", nil, false, 0)
+	}
+	l.finish()
+	return l.report
+}
+
+// CheckSpec checks one chainr spec.
+func CheckSpec(spec Spec, opts Options) Report {
+	return Check([]Spec{spec}, nil, nil, opts)
+}
+
+// CheckTable checks one mapping table.
+func CheckTable(table Table, opts Options) Report {
+	return Check(nil, []Table{table}, nil, opts)
+}
+
+// CheckDocument scans one JSON document.
+func CheckDocument(document Document, opts Options) Report {
+	return Check(nil, nil, []Document{document}, opts)
+}
+
+// locationKey identifies a location across sources, for the ancestor filter
+// that drops descendants of an exact duplicate subtree.
+type locationKey struct {
+	Source string
+	Path   string
+}
+
+type linter struct {
+	report            Report
+	minDuplicateBytes int
+	topSizes          int
+	registryOps       map[string]bool
+	intentionalHashes map[string]bool
+	nodes             []nodeInfo
+	order             int
+	ruleSets          map[string][]Location
+}
+
+func newLinter(opts Options) *linter {
+	registry := opts.Registry
+	if registry == nil {
+		registry = golt.StandardRegistry()
+	}
+	ops := make(map[string]bool)
+	for _, op := range registry.Ops() {
+		ops[op] = true
+	}
+	minDuplicateBytes := opts.MinDuplicateBytes
+	if minDuplicateBytes <= 0 {
+		minDuplicateBytes = DefaultMinDuplicateBytes
+	}
+	topSizes := opts.TopSizes
+	if topSizes <= 0 {
+		topSizes = DefaultTopSizes
+	}
+	intentionalHashes := make(map[string]bool, len(opts.Intentional))
+	for _, hash := range opts.Intentional {
+		intentionalHashes[hash] = true
+	}
+	return &linter{
+		report: Report{
+			Findings:   []Finding{},
+			Duplicates: []Duplicate{},
+			Largest:    []SizeEntry{},
+		},
+		minDuplicateBytes: minDuplicateBytes,
+		topSizes:          topSizes,
+		registryOps:       ops,
+		intentionalHashes: intentionalHashes,
+		ruleSets:          make(map[string][]Location),
+	}
+}
+
+func (l *linter) addFinding(finding Finding) {
+	l.report.Findings = append(l.report.Findings, finding)
+}
+
+func hashBytes(encoded []byte) string {
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
+func describeValue(value any) string {
+	switch value.(type) {
+	case nil:
+		return "null"
+	case *golt.Object:
+		return "an object"
+	case *golt.Array:
+		return "an array"
+	case string:
+		return "a string"
+	case bool:
+		return "a boolean"
+	case json.Number:
+		return "a number"
+	}
+	return fmt.Sprintf("%T", value)
+}

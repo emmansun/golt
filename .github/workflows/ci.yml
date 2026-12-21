@@ -50,7 +50,7 @@ jobs:
         run: go test -run '^$' -fuzz '^FuzzSpecAndDocument$' -fuzztime 30s .
 
       - name: Build commands
-        run: go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace
+        run: go build ./cmd/goltdiff ./cmd/goltlint ./cmd/goltmap ./cmd/golttrace
 
       # The project skill is mirrored into each directory agents look in,
       # because not every agent reads the cross-tool .agents/skills path yet.
