@@ -1,16 +1,25 @@
 # golt
 
 [![CI](https://github.com/emmansun/golt/actions/workflows/ci.yml/badge.svg)](https://github.com/emmansun/golt/actions/workflows/ci.yml)
+[![Latest tag](https://img.shields.io/github/v/tag/emmansun/golt?sort=semver&label=latest%20tag)](https://github.com/emmansun/golt/tags)
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 `golt` is a Go implementation of [JOLT](https://github.com/bazaarvoice/jolt) — spec-driven
 JSON-to-JSON transformation, where the transformation rules are themselves a JSON document.
-It targets drop-in compatibility with
-[JOLT Community Edition](https://github.com/jolt-community/jolt-community), so an existing
-JOLT chainr spec can be executed from Go without hand-converting it. On top of that it
-provides a compact **mapping table** format for the common cases and command-line tools for
-compiling, reviewing and tracing rules.
+golt works with two rule formats:
+
+- **chainr spec** — JOLT's own format: an array of operations. Existing JOLT chainr specs
+  run through golt without hand-conversion, targeting drop-in compatibility with
+  [JOLT Community Edition](https://github.com/jolt-community/jolt-community).
+- **mapping table** — a compact JSON table of source-to-target rules, functions, lookups,
+  defaults and drops, compiled to a chainr spec. Ordinary rules use stock operations; lookup
+  rules call golt's registered `_golt_lookup` function by default, or expand into pure stock
+  shift rules with `"mode": "stock"`. It is easier to write and review for most everyday
+  transformations.
+
+The library, the `goltmap` / `golttrace` / `goltlint` commands and the browser playground all
+work with both formats.
 
 Try it in the browser: **[playground](https://emmansun.github.io/golt/)** — the same library
 compiled to WebAssembly, so the spec and the document never leave the page. Switch the rules
@@ -23,26 +32,40 @@ and which input leaves no rule claimed, or show the spec a table compiles to.
 
 ## TL;DR
 
-golt has two audiences:
-
-1. **Authoring a mapping table or chainr spec** — start with the bundled AI skill inside a
-   clone, or write the table by hand and check it with the command-line tools. See
-   [Authoring a mapping table or spec](#authoring-a-mapping-table-or-spec).
-2. **Running a spec or mapping table** — call the Go library from a service, or run
-   `goltmap` / `golttrace` from a shell. See
-   [Running a spec or mapping table](#running-a-spec-or-mapping-table).
-
-Capability status and implementation history are kept in [docs/status.md](docs/status.md);
-per-release changes are in [docs/release-notes/](docs/release-notes/).
+- **New to golt?** Install the CLI tools once and add the single-file
+  [bundled agent skill](#shortest-path-let-an-agent-write-it) to your project — no clone —
+  to go from natural language to a linted, traced table, or try the
+  [playground](https://emmansun.github.io/golt/) with no install.
+- **Writing a table by hand** — install the CLI tools and follow
+  [Shortest path: write and check a table by hand](#shortest-path-write-and-check-a-table-by-hand).
+- **Running an existing spec or table** — call the Go library from a service or use
+  `goltmap` / `golttrace` from a shell; see
+  [Running a spec or mapping table](#running-a-spec-or-mapping-table).
+- **Reviewing or changing a table** — explain, graph, rule-level diff, fixture impact and
+  witnesses are grouped in [Reviewing and changing a table](#reviewing-and-changing-a-table).
 
 ## Authoring a mapping table or spec
 
-Most real transformations are a handful of copies, conversions, lookups and defaults, which a
-**mapping table** expresses far more compactly than a raw JOLT spec. A hand-written
-**chainr spec** remains the source of truth when a table cannot express the transform, such
-as `cardinality`, `sort`, indexed or transpose shift paths, or multi-step logic.
+Start with a mapping table when copies, functions, lookups and defaults cover the job;
+templates keep repeated groups short. Write a chainr spec by hand when a table cannot
+express the transform — `cardinality`, `sort`, indexed or transpose shift paths, or
+multi-step logic. Both forms support lint and trace; mapping tables additionally offer explain,
+diff, witnesses and graph.
 
-### Use the bundled agent skill
+### Install the CLI tools once
+
+Both authoring paths use the same three commands. With Go 1.26 or later:
+
+```sh
+go install github.com/emmansun/golt/cmd/goltmap@latest
+go install github.com/emmansun/golt/cmd/goltlint@latest
+go install github.com/emmansun/golt/cmd/golttrace@latest
+```
+
+Inside a golt checkout, `go run ./cmd/goltmap`, `go run ./cmd/goltlint` and
+`go run ./cmd/golttrace` work without installing them.
+
+### Shortest path: let an agent write it
 
 The repository ships a `golt` skill that teaches an AI coding agent the mapping table
 syntax, the compiler's refusals, the safe edit protocol and the lint/trace/coverage loop.
@@ -50,38 +73,28 @@ The canonical file is `.agents/skills/golt/SKILL.md`; it is copied to the paths 
 at `.claude/skills/golt/SKILL.md`, `.github/skills/golt/SKILL.md` and
 `.qoder/skills/golt/SKILL.md`, and [AGENTS.md](AGENTS.md) points to the same skill.
 
-The intended setup for the skill as written is a clone of this repository:
+Using the skill does not require cloning golt. Put `SKILL.md` in your project or user agent
+skills directory — for example `.agents/skills/golt/SKILL.md` (or the matching `.claude/`,
+`.github/`, `.qoder/` path your agent reads). Downloading the one file is enough:
 
 ```sh
-git clone https://github.com/emmansun/golt.git
-cd golt
+mkdir -p .agents/skills/golt
+curl -fsSL https://raw.githubusercontent.com/emmansun/golt/main/.agents/skills/golt/SKILL.md \
+  -o .agents/skills/golt/SKILL.md
 ```
 
-Open the checkout in a coding agent that reads project instructions or skills (Claude Code,
-Codex, Copilot, Qoder and similar), or tell the agent to read `AGENTS.md` /
-`.agents/skills/golt/SKILL.md`. Then ask for what you need in natural language, for example
-"write a mapping table that renames `order.id` to `orderId` and drops `order.secret`", or
-"change the currency default and show the rule-level diff". The agent compiles and validates
-the table, runs lint, trace and coverage checks, and follows
-[docs/editing.md](docs/editing.md) when changing an existing table. The skill assumes a
-checkout: its commands use `go run ./cmd/...` and its references point at `docs/` in this
-repository. Authoring with an agent therefore needs Go 1.26 or later for those commands.
+Open your project in a coding agent that reads project instructions or skills (Claude Code,
+Codex, Copilot, Qoder and similar), or tell the agent to read the `SKILL.md` path. Then ask
+for what you need in natural language, for example "write a mapping table that renames
+`order.id` to `orderId` and drops `order.secret`", or "change the currency default and show
+the rule-level diff". The agent compiles and validates the table, runs lint, trace and
+coverage checks, and uses the edit protocol from `docs/editing.md` when changing an existing
+table. The skill calls the installed `goltmap`, `goltlint` and `golttrace` commands and
+links the reference docs on GitHub, so it works outside this repository. Clone this
+repository only if you want the full local documentation, to contribute, or to work without
+installing the tools.
 
-To use the skill from another project, copy `.agents/skills/golt/SKILL.md` into that
-project's agent skill directory and install the command-line tools below so the skill can
-call `goltmap`, `goltlint` and `golttrace` directly; copy the referenced docs alongside it
-or point the agent at this repository for the details.
-
-### Write and check a table by hand
-
-Install the command-line tools (inside a checkout, use `go run ./cmd/goltmap` instead of
-`goltmap`):
-
-```sh
-go install github.com/emmansun/golt/cmd/goltmap@latest
-go install github.com/emmansun/golt/cmd/goltlint@latest
-go install github.com/emmansun/golt/cmd/golttrace@latest
-```
+### Shortest path: write and check a table by hand
 
 Write `mapping.json`:
 
@@ -102,31 +115,13 @@ Write `mapping.json`:
 Then compile, transform and check it:
 
 ```sh
-goltmap -table mapping.json -explain -text               # rules, lookups, templates and generated spec rules
-goltmap -table mapping.json -graph mermaid               # rule relation graph (also json or dot)
 goltmap -table mapping.json                              # compiled chainr spec
+goltmap -table mapping.json -input input.json            # transform one document
 goltlint -table mapping.json                             # static checks and suggestions
 golttrace -table mapping.json -input input.json -strict  # trace and coverage
-goltmap -table mapping.json -input input.json            # transform one document
 ```
 
-When changing an existing table, keep the table as the source of truth and use the review
-flags:
-
-```sh
-goltmap -before old.json -after mapping.json -text
-goltmap -before old.json -after mapping.json -fixtures fixtures/ -text  # fixture impact
-goltmap -table mapping.json -witness -fixtures fixtures/ -text         # inputs for uncovered targets
-```
-
-`-before`/`-after` compares business rules, lookups and templates after template expansion
-and reports option, template and generated-spec changes separately. `-fixtures` replays
-fixtures through both tables and marks each `changed`, `candidate` or `unaffected`.
-`-witness` proposes a traced input for each rule or lookup entry the fixtures missed and
-lists unreachable targets as gaps. See [docs/editing.md](docs/editing.md) for the full edit
-protocol, [docs/mapping.md](docs/mapping.md) for table syntax, lookup modes, templates,
-explain/diff/witness/graph and every compiler refusal, [docs/lint.md](docs/lint.md) for lint
-findings and suggestions, and [docs/trace.md](docs/trace.md) for trace and coverage.
+### Lookup modes: runtime vs stock
 
 By default a lookup rule compiles to a call to `_golt_lookup`, a modifier function the
 `mapping` package registers in the golt process, so its compiled spec runs through golt and
@@ -135,8 +130,35 @@ literal shift rules, making the compiled spec portable stock JOLT at the cost of
 the limits listed in [docs/mapping.md](docs/mapping.md#lookup-modes); `"dedupe": true`
 shares one dictionary per group of scalar lookup rules in stock mode.
 
-To try rules without installing anything, use the
-[playground](https://emmansun.github.io/golt/) in mapping table mode.
+## Reviewing and changing a table
+
+When a table exists or starts to grow, use the read-only views before editing and the change
+checks after editing. All of them derive from the same compiler validation as `Compile`, so
+a refused table has no views either.
+
+```sh
+goltmap -table mapping.json -explain -text               # rules, lookups, templates and generated spec rules
+goltmap -table mapping.json -graph mermaid               # rule relation graph (also json or dot)
+goltmap -before old.json -after mapping.json -text       # rule-level diff
+goltmap -before old.json -after mapping.json -fixtures fixtures/ -text  # fixture impact
+goltmap -table mapping.json -witness -fixtures fixtures/ -text         # inputs for uncovered targets
+```
+
+- `-explain -text` projects the table into business rules, lookup entries, templates and
+  generated spec rules without running input.
+- `-graph` exports input paths, rules, lookups, templates and output paths with typed
+  `reads`, `writes`, `lookup`, `reverseOf`, `expands` and `fills` edges.
+- `-before`/`-after` compares business rules, lookups and templates after template
+  expansion and reports option, template and generated-spec changes separately.
+- `-fixtures` replays fixtures through both tables and marks each `changed`, `candidate`
+  or `unaffected`.
+- `-witness` proposes a traced input for each rule or lookup entry the fixtures missed and
+  lists unreachable targets as gaps.
+
+Optional top-level `title`, `description` and `intent` strings document a table for readers;
+compilation ignores them, and they never change the spec, hash or diff. The full edit
+protocol is in [docs/editing.md](docs/editing.md); [docs/mapping.md](docs/mapping.md)
+documents table syntax, lookup modes, templates, metadata, compiler refusals and each view.
 
 ## Running a spec or mapping table
 
@@ -188,15 +210,17 @@ out, err := chain.Transform(document, nil)
 `mapping.Compose` joins mapping tables and chainr fragments into one chain and returns its
 spec and compiled chain; `goltmap -compose` does the same from JSON.
 
-A compiled `Transform` holds its spec read only, so several goroutines may call `Transform`
-on one chain at the same time, each with a document of its own. The document is what cannot
-be shared: `default`, `modify`, `remove` and `cardinality` edit the container they are
-handed, while `shift` and `sort` build a new output, so pass a copy if you need the input
-afterwards. Documents are `*golt.Object` / `*golt.Array` rather than `map[string]any` /
-`[]any` because JOLT keeps object member order and grows arrays in place; number literals
-stay `json.Number`. `golt.RegisterFunction` lets a `modify-*` spec call a custom function,
-and a custom operation is compiled from a `Registry` of your own. The `utils` package
-carries the `JoltUtils` helpers (`Navigate`, `Store`, `Remove`, `CompactJson`, ...).
+The built-in operations compile to read-only transforms, so one chain may serve several
+goroutines at the same time, each with a document of its own. A custom `Transform`
+registered by the caller may keep state of its own and must guarantee its own concurrent
+safety. The document is what cannot be shared: `default`, `modify`, `remove` and
+`cardinality` edit the container they are handed, while `shift` and `sort` build a new
+output, so pass a copy if you need the input afterwards. Documents are `*golt.Object` /
+`*golt.Array` rather than `map[string]any` / `[]any` because JOLT keeps object member order
+and grows arrays in place; number literals stay `json.Number`. `golt.RegisterFunction`
+lets a `modify-*` spec call a custom function, and a custom operation is compiled from a
+`Registry` of your own. The `utils` package carries the `JoltUtils` helpers (`Navigate`,
+`Store`, `Remove`, `CompactJson`, ...).
 
 `chain.Trace(document, nil)` runs the same chain on copies and returns the output, every
 step's changes and writes, the input leaves no rule claimed, the rules the input never
