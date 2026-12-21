@@ -15,8 +15,11 @@
 // values).
 //
 // The table is a JSON object with an optional "lookups" member, an optional
-// "templates" member, an optional "mode" member and a required "rules" member
-// holding a non-empty array of rule objects:
+// "templates" member, an optional "mode" member, optional "title",
+// "description" and "intent" string metadata, and a required "rules" member
+// holding a non-empty array of rule objects. The metadata strings are carried
+// for readers only: compilation ignores them, they never enter the generated
+// spec, and they are not a configuration language.
 //
 //	{"lookups": {
 //	  "country": {"entries": {"US": "United States", "FR": "France"}}
@@ -135,6 +138,12 @@ type mappingRule struct {
 
 	defaultValue any
 
+	// template and with record the expand rule a template-produced rule came
+	// from, so a rule list or diff can name its role without re-reading the
+	// table's "templates" member. Both are empty for a rule written directly.
+	template string
+	with     map[string]string
+
 	// needsCheck is true for a function rule whose target is created by the
 	// shift step (from shorthand, or any source argument): the modify step must
 	// only descend into and write levels that already exist, so a missing
@@ -157,13 +166,25 @@ const (
 
 // mappingTable is a parsed table: its rules and the lookup tables they share.
 // dedupe asks stock mode to compile lookup rules that share a table and policy
-// through one dictionary instead of one expanded dictionary per rule.
+// through one dictionary instead of one expanded dictionary per rule. The
+// metadata strings are validated and kept for explanation only; they do not
+// affect compilation.
 type mappingTable struct {
-	mode    string
-	dedupe  bool
-	rules   []mappingRule
-	lookups map[string]*lookupTable
-	order   []string
+	mode          string
+	dedupe        bool
+	metadata      tableMetadata
+	rules         []mappingRule
+	lookups       map[string]*lookupTable
+	order         []string
+	templates     map[string]*mappingTemplate
+	templateOrder []string
+}
+
+// tableMetadata holds the optional reader-facing strings of a table.
+type tableMetadata struct {
+	title       string
+	description string
+	intent      string
 }
 
 // parseTable reads the top-level table object, its lookup tables and its rules.
@@ -172,8 +193,12 @@ func parseTable(table any) (*mappingTable, error) {
 	if !ok {
 		return nil, fmt.Errorf("mapping table must be a JSON object with a \"rules\" array, got %s", describeValue(table))
 	}
-	if err := checkKeys(object, "rules", "lookups", "mode", "dedupe", "templates"); err != nil {
+	if err := checkKeys(object, "rules", "lookups", "mode", "dedupe", "templates", "title", "description", "intent"); err != nil {
 		return nil, fmt.Errorf("mapping table: %v", err)
+	}
+	metadata, err := parseTableMetadata(object)
+	if err != nil {
+		return nil, err
 	}
 	mode := modeRuntime
 	if rawMode, present := object.Get("mode"); present {
@@ -249,12 +274,16 @@ func parseTable(table any) (*mappingTable, error) {
 			if err != nil {
 				return nil, err
 			}
-			usedTemplates[rawExpand.(string)] = true
+			templateName := rawExpand.(string)
+			usedTemplates[templateName] = true
+			with := templateArguments(object)
 			for _, expandedObject := range expanded {
 				rule, err := parseRule(len(rules), expandedObject, lookups)
 				if err != nil {
 					return nil, err
 				}
+				rule.template = templateName
+				rule.with = with
 				if err := accept(rule); err != nil {
 					return nil, err
 				}
@@ -279,7 +308,64 @@ func parseTable(table any) (*mappingTable, error) {
 			return nil, fmt.Errorf("lookup %q is not used by any rule or reverseOf", name)
 		}
 	}
-	return &mappingTable{mode: mode, dedupe: dedupe, rules: rules, lookups: lookups, order: order}, nil
+	return &mappingTable{
+		mode:          mode,
+		dedupe:        dedupe,
+		metadata:      metadata,
+		rules:         rules,
+		lookups:       lookups,
+		order:         order,
+		templates:     templates,
+		templateOrder: templateOrder,
+	}, nil
+}
+
+// parseTableMetadata validates the optional top-level metadata strings. They
+// are deliberately a fixed set of plain strings: metadata documents a table
+// for humans and must not grow into another way to configure behavior.
+func parseTableMetadata(object *doc.Object) (tableMetadata, error) {
+	var metadata tableMetadata
+	fields := []struct {
+		key    string
+		target *string
+	}{
+		{"title", &metadata.title},
+		{"description", &metadata.description},
+		{"intent", &metadata.intent},
+	}
+	for _, field := range fields {
+		raw, present := object.Get(field.key)
+		if !present {
+			continue
+		}
+		text, ok := raw.(string)
+		if !ok {
+			return tableMetadata{}, fmt.Errorf("mapping table %q must be a string, got %s", field.key, describeValue(raw))
+		}
+		*field.target = text
+	}
+	return metadata, nil
+}
+
+// templateArguments reads the validated "with" object of an expand rule as
+// the string arguments the template received.
+func templateArguments(object *doc.Object) map[string]string {
+	rawWith, present := object.Get("with")
+	if !present {
+		return nil
+	}
+	withObject, ok := rawWith.(*doc.Object)
+	if !ok {
+		return nil
+	}
+	args := make(map[string]string, withObject.Len())
+	for _, key := range withObject.Keys() {
+		rawValue, _ := withObject.Get(key)
+		if text, ok := rawValue.(string); ok {
+			args[key] = text
+		}
+	}
+	return args
 }
 
 // validateStockLookupRule rejects a lookup the compile-time expansion cannot
