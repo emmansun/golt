@@ -482,14 +482,25 @@
 
 	// — examples —
 
+	function exampleMode(example) {
+		return modes.includes(example.mode) ? example.mode : "spec";
+	}
+
 	function fillExamples() {
+		const current = mode();
+		const previous = els.example.value;
+		els.example.textContent = "";
+
 		const placeholder = document.createElement("option");
 		placeholder.value = "";
 		placeholder.textContent = "— pick one —";
 		els.example.append(placeholder);
 
+		const available = [];
 		const groups = new Map();
 		GOLT_EXAMPLES.forEach((example, index) => {
+			if (exampleMode(example) !== current) return;
+			available.push(index);
 			if (!groups.has(example.group)) {
 				const group = document.createElement("optgroup");
 				group.label = example.group;
@@ -501,14 +512,18 @@
 			option.textContent = example.name;
 			groups.get(example.group).append(option);
 		});
+		const previousIndex = Number(previous);
+		els.example.value = previous !== "" && available.includes(previousIndex) ? previous : "";
+		return available;
 	}
 
 	function loadExample(index) {
 		const example = GOLT_EXAMPLES[index];
 		if (!example) return;
-		els.example.value = String(index);
-		els.mode.value = modes.includes(example.mode) ? example.mode : "spec";
+		els.mode.value = exampleMode(example);
 		applyMode();
+		fillExamples();
+		els.example.value = String(index);
 		els.spec.value = example.spec;
 		els.input.value = example.input;
 		setNote(els.specNote, example.note);
@@ -637,6 +652,11 @@
 	function wire() {
 		els.mode.addEventListener("change", () => {
 			applyMode();
+			const available = fillExamples();
+			if (available.length > 0) {
+				loadExample(available[0]);
+				return;
+			}
 			save();
 			validate();
 			runNow();
@@ -674,13 +694,12 @@
 	}
 
 	async function start() {
-		fillExamples();
 		wire();
 		restore();
 		const shared = await restoreFromHash();
-		if (!shared && els.spec.value === "" && GOLT_EXAMPLES.length > 0) {
-			els.example.value = "0";
-			loadExample(0);
+		const available = fillExamples();
+		if (!shared && els.spec.value === "" && available.length > 0) {
+			loadExample(available[0]);
 		}
 		applyMode();
 		try {
