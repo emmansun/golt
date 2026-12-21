@@ -42,6 +42,13 @@ const (
 	SeverityWarning = "warning"
 )
 
+// Kinds of Suggestion a Finding can carry.
+const (
+	// SuggestionReplace proposes replacing the value at the suggestion's path
+	// with Value, for example a misspelled name with the nearest known one.
+	SuggestionReplace = "replace"
+)
+
 // Kinds of duplicate a Report can list.
 const (
 	// DuplicateExact means the canonical JSON of the subtrees is identical.
@@ -115,14 +122,24 @@ func (l Location) String() string {
 	return l.Source + ":" + l.Path
 }
 
+// Suggestion is one proposed edit for a Finding. It is advice only: lint never
+// applies it, and a finding that has no safe guess carries no suggestion.
+type Suggestion struct {
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+	Path    string `json:"path,omitempty"`
+	Value   any    `json:"value,omitempty"`
+}
+
 // Finding is one diagnostic.
 type Finding struct {
-	Code     string     `json:"code"`
-	Severity string     `json:"severity"`
-	Message  string     `json:"message"`
-	Source   string     `json:"source,omitempty"`
-	Path     string     `json:"path,omitempty"`
-	Related  []Location `json:"related,omitempty"`
+	Code        string       `json:"code"`
+	Severity    string       `json:"severity"`
+	Message     string       `json:"message"`
+	Source      string       `json:"source,omitempty"`
+	Path        string       `json:"path,omitempty"`
+	Related     []Location   `json:"related,omitempty"`
+	Suggestions []Suggestion `json:"suggestions,omitempty"`
 }
 
 // Duplicate is one group of equivalent subtrees.
@@ -210,6 +227,7 @@ type linter struct {
 	minDuplicateBytes int
 	topSizes          int
 	registryOps       map[string]bool
+	registryOpNames   []string
 	intentionalHashes map[string]bool
 	nodes             []nodeInfo
 	order             int
@@ -221,8 +239,9 @@ func newLinter(opts Options) *linter {
 	if registry == nil {
 		registry = golt.StandardRegistry()
 	}
-	ops := make(map[string]bool)
-	for _, op := range registry.Ops() {
+	names := registry.Ops()
+	ops := make(map[string]bool, len(names))
+	for _, op := range names {
 		ops[op] = true
 	}
 	minDuplicateBytes := opts.MinDuplicateBytes
@@ -246,6 +265,7 @@ func newLinter(opts Options) *linter {
 		minDuplicateBytes: minDuplicateBytes,
 		topSizes:          topSizes,
 		registryOps:       ops,
+		registryOpNames:   names,
 		intentionalHashes: intentionalHashes,
 		ruleSets:          make(map[string][]Location),
 	}

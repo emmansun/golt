@@ -1,6 +1,9 @@
 package modifier
 
-import "sync"
+import (
+	"sort"
+	"sync"
+)
 
 // Function is a function a caller supplies for specs to call after "=". It
 // returns the value to write, or false for "no value", which hands the key to
@@ -59,6 +62,23 @@ func lookupFunction(name string) function {
 		return fn
 	}
 	return stockFunctions[name]
+}
+
+// FunctionNames lists every function name a spec may call, sorted, for
+// diagnostics that want to suggest a near miss. It is a snapshot; registration
+// may continue after the call.
+func FunctionNames() []string {
+	suppliedMu.RLock()
+	names := make([]string, 0, len(stockFunctions)+len(supplied))
+	for name := range stockFunctions {
+		names = append(names, name)
+	}
+	for name := range supplied {
+		names = append(names, name)
+	}
+	suppliedMu.RUnlock()
+	sort.Strings(names)
+	return names
 }
 
 // HasFunction reports whether name is a function a spec may call: a stock

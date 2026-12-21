@@ -94,6 +94,34 @@ func TestFindingsAndDuplicatesExitOne(t *testing.T) {
 	}
 }
 
+// TestReportIncludesSuggestions: a misspelled operation with a near known name
+// carries a replace suggestion in the JSON report, and the input file is left
+// untouched because lint never applies a suggestion.
+func TestReportIncludesSuggestions(t *testing.T) {
+	dir := t.TempDir()
+	const specText = `[{"operation": "shif", "spec": {"a": "b"}}]`
+	spec := writeFile(t, dir, "spec.json", specText)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-spec", spec}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit is %d, want 1", code)
+	}
+	report := decodeReport(t, stdout.Bytes())
+	if len(report.Findings) != 1 || len(report.Findings[0].Suggestions) != 1 {
+		t.Fatalf("findings are %+v, want one with one suggestion", report.Findings)
+	}
+	suggestion := report.Findings[0].Suggestions[0]
+	if suggestion.Kind != lint.SuggestionReplace || suggestion.Path != "$[0].operation" || suggestion.Value != "shift" {
+		t.Errorf("suggestion is %+v, want a replace of $[0].operation with shift", suggestion)
+	}
+	raw, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatalf("reading the spec back: %v", err)
+	}
+	if string(raw) != specText {
+		t.Errorf("spec file changed to %q; lint must not apply suggestions", raw)
+	}
+}
+
 // TestWarningsDoNotFail: a warning about escaped JSON does not make the command
 // exit 1 when the decoded spec is otherwise clean.
 func TestWarningsDoNotFail(t *testing.T) {

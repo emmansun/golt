@@ -72,6 +72,40 @@ containing braces is not reported as an undefined table or unknown function.
 Escaped JSON is followed up to 16 levels deep so a string inside a decoded
 string cannot loop.
 
+### Suggestions
+
+A finding may carry `Suggestions`, a list of proposed edits. They are advice
+only: lint never applies them, and the input value is not modified. The JSON
+field is omitted when a finding has no suggestion.
+
+```json
+{"code": "unknown-operation", "severity": "error", "message": "unknown operation \"shif\"",
+ "path": "$[0].operation",
+ "suggestions": [{"kind": "replace", "message": "replace \"shif\" with \"shift\"",
+                  "path": "$[0].operation", "value": "shift"}]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `Kind` | `replace`: set the value at `Path` to `Value` (currently the only kind) |
+| `Path` | the same location as the finding's `Path` |
+| `Value` | the proposed replacement value |
+| `Message` | a one-line description of the edit |
+
+`unknown-operation`, `unknown-function` and `undefined-table` suggest the
+nearest known name: an operation from the registry, a modifier function, or a
+lookup table defined in the same `lookups` object. Matching ignores case, uses
+Levenshtein distance counted in runes, and allows at most one edit for names of
+three characters or fewer, two for up to eight, and three for longer names. A
+tie breaks on the lexicographically smaller name, so the suggestion does not
+depend on map order. When nothing is that close there is no suggestion rather
+than a wild guess.
+
+`escaped-json` proposes replacing the string with the decoded JSON value, which
+is the edit the warning describes; the value is carried as nested JSON, not as a
+string. A suggestion only rewrites a value; findings that need a decision, such
+as `nested-chainr`, `duplicate-rule-set` and duplicate subtrees, carry none.
+
 ## Duplicates and size
 
 Every object and array subtree in every input is encoded in canonical JSON —

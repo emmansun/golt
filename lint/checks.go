@@ -99,12 +99,14 @@ func (l *linter) lintChainrSpec(spec *golt.Array, source, prefix string) {
 			continue
 		}
 		if !l.registryOps[operation] {
+			operationPath := appendMember(stepPath, "operation")
 			l.addFinding(Finding{
-				Code:     CodeUnknownOperation,
-				Severity: SeverityError,
-				Message:  fmt.Sprintf("unknown operation %q", operation),
-				Source:   source,
-				Path:     appendMember(stepPath, "operation"),
+				Code:        CodeUnknownOperation,
+				Severity:    SeverityError,
+				Message:     fmt.Sprintf("unknown operation %q", operation),
+				Source:      source,
+				Path:        operationPath,
+				Suggestions: replaceSuggestion(operationPath, operation, l.registryOpNames),
 			})
 		}
 		if operation == golt.ChainrOp {
@@ -161,11 +163,12 @@ func (l *linter) lintModifySpec(value any, source, path string) {
 		name := expressionFunctionName(typed)
 		if name != "" && !modifier.HasFunction(name) {
 			l.addFinding(Finding{
-				Code:     CodeUnknownFunction,
-				Severity: SeverityError,
-				Message:  fmt.Sprintf("unknown modifier function %q", name),
-				Source:   source,
-				Path:     path,
+				Code:        CodeUnknownFunction,
+				Severity:    SeverityError,
+				Message:     fmt.Sprintf("unknown modifier function %q", name),
+				Source:      source,
+				Path:        path,
+				Suggestions: replaceSuggestion(path, name, modifier.FunctionNames()),
 			})
 		}
 	}
@@ -200,11 +203,13 @@ func (l *linter) lintMappingTable(source string, value any, prefix string) {
 		return
 	}
 	lookupNames := make(map[string]bool)
+	var lookupList []string
 	if rawLookups, present := object.Get("lookups"); present {
 		if lookups, ok := rawLookups.(*golt.Object); ok {
 			for _, name := range lookups.Keys() {
 				lookupNames[name] = true
 			}
+			lookupList = sortedNames(lookupNames)
 			lookupsPath := appendMember(prefix, "lookups")
 			for _, name := range lookups.Keys() {
 				rawDefinition, _ := lookups.Get(name)
@@ -220,12 +225,14 @@ func (l *linter) lintMappingTable(source string, value any, prefix string) {
 				if !ok || lookupNames[referenced] {
 					continue
 				}
+				reversePath := appendMember(appendMember(lookupsPath, name), "reverseOf")
 				l.addFinding(Finding{
-					Code:     CodeUndefinedTable,
-					Severity: SeverityError,
-					Message:  fmt.Sprintf("reverseOf names undefined lookup table %q", referenced),
-					Source:   source,
-					Path:     appendMember(appendMember(lookupsPath, name), "reverseOf"),
+					Code:        CodeUndefinedTable,
+					Severity:    SeverityError,
+					Message:     fmt.Sprintf("reverseOf names undefined lookup table %q", referenced),
+					Source:      source,
+					Path:        reversePath,
+					Suggestions: replaceSuggestion(reversePath, referenced, lookupList),
 				})
 			}
 		}
@@ -234,7 +241,7 @@ func (l *linter) lintMappingTable(source string, value any, prefix string) {
 	if rawRules, present := object.Get("rules"); present {
 		if rules, ok := rawRules.(*golt.Array); ok {
 			for index, item := range rules.Items() {
-				l.lintMappingRule(source, appendIndex(rulesPath, index), item, lookupNames, false)
+				l.lintMappingRule(source, appendIndex(rulesPath, index), item, lookupNames, lookupList, false)
 			}
 		}
 	}
@@ -257,14 +264,14 @@ func (l *linter) lintMappingTable(source string, value any, prefix string) {
 				}
 				rulesPath := appendMember(appendMember(templatesPath, name), "rules")
 				for index, item := range rules.Items() {
-					l.lintMappingRule(source, appendIndex(rulesPath, index), item, lookupNames, true)
+					l.lintMappingRule(source, appendIndex(rulesPath, index), item, lookupNames, lookupList, true)
 				}
 			}
 		}
 	}
 }
 
-func (l *linter) lintMappingRule(source, rulePath string, item any, lookupNames map[string]bool, template bool) {
+func (l *linter) lintMappingRule(source, rulePath string, item any, lookupNames map[string]bool, lookupList []string, template bool) {
 	object, ok := item.(*golt.Object)
 	if !ok {
 		return
@@ -272,12 +279,14 @@ func (l *linter) lintMappingRule(source, rulePath string, item any, lookupNames 
 	if rawLookup, present := object.Get("lookup"); present {
 		if name, ok := rawLookup.(string); ok && !(template && strings.ContainsAny(name, "{}")) {
 			if !lookupNames[name] {
+				lookupPath := appendMember(rulePath, "lookup")
 				l.addFinding(Finding{
-					Code:     CodeUndefinedTable,
-					Severity: SeverityError,
-					Message:  fmt.Sprintf("undefined lookup table %q", name),
-					Source:   source,
-					Path:     appendMember(rulePath, "lookup"),
+					Code:        CodeUndefinedTable,
+					Severity:    SeverityError,
+					Message:     fmt.Sprintf("undefined lookup table %q", name),
+					Source:      source,
+					Path:        lookupPath,
+					Suggestions: replaceSuggestion(lookupPath, name, lookupList),
 				})
 			}
 		}
@@ -285,12 +294,14 @@ func (l *linter) lintMappingRule(source, rulePath string, item any, lookupNames 
 	if rawFn, present := object.Get("fn"); present {
 		if name, ok := rawFn.(string); ok && name != "" && !(template && strings.ContainsAny(name, "{}")) {
 			if !modifier.HasFunction(name) {
+				fnPath := appendMember(rulePath, "fn")
 				l.addFinding(Finding{
-					Code:     CodeUnknownFunction,
-					Severity: SeverityError,
-					Message:  fmt.Sprintf("unknown modifier function %q", name),
-					Source:   source,
-					Path:     appendMember(rulePath, "fn"),
+					Code:        CodeUnknownFunction,
+					Severity:    SeverityError,
+					Message:     fmt.Sprintf("unknown modifier function %q", name),
+					Source:      source,
+					Path:        fnPath,
+					Suggestions: replaceSuggestion(fnPath, name, modifier.FunctionNames()),
 				})
 			}
 		}
@@ -465,6 +476,12 @@ func (l *linter) checkEscapedJSON(source, text, path string, ancestors []string,
 		Message:  fmt.Sprintf("string holds escaped JSON that looks like a %s; store it as nested JSON so lint and diff can inspect it", shape),
 		Source:   source,
 		Path:     path,
+		Suggestions: []Suggestion{{
+			Kind:    SuggestionReplace,
+			Message: "replace the escaped JSON string with the decoded JSON value",
+			Path:    path,
+			Value:   decoded,
+		}},
 	})
 	if kind == "spec" {
 		l.lintChainrSpec(decoded.(*golt.Array), source, path)

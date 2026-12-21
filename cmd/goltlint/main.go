@@ -6,6 +6,8 @@
 //
 // The JSON report goes to stdout unless -out names a file. A short summary goes
 // to stderr, so the report can be piped somewhere without it in the way.
+// Findings may carry replace suggestions in the report; the command never edits
+// an input file.
 //
 // Exit status is 0 when the report has no error finding and no non-intentional
 // duplicate, 1 when it does or an input is not valid JSON, and 2 when the
