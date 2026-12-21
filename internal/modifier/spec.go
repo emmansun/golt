@@ -272,7 +272,7 @@ func (l *leaf) applyElement(input optional, thisLevel *pathelement.MatchedElemen
 // integer leaves the key to the literal that follows it.
 func (l *leaf) firstAvailable(input optional, walked *pathelement.WalkedPath, context *doc.Object) optional {
 	for _, expression := range l.evaluators {
-		value := expression.evaluate(input, walked, context)
+		value := expression.evaluate(input, walked, context, l.ruleIndex)
 		if value.present && writeable(value.value, walked) {
 			return value
 		}

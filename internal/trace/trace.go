@@ -52,6 +52,7 @@ type Recorder struct {
 	writes     []Write
 	unresolved []Unresolved
 	matched    []string
+	callHook   func(rule int, name string, args []any, result any, present bool)
 }
 
 // NewRecorder returns a recorder for a spec whose rules are named by rules, in
@@ -104,6 +105,26 @@ func (r *Recorder) UnresolvedWrite(rule int, from string) {
 		name = r.stats[rule].Rule
 	}
 	r.unresolved = append(r.unresolved, Unresolved{Rule: name, From: from})
+}
+
+// SetCallHook installs a callback for modifier function calls. The hook gets
+// the rule index of the leaf making the call, the function name, the evaluated
+// arguments, and the result and whether a result was present. A hook belongs to
+// one traced run; a compiled spec never holds one.
+func (r *Recorder) SetCallHook(hook func(rule int, name string, args []any, result any, present bool)) {
+	if r == nil {
+		return
+	}
+	r.callHook = hook
+}
+
+// Call reports one modifier function call. It does nothing when no hook is
+// installed, so an ordinary traced run paid no cost for provenance.
+func (r *Recorder) Call(rule int, name string, args []any, result any, present bool) {
+	if r == nil || r.callHook == nil {
+		return
+	}
+	r.callHook(rule, name, args, result, present)
 }
 
 // Rules returns a copy of every rule's statistics.

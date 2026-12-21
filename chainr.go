@@ -106,7 +106,8 @@ func (r *Registry) knows(op string) bool {
 
 // Chainr is a compiled chain: the steps of a chainr spec, in order.
 type Chainr struct {
-	steps []chainStep
+	steps      []chainStep
+	provenance *Provenance
 }
 
 // Transform runs every step, each receiving what the previous one produced.

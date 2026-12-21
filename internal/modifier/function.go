@@ -189,37 +189,46 @@ type evaluator struct {
 	// fn is nil when the entry is an argument rather than a function call. It is
 	// also nil for a function name the registry does not know, which the
 	// reference implementation quietly treats as "return the first argument".
-	fn   function
+	fn function
+	// name is the function name the spec spelled, kept even when fn is nil so a
+	// trace can report the call and lint can report the unknown name.
+	name string
 	args []argument
 }
 
 // evaluate is FunctionEvaluator.evaluate. Every failure is "no value": a
 // function that cannot work with what it was given writes nothing.
-func (e evaluator) evaluate(input optional, walked *pathelement.WalkedPath, context *doc.Object) optional {
+func (e evaluator) evaluate(input optional, walked *pathelement.WalkedPath, context *doc.Object, rule int) optional {
 	if e.fn == nil {
 		if len(e.args) == 0 {
 			return absent()
 		}
 		return e.args[0].evaluate(walked, context)
 	}
+	var args []any
 	switch len(e.args) {
 	case 0:
 		if input.present {
-			return e.fn([]any{input.value})
+			args = []any{input.value}
 		}
-		return e.fn(nil)
 	case 1:
 		value := e.args[0].evaluate(walked, context)
 		if value.present {
-			return e.fn([]any{value.value})
+			args = []any{value.value}
 		}
-		return e.fn(nil)
+	default:
+		args = make([]any, len(e.args))
+		for index, arg := range e.args {
+			args[index] = arg.evaluate(walked, context).value
+		}
 	}
-	values := make([]any, len(e.args))
-	for index, arg := range e.args {
-		values[index] = arg.evaluate(walked, context).value
+	result := e.fn(args)
+	if e.name != "" {
+		if recorder := walked.Recorder(); recorder != nil {
+			recorder.Call(rule, e.name, args, result.value, result.present)
+		}
 	}
-	return e.fn(values)
+	return result
 }
 
 // argKind is where an argument takes its value from.
@@ -277,13 +286,14 @@ func newEvaluator(rhs string) (evaluator, error) {
 	}
 	// "=abs" calls the function with the value being modified.
 	if !strings.Contains(rhs, "(") && !strings.HasSuffix(rhs, ")") {
-		return evaluator{fn: lookupFunction(rhs[1:])}, nil
+		name := rhs[1:]
+		return evaluator{fn: lookupFunction(name), name: name}, nil
 	}
 	parts, err := parseFunctionArgs(rhs[1:])
 	if err != nil {
 		return evaluator{}, err
 	}
-	node := evaluator{fn: lookupFunction(parts[0])}
+	node := evaluator{fn: lookupFunction(parts[0]), name: parts[0]}
 	for _, text := range parts[1:] {
 		arg, err := newArgument(text, true)
 		if err != nil {
