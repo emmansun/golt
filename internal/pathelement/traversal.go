@@ -83,11 +83,19 @@ func (t *Traversal) LastTransposer() (Transposer, bool) {
 // A path that cannot be resolved is not written at all: the reference
 // implementation abandons it, because writing it would mean inventing a key.
 func (t *Traversal) Write(data any, out *doc.Object, walked *WalkedPath) {
+	t.WriteKeys(data, out, walked)
+}
+
+// WriteKeys stores data at the path and returns the keys the path resolved to,
+// or false when it could not be resolved and nothing was written. A recorder
+// uses the keys to name the place written.
+func (t *Traversal) WriteKeys(data any, out *doc.Object, walked *WalkedPath) ([]string, bool) {
 	keys, ok := t.evaluate(walked)
 	if !ok {
-		return
+		return nil, false
 	}
 	t.path.Set(out, keys, data)
+	return keys, true
 }
 
 // Read follows the path from tree, resolved against walked.

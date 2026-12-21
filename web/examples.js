@@ -251,5 +251,51 @@ window.GOLT_EXAMPLES = [
   "customer": { "name": "acme" },
   "order": { "amount": 42 }
 }`
+	},
+	{
+		group: "mapping",
+		mode: "mapping",
+		name: "Compile a mapping table",
+		note: "A mapping table names source and target paths with optional functions, defaults and drops. It compiles to an ordinary chainr spec of stock operations: switch the output pane to Compiled spec to see it, or to Trace to see which input no rule claimed.",
+		spec: `{
+  "rules": [
+    {"from": "order.id", "to": "orderId"},
+    {"from": "items[].sku", "to": "lines[].code"},
+    {"to": "lines[].quantity", "fn": "toInteger", "from": "items[].qty"},
+    {"to": "lines[].label", "fn": "concat", "args": [
+      {"from": "items[].sku"}, {"value": "-"}, {"from": "items[].unit"}
+    ]},
+    {"to": "currency", "default": "USD"},
+    {"from": "order.secret", "drop": true}
+  ]
+}`,
+		input: `{
+  "order": {"id": "A1", "secret": "hidden", "note": "unmapped"},
+  "items": [
+    {"sku": "X", "qty": "2", "unit": "kg"},
+    {"sku": "Y", "qty": "5", "unit": "box"}
+  ]
+}`
+	},
+	{
+		group: "mapping",
+		mode: "mapping",
+		name: "Trace coverage gaps",
+		note: "The Trace view reports the other direction as well: order.reference is a rule the input never exercised, and order.note is input no rule claimed. Both are visible before the table reaches production.",
+		spec: `{
+  "rules": [
+    {"from": "order.id", "to": "orderId"},
+    {"from": "order.reference", "to": "reference"},
+    {"from": "items[].sku", "to": "codes"},
+    {"to": "currency", "default": "USD"}
+  ]
+}`,
+		input: `{
+  "order": {"id": "A1", "note": "extra"},
+  "items": [
+    {"sku": "X"},
+    {"sku": "Y"}
+  ]
+}`
 	}
 ];

@@ -27,7 +27,7 @@ func (r *Registry) Chain(spec any) (*Chainr, error) {
 	if entries.Len() == 0 {
 		return nil, &SpecError{Reason: "JOLT Chainr passed an empty JSON array."}
 	}
-	steps := make([]Transform, 0, entries.Len())
+	steps := make([]chainStep, 0, entries.Len())
 	for index := 0; index < entries.Len(); index++ {
 		entry, _ := entries.At(index)
 		step, err := r.compileEntry(index, entry)
@@ -45,33 +45,40 @@ func (r *Registry) Chain(spec any) (*Chainr, error) {
 // method.
 func Chain(spec any) (*Chainr, error) { return StandardRegistry().Chain(spec) }
 
+// chainStep is one compiled step of a chain: the operation name the spec gave
+// it, which a trace reports, and the transform it compiled to.
+type chainStep struct {
+	operation string
+	transform Transform
+}
+
 // compileEntry turns one entry of a chainr spec into a compiled step.
-func (r *Registry) compileEntry(index int, entry any) (Transform, error) {
+func (r *Registry) compileEntry(index int, entry any) (chainStep, error) {
 	suffix := fmt.Sprintf(" at index:%d.", index)
 	object, ok := entry.(*doc.Object)
 	if !ok {
-		return nil, &SpecError{Reason: "JOLT ChainrEntry expects a JSON map - Malformed spec" + suffix}
+		return chainStep{}, &SpecError{Reason: "JOLT ChainrEntry expects a JSON map - Malformed spec" + suffix}
 	}
 
 	rawOperation, present := object.Get("operation")
 	if !present || rawOperation == nil {
-		return nil, &SpecError{Reason: "JOLT Chainr 'operation' must implement Transform or ContextualTransform" + suffix}
+		return chainStep{}, &SpecError{Reason: "JOLT Chainr 'operation' must implement Transform or ContextualTransform" + suffix}
 	}
 	op, ok := rawOperation.(string)
 	if !ok {
-		return nil, &SpecError{Reason: "JOLT Chainr needs a 'operation' of type String" + suffix}
+		return chainStep{}, &SpecError{Reason: "JOLT Chainr needs a 'operation' of type String" + suffix}
 	}
 	if strings.TrimSpace(op) == "" {
-		return nil, &SpecError{Reason: "JOLT Chainr 'operation' should not be blank" + suffix}
+		return chainStep{}, &SpecError{Reason: "JOLT Chainr 'operation' should not be blank" + suffix}
 	}
 	if op == ChainrOp {
-		return nil, &SpecError{Reason: "Attempt to nest Chainr inside itself" + suffix}
+		return chainStep{}, &SpecError{Reason: "Attempt to nest Chainr inside itself" + suffix}
 	}
 	if !r.knows(op) {
 		// Java fails to load a class here; in golt the operation simply is not
 		// registered. The ErrUnknownOp is kept so that a runner can report the
 		// record as unimplemented rather than as a spec the caller got wrong.
-		return nil, fmt.Errorf("%w: %q%s", ErrUnknownOp, op, suffix)
+		return chainStep{}, fmt.Errorf("%w: %q%s", ErrUnknownOp, op, suffix)
 	}
 
 	// A step needs a spec unless its operation says otherwise, which is how the
@@ -79,9 +86,13 @@ func (r *Registry) compileEntry(index int, entry any) (Transform, error) {
 	// stock operation that does not.
 	opSpec, hasSpec := object.Get("spec")
 	if !hasSpec && r.needsSpec(op) {
-		return nil, &SpecError{Reason: "JOLT Chainr - Transform className:" + op + " requires a spec" + suffix}
+		return chainStep{}, &SpecError{Reason: "JOLT Chainr - Transform className:" + op + " requires a spec" + suffix}
 	}
-	return r.New(op, opSpec)
+	transform, err := r.New(op, opSpec)
+	if err != nil {
+		return chainStep{}, err
+	}
+	return chainStep{operation: op, transform: transform}, nil
 }
 
 // knows reports whether op has a factory. A chain may not step through itself,
@@ -95,7 +106,7 @@ func (r *Registry) knows(op string) bool {
 
 // Chainr is a compiled chain: the steps of a chainr spec, in order.
 type Chainr struct {
-	steps []Transform
+	steps []chainStep
 }
 
 // Transform runs every step, each receiving what the previous one produced.
@@ -114,7 +125,7 @@ func (c *Chainr) TransformRange(start, end int, input any, ctx Context) (any, er
 	}
 	intermediate := input
 	for _, step := range c.steps[start:end] {
-		next, err := step.Transform(intermediate, ctx)
+		next, err := step.transform.Transform(intermediate, ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -138,7 +149,7 @@ func (c *Chainr) HasContextualTransforms() bool {
 func (c *Chainr) ContextualTransforms() []int {
 	indices := make([]int, 0, len(c.steps))
 	for index, step := range c.steps {
-		if _, contextual := step.(Contextual); contextual {
+		if _, contextual := step.transform.(Contextual); contextual {
 			indices = append(indices, index)
 		}
 	}

@@ -1,7 +1,9 @@
 // check-examples.js runs every example the playground ships through the real
 // wasm module, so a broken example fails the deploy instead of greeting a
-// visitor. It is a build step, not a test of the library: the corpus in
-// testdata/ is what holds the transform behaviour.
+// visitor. Mapping-table examples go through goltCompileTable first, then the
+// compiled spec is run and traced like any other. It is a build step, not a
+// test of the library: the corpus in testdata/ is what holds the transform
+// behaviour.
 //
 // Usage: node tools/checkplayground/check-examples.js web/golt.wasm
 const fs = require("fs");
@@ -37,16 +39,37 @@ globalThis.goltReady = () => markReady();
 	let failed = 0;
 	for (const example of examples) {
 		const label = `${example.group} / ${example.name}`;
-		const compiled = JSON.parse(globalThis.goltCompile(example.spec));
-		const reply = JSON.parse(globalThis.goltRun(example.spec, example.input));
-		if (!compiled.ok || !reply.ok) {
+		let spec = example.spec;
+		if (example.mode === "mapping") {
+			const table = JSON.parse(globalThis.goltCompileTable(example.spec));
+			if (!table.ok) {
+				failed++;
+				console.log(`FAIL  ${label}`);
+				console.log(`      ${table.error}`);
+				continue;
+			}
+			spec = table.out;
+		}
+		const compiled = JSON.parse(globalThis.goltCompile(spec));
+		const reply = JSON.parse(globalThis.goltRun(spec, example.input));
+		const traced = JSON.parse(globalThis.goltTrace(spec, example.input));
+		if (!compiled.ok || !reply.ok || !traced.ok) {
 			failed++;
 			console.log(`FAIL  ${label}`);
-			console.log(`      ${compiled.error || reply.error}`);
+			console.log(`      ${compiled.error || reply.error || traced.error}`);
+			continue;
+		}
+		const report = JSON.parse(traced.out);
+		const steps = JSON.parse(spec).length;
+		if (!Array.isArray(report.steps) || report.steps.length !== steps || JSON.stringify(report.output) !== JSON.stringify(JSON.parse(reply.out))) {
+			failed++;
+			console.log(`FAIL  ${label}`);
+			console.log(`      the trace does not agree with the transform (${report.steps ? report.steps.length : "no"} steps in the trace, ${steps} in the spec)`);
 			continue;
 		}
 		console.log(`ok    ${label}`);
 		console.log(`      ${reply.out}`);
+		console.log(`      trace: ${report.steps.length} ${report.steps.length === 1 ? "step" : "steps"}, ${report.coverage.rules.length} ${report.coverage.rules.length === 1 ? "rule" : "rules"}`);
 	}
 	console.log(`\n${examples.length - failed} of ${examples.length} examples run`);
 	process.exit(failed === 0 ? 0 : 1);

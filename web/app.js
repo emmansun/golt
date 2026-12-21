@@ -1,15 +1,18 @@
-// The page talks to the wasm build through three globals and never parses a
-// document on its way in or out: the spec and the input are handed over as the
-// text the user typed, and the result comes back as text. Anything else would
-// discard the two properties this library is about — member order, and the
-// literal a number was written with.
+// The page talks to the wasm build through five globals and never parses a
+// document on its way in or out: the spec, a mapping table and the input are
+// handed over as the text the user typed, and the result comes back as text.
+// Anything else would discard the two properties this library is about — member
+// order, and the literal a number was written with.
 "use strict";
 
 (function () {
 	const els = {
+		mode: document.getElementById("mode"),
 		spec: document.getElementById("spec"),
 		input: document.getElementById("input"),
 		output: document.getElementById("output"),
+		specTitle: document.getElementById("specTitle"),
+		specHint: document.getElementById("specHint"),
 		specNote: document.getElementById("specNote"),
 		inputNote: document.getElementById("inputNote"),
 		outputNote: document.getElementById("outputNote"),
@@ -19,12 +22,16 @@
 		share: document.getElementById("share"),
 		theme: document.getElementById("theme"),
 		view: document.getElementById("view"),
+		tabOutput: document.getElementById("tabOutput"),
+		tabTrace: document.getElementById("tabTrace"),
+		tabSpec: document.getElementById("tabSpec"),
 		version: document.getElementById("version")
 	};
 
-	const keys = { spec: "golt.spec", input: "golt.input", theme: "golt.theme" };
+	const keys = { spec: "golt.spec", input: "golt.input", mode: "golt.mode", theme: "golt.theme" };
 	const themes = ["auto", "light", "dark"];
-	const state = { engine: null, raw: "", view: "tree", gate: 0 };
+	const modes = ["spec", "mapping"];
+	const state = { engine: null, raw: "", spec: "", report: null, view: "tree", tab: "output", gate: 0 };
 
 	// — engine —
 
@@ -59,7 +66,12 @@
 		const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
 		go.run(instance);
 		await ready;
-		state.engine = { compile: globalThis.goltCompile, run: globalThis.goltRun };
+		state.engine = {
+			compile: globalThis.goltCompile,
+			run: globalThis.goltRun,
+			compileTable: globalThis.goltCompileTable,
+			trace: globalThis.goltTrace
+		};
 		els.version.textContent = globalThis.goltVersion || "dev";
 		els.run.disabled = false;
 		const seconds = ((performance.now() - started) / 1000).toFixed(1);
@@ -67,6 +79,22 @@
 	}
 
 	// — calling the engine —
+
+	function mode() {
+		return els.mode.value === "mapping" ? "mapping" : "spec";
+	}
+
+	function applyMode() {
+		const mapping = mode() === "mapping";
+		els.specTitle.textContent = mapping ? "Mapping table" : "Spec";
+		els.specHint.textContent = mapping ? "rules: from / to, fn, args, default, drop" : "a chainr: an array of operations";
+		els.spec.setAttribute("aria-label", mapping ? "mapping table" : "chainr spec");
+		els.tabSpec.hidden = !mapping;
+		if (!mapping && state.tab === "spec") {
+			state.tab = "output";
+		}
+		renderTabs();
+	}
 
 	function parse(text) {
 		try {
@@ -76,25 +104,51 @@
 		}
 	}
 
+	function elapsedSince(started) {
+		return Math.max(1, Math.round(performance.now() - started));
+	}
+
 	function runNow() {
 		if (!state.engine) return;
 		const started = performance.now();
-		const reply = parse(state.engine.run(els.spec.value, els.input.value));
-		const elapsed = Math.max(1, Math.round(performance.now() - started));
+		let specText = els.spec.value;
+		state.raw = "";
+		state.spec = "";
+		state.report = null;
+		if (mode() === "mapping") {
+			const compiled = parse(state.engine.compileTable(specText));
+			if (!compiled.ok) {
+				render();
+				setNote(els.inputNote, "");
+				setNote(els.specNote, compiled.error, "error");
+				setStatus("The table was refused in " + elapsedSince(started) + " ms.", "error");
+				return;
+			}
+			state.spec = compiled.out;
+			specText = compiled.out;
+		}
+		const reply = parse(state.engine.run(specText, els.input.value));
 		if (!reply.ok) {
-			state.raw = "";
 			state.view = "tree";
 			render();
 			setNote(els.inputNote, reply.error, "error");
-			setNote(els.specNote, "");
-			setStatus("The transform was refused in " + elapsed + " ms.", "error");
+			setNote(els.specNote, mode() === "mapping" ? "Table compiles." : "");
+			setStatus("The transform was refused in " + elapsedSince(started) + " ms.", "error");
 			return;
+		}
+		const traced = parse(state.engine.trace(specText, els.input.value));
+		if (traced.ok) {
+			try {
+				state.report = JSON.parse(traced.out);
+			} catch (err) {
+				state.report = null;
+			}
 		}
 		state.raw = reply.out;
 		render();
 		setNote(els.inputNote, "");
-		setNote(els.specNote, "Spec loads.", "ok");
-		setStatus("Transformed in " + elapsed + " ms.", "ok");
+		setNote(els.specNote, mode() === "mapping" ? "Table compiles." : "Spec loads.", "ok");
+		setStatus("Transformed and traced in " + elapsedSince(started) + " ms.", "ok");
 	}
 
 	function validateSoon() {
@@ -104,6 +158,23 @@
 
 	function validate() {
 		if (!state.engine) return;
+		if (mode() === "mapping") {
+			const reply = parse(state.engine.compileTable(els.spec.value));
+			if (!reply.ok) {
+				setNote(els.specNote, reply.error, "error");
+				return;
+			}
+			let count = "";
+			try {
+				const steps = JSON.parse(reply.out);
+				count = " (" + steps.length + (steps.length === 1 ? " step" : " steps") + ")";
+			} catch (err) {
+				// The compiler only ever answers with a JSON array; showing the
+				// note without a count beats hiding a successful compile.
+			}
+			setNote(els.specNote, "Table compiles" + count + ".", "ok");
+			return;
+		}
 		const reply = parse(state.engine.compile(els.spec.value));
 		if (reply.ok) {
 			setNote(els.specNote, "Spec loads.", "ok");
@@ -114,10 +185,30 @@
 
 	// — rendering —
 
-	function render() {
+	function renderTabs() {
+		els.tabOutput.setAttribute("aria-pressed", String(state.tab === "output"));
+		els.tabTrace.setAttribute("aria-pressed", String(state.tab === "trace"));
+		els.tabSpec.setAttribute("aria-pressed", String(state.tab === "spec"));
+		els.view.hidden = state.tab !== "output";
 		els.view.textContent = state.view === "tree" ? "show raw" : "show tree";
+	}
+
+	function render() {
+		renderTabs();
 		els.output.textContent = "";
+		if (state.tab === "trace") {
+			renderTrace();
+			return;
+		}
+		if (state.tab === "spec") {
+			els.outputNote.textContent = "The chainr spec the table compiles to. Copy it into Spec mode to edit it by hand.";
+			const pre = document.createElement("pre");
+			pre.textContent = state.spec;
+			els.output.append(pre);
+			return;
+		}
 		if (!state.raw) {
+			els.outputNote.textContent = "";
 			return;
 		}
 		if (state.view === "raw") {
@@ -136,6 +227,195 @@
 			const pre = document.createElement("pre");
 			pre.textContent = state.raw;
 			els.output.append(pre);
+		}
+	}
+
+	function renderTrace() {
+		const report = state.report;
+		if (!report) {
+			els.outputNote.textContent = "";
+			const pre = document.createElement("pre");
+			pre.textContent = "No trace yet.";
+			els.output.append(pre);
+			return;
+		}
+		els.outputNote.textContent = "Each step's changes, the writes of every rule, and the input leaves no rule claimed.";
+		const wrap = document.createElement("div");
+		wrap.className = "trace";
+
+		let writes = 0;
+		let unresolved = 0;
+		for (const step of report.steps) {
+			writes += (step.writes || []).length;
+			unresolved += (step.unresolved || []).length;
+		}
+		const stats = document.createElement("div");
+		stats.className = "stats";
+		stats.append(
+			chip("stat", report.steps.length + (report.steps.length === 1 ? " step" : " steps")),
+			chip("stat", writes + (writes === 1 ? " write" : " writes")),
+			chip(unresolved > 0 ? "stat warn" : "stat", unresolved + " unresolved")
+		);
+		wrap.append(stats);
+
+		const gaps = document.createElement("div");
+		gaps.className = "gaps";
+		const unmatched = report.coverage.unmatchedInput;
+		if (unmatched === null) {
+			gaps.append(gapLine("unmatched input: not measured — the first step does not report rules.", ""));
+		} else if (unmatched.length === 0) {
+			gaps.append(gapLine("unmatched input: none — every leaf was claimed.", "ok"));
+		} else {
+			gaps.append(gapLine("unmatched input (" + unmatched.length + "):", "warn"));
+			const list = document.createElement("ul");
+			for (const path of unmatched) {
+				const item = document.createElement("li");
+				item.textContent = path;
+				list.append(item);
+			}
+			gaps.append(list);
+		}
+		const unused = report.coverage.rules.filter((rule) => rule.matches === 0);
+		if (unused.length === 0) {
+			gaps.append(gapLine("unused rules: none.", "ok"));
+		} else {
+			gaps.append(gapLine("unused rules (" + unused.length + "):", "warn"));
+			const list = document.createElement("ul");
+			for (const rule of unused) {
+				const item = document.createElement("li");
+				item.textContent = "step " + rule.step + " " + rule.operation + " " + rule.rule;
+				list.append(item);
+			}
+			gaps.append(list);
+		}
+		wrap.append(gaps);
+
+		if (report.coverage.rules.length > 0) {
+			wrap.append(heading("Rules"));
+			const table = document.createElement("table");
+			table.className = "rules";
+			const head = document.createElement("tr");
+			for (const name of ["step", "operation", "rule", "matches", "writes", "unresolved"]) {
+				const cell = document.createElement("th");
+				cell.textContent = name;
+				head.append(cell);
+			}
+			table.append(head);
+			for (const rule of report.coverage.rules) {
+				const row = document.createElement("tr");
+				if (rule.matches === 0) {
+					row.className = "unused";
+				} else if (rule.unresolved > 0) {
+					row.className = "unresolved";
+				}
+				for (const value of [rule.step, rule.operation, rule.rule, rule.matches, rule.writes, rule.unresolved]) {
+					const cell = document.createElement("td");
+					cell.textContent = String(value);
+					row.append(cell);
+				}
+				table.append(row);
+			}
+			wrap.append(table);
+		}
+
+		if (report.steps.length > 0) {
+			wrap.append(heading("Steps"));
+		}
+		report.steps.forEach((step, index) => {
+			const details = document.createElement("details");
+			details.className = "step";
+			details.open = index === 0;
+			const summary = document.createElement("summary");
+			summary.append(chip("count", "step " + step.index), chip("operation", step.operation));
+			summary.append(chip("count", step.changes.length + (step.changes.length === 1 ? " change" : " changes")));
+			const writeCount = (step.writes || []).length;
+			if (writeCount > 0) {
+				summary.append(chip("count", writeCount + (writeCount === 1 ? " write" : " writes")));
+			}
+			if ((step.unresolved || []).length > 0) {
+				summary.append(chip("count warn", step.unresolved.length + " unresolved"));
+			}
+			details.append(summary);
+
+			const body = document.createElement("div");
+			body.className = "body";
+			for (const change of step.changes) {
+				const line = document.createElement("div");
+				line.className = "line";
+				line.append(chip("path", change.path), chip("kind " + change.kind, change.kind));
+				const delta = document.createElement("span");
+				delta.className = "delta";
+				if (change.kind === "added") {
+					delta.textContent = "+ " + compact(change.after);
+				} else if (change.kind === "removed") {
+					delta.textContent = "− " + compact(change.before);
+				} else {
+					delta.textContent = compact(change.before) + " → " + compact(change.after);
+				}
+				line.append(delta);
+				body.append(line);
+			}
+			if (writeCount > 0) {
+				body.append(subheading("writes"));
+				for (const write of step.writes) {
+					const line = document.createElement("div");
+					line.className = "line";
+					line.append(chip("path", write.rule));
+					const delta = document.createElement("span");
+					delta.className = "delta";
+					delta.textContent = write.from ? write.from + " → " + write.to : "→ " + write.to;
+					line.append(delta);
+					body.append(line);
+				}
+			}
+			if ((step.unresolved || []).length > 0) {
+				body.append(subheading("unresolved"));
+				for (const item of step.unresolved) {
+					const line = document.createElement("div");
+					line.className = "line";
+					line.append(chip("path", item.rule), chip("kind changed", "unresolved"));
+					const delta = document.createElement("span");
+					delta.className = "delta";
+					delta.textContent = item.from + " could not be placed";
+					line.append(delta);
+					body.append(line);
+				}
+			}
+			details.append(body);
+			wrap.append(details);
+		});
+		els.output.append(wrap);
+	}
+
+	function heading(text) {
+		const node = document.createElement("h3");
+		node.textContent = text;
+		return node;
+	}
+
+	function subheading(text) {
+		const node = document.createElement("div");
+		node.className = "subhead";
+		node.textContent = text;
+		return node;
+	}
+
+	function gapLine(text, tone) {
+		const node = document.createElement("p");
+		node.className = "gap";
+		if (tone) {
+			node.dataset.tone = tone;
+		}
+		node.textContent = text;
+		return node;
+	}
+
+	function compact(value) {
+		try {
+			const text = JSON.stringify(value);
+			return text === undefined ? "null" : text;
+		} catch (err) {
+			return String(value);
 		}
 	}
 
@@ -227,6 +507,8 @@
 		const example = GOLT_EXAMPLES[index];
 		if (!example) return;
 		els.example.value = String(index);
+		els.mode.value = modes.includes(example.mode) ? example.mode : "spec";
+		applyMode();
 		els.spec.value = example.spec;
 		els.input.value = example.input;
 		setNote(els.specNote, example.note);
@@ -276,11 +558,11 @@
 	}
 
 	async function share() {
-		const payload = JSON.stringify({ s: els.spec.value, i: els.input.value });
+		const payload = JSON.stringify({ s: els.spec.value, i: els.input.value, m: mode() });
 		history.replaceState(null, "", "#p=" + (await pack(payload)));
 		try {
 			await navigator.clipboard.writeText(location.href);
-			setStatus("Link copied. It carries the spec and the input, and nothing else.", "ok");
+			setStatus("Link copied. It carries the rules, the input and the mode, and nothing else.", "ok");
 		} catch (err) {
 			setStatus("The link is in the address bar; copy it from there.", "ok");
 		}
@@ -293,6 +575,7 @@
 			const payload = JSON.parse(await unpack(match[1]));
 			if (typeof payload.s === "string") els.spec.value = payload.s;
 			if (typeof payload.i === "string") els.input.value = payload.i;
+			if (modes.includes(payload.m)) els.mode.value = payload.m;
 			return true;
 		} catch (err) {
 			setStatus("That share link could not be read, so the last local state was loaded instead.", "error");
@@ -306,6 +589,7 @@
 		try {
 			localStorage.setItem(keys.spec, els.spec.value);
 			localStorage.setItem(keys.input, els.input.value);
+			localStorage.setItem(keys.mode, mode());
 		} catch (err) {
 			// Private mode refuses the write; the page still works.
 		}
@@ -315,6 +599,8 @@
 		try {
 			if (localStorage.getItem(keys.spec) !== null) els.spec.value = localStorage.getItem(keys.spec);
 			if (localStorage.getItem(keys.input) !== null) els.input.value = localStorage.getItem(keys.input);
+			const savedMode = localStorage.getItem(keys.mode);
+			if (modes.includes(savedMode)) els.mode.value = savedMode;
 			const theme = localStorage.getItem(keys.theme);
 			if (themes.includes(theme)) document.documentElement.dataset.theme = theme;
 		} catch (err) {
@@ -343,7 +629,21 @@
 		area.selectionStart = area.selectionEnd = start + 2;
 	}
 
+	function selectTab(tab) {
+		state.tab = tab;
+		render();
+	}
+
 	function wire() {
+		els.mode.addEventListener("change", () => {
+			applyMode();
+			save();
+			validate();
+			runNow();
+		});
+		els.tabOutput.addEventListener("click", () => selectTab("output"));
+		els.tabTrace.addEventListener("click", () => selectTab("trace"));
+		els.tabSpec.addEventListener("click", () => selectTab("spec"));
 		els.example.addEventListener("change", () => {
 			if (els.example.value === "") return;
 			loadExample(Number(els.example.value));
@@ -382,6 +682,7 @@
 			els.example.value = "0";
 			loadExample(0);
 		}
+		applyMode();
 		try {
 			await loadEngine();
 		} catch (err) {

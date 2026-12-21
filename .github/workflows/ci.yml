@@ -49,8 +49,19 @@ jobs:
       - name: Fuzz the spec space
         run: go test -run '^$' -fuzz '^FuzzSpecAndDocument$' -fuzztime 30s .
 
-      - name: Build command
-        run: go build ./cmd/goltdiff
+      - name: Build commands
+        run: go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace
+
+      # The playground ships every example, so every example has to run through
+      # the browser build before it can ship. This is also what keeps the wasm
+      # entry points compiling when the library changes.
+      - name: Build and check the playground module
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/golt.wasm" ./cmd/goltwasm
+          node tools/checkplayground/check-examples.js "$RUNNER_TEMP/golt.wasm"
 
       - name: Run differential corpus
         run: go run ./cmd/goltdiff

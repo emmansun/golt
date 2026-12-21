@@ -16,11 +16,13 @@ import (
 
 	"github.com/emmansun/golt/internal/doc"
 	"github.com/emmansun/golt/internal/pathelement"
+	"github.com/emmansun/golt/internal/trace"
 )
 
 // Transformer is a compiled modify spec.
 type Transformer struct {
-	root *composite
+	root  *composite
+	rules []string
 }
 
 // New compiles a modify spec for mode. The spec has to be a non-empty tree of
@@ -31,11 +33,18 @@ func New(specTree any, mode Mode) (*Transformer, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s expected a spec of Map type, got %s", mode.name(), describe(specTree))
 	}
-	root, err := newComposite(rootKey, object, mode)
+	var rules []string
+	root, err := newComposite(rootKey, object, mode, "", &rules)
 	if err != nil {
 		return nil, err
 	}
-	return &Transformer{root: root}, nil
+	return &Transformer{root: root, rules: rules}, nil
+}
+
+// RulePaths returns the left hand side path of every leaf of the spec, in the
+// order the spec lists them. The paths name the rules a trace reports on.
+func (t *Transformer) RulePaths() []string {
+	return append([]string(nil), t.rules...)
 }
 
 // describe names the kind of value a spec turned out to be, for the error a
@@ -57,6 +66,16 @@ func describe(value any) string {
 // The context is wrapped and anchored the way the reference implementation does
 // it, so that a "^" lookup in a spec resolves against the same tree.
 func (t *Transformer) Transform(input any, context *doc.Object) any {
+	return t.transform(input, context, nil)
+}
+
+// TransformWithRecorder is Transform that also reports the matches and writes
+// of every rule to recorder. A nil recorder makes it Transform.
+func (t *Transformer) TransformWithRecorder(input any, context *doc.Object, recorder *trace.Recorder) any {
+	return t.transform(input, context, recorder)
+}
+
+func (t *Transformer) transform(input any, context *doc.Object, recorder *trace.Recorder) any {
 	wrapper := doc.NewObject()
 	wrapper.Set(rootKey, context)
 
@@ -64,6 +83,7 @@ func (t *Transformer) Transform(input any, context *doc.Object) any {
 	// "&" references inside a function argument count the same levels as they do
 	// in the reference implementation.
 	walked := &pathelement.WalkedPath{}
+	walked.SetRecorder(recorder)
 	walked.Add(input, pathelement.NewMatched(rootKey))
 
 	t.root.apply(rootKey, present(input), walked, wrapper)

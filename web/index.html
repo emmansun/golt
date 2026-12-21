@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Try JOLT transformations in your browser. The engine is golt, a Go implementation, compiled to WebAssembly — the spec and the document never leave the page.">
+<meta name="description" content="Try JOLT transformations, mapping tables and trace coverage in your browser. The engine is golt, a Go implementation, compiled to WebAssembly — the spec and the document never leave the page.">
 <title>golt · JOLT playground</title>
 <link rel="stylesheet" href="./style.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232b6cb0'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' fill='white' text-anchor='middle'%3Eg%3C/text%3E%3C/svg%3E">
@@ -15,6 +15,13 @@
     <span class="sub">JOLT in Go</span>
   </div>
   <div class="controls">
+    <label class="field">
+      <span>Rules</span>
+      <select id="mode" aria-label="Rule format">
+        <option value="spec">Chainr spec</option>
+        <option value="mapping">Mapping table</option>
+      </select>
+    </label>
     <label class="field">
       <span>Example</span>
       <select id="example" aria-label="Load an example"></select>
@@ -30,8 +37,8 @@
 <main class="grid">
   <section class="pane">
     <header>
-      <h2>Spec</h2>
-      <span class="hint">a chainr: an array of operations</span>
+      <h2 id="specTitle">Spec</h2>
+      <span id="specHint" class="hint">a chainr: an array of operations</span>
     </header>
     <textarea id="spec" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="chainr spec"></textarea>
     <p id="specNote" class="note" aria-live="polite"></p>
@@ -49,7 +56,14 @@
   <section class="pane">
     <header>
       <h2>Output</h2>
-      <span class="hint"><button id="view" class="link" type="button">show raw</button></span>
+      <span class="hint">
+        <span class="tabs">
+          <button id="tabOutput" class="tab" type="button" aria-pressed="true">Output</button>
+          <button id="tabTrace" class="tab" type="button" aria-pressed="false">Trace</button>
+          <button id="tabSpec" class="tab" type="button" aria-pressed="false">Compiled spec</button>
+        </span>
+        <button id="view" class="link" type="button">show raw</button>
+      </span>
     </header>
     <div id="output" class="output" aria-live="polite" tabindex="0"></div>
     <p id="outputNote" class="note">Member order is the engine's. Switch to raw for the exact bytes, number literals included.</p>

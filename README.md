@@ -37,7 +37,9 @@ It targets drop-in compatibility with
 JOLT chainr spec can be executed from Go without hand-converting it.
 
 Try it in the browser: **[playground](https://emmansun.github.io/golt/)** — the same library
-compiled to WebAssembly, so the spec and the document never leave the page.
+compiled to WebAssembly, so the spec and the document never leave the page. Switch the rules
+between a chainr spec and a mapping table, open the Trace tab to see what each step changed
+and which input leaves no rule claimed, or show the spec a table compiles to.
 
 > **Unofficial.** golt is not affiliated with, endorsed by, or sponsored by Bazaarvoice, Inc.
 > or the Jolt Community project. The names "JOLT" and "Jolt" are used only to state which
@@ -91,6 +93,8 @@ testability, not by feature count:
 - [x] P12 — Benchmarks: a compiled transform per operation, `Registry.New` on the same specs, and `Decode`, so that an optimisation has a before
 - [x] P13 — The reader's scanner: `doc.Decode` no longer goes through `json.Decoder.Token`, 4.9x to 6.9x, with a fuzz target holding it to `encoding/json`
 - [x] P14 — Capacity hints in the reader and `Clone`, and a writer that appends once instead of marshalling every key: a 64 KiB round trip from 9.3 ms to 1.5 ms
+- [x] P15 — Mapping tables: `mapping` compiles a rule table of `from`/`to`/`fn`/`default`/`drop` entries into a stock chainr spec, with `cmd/goltmap` and [docs/mapping.md](docs/mapping.md)
+- [x] P16 — Trace and coverage: `Chainr.Trace` reports every step's changes and rule statistics, with `cmd/golttrace` and [docs/trace.md](docs/trace.md)
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -173,6 +177,16 @@ third question the same way — whether an entry may omit `spec`, which is `Spec
 side — and `Registry.RegisterNoSpec` now says so for `sort` and for anything else that takes
 none. The two fixtures the reference has for this, `chainr/increments` and `chainr/context`, are
 the cases in `chainr_range_test.go` and `chainr_context_test.go`.
+
+P15 and P16 turn from the reference implementation to the person writing a spec.
+`mapping` compiles a compact table of source-to-target rules, with functions and
+defaults, into a chainr spec built from the stock operations only — so nothing in
+the compatibility contract changes, and the result can be inspected, traced, or
+replaced by a hand written spec. `Chainr.Trace` runs a chain on copies and reports
+what each step changed, where every rule wrote, which input leaves no rule
+claimed and which rules the data never exercised; `docs/trace.md` gives the report
+format and the coverage rules, and `cmd/golttrace -strict` turns either gap into a
+failing exit status.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
@@ -263,6 +277,61 @@ if err != nil {
 }
 ```
 
+### Mapping tables
+
+Writing a JOLT spec by hand is most of the work of using JOLT, and most real
+specs are a handful of copies, conversions and defaults. The `mapping` package
+compiles a declarative table into an ordinary chainr spec of the stock
+operations — adding nothing to the DSL and changing nothing in the contract:
+
+```json
+{"rules": [
+  {"from": "order.id", "to": "orderId"},
+  {"from": "items[].sku", "to": "lines[].code"},
+  {"to": "lines[].quantity", "fn": "toInteger", "from": "items[].qty"},
+  {"to": "currency", "default": "USD"},
+  {"from": "order.secret", "drop": true}
+]}
+```
+
+```go
+chain, err := mapping.ChainJSON(table) // or mapping.CompileJSON for the chainr spec
+if err != nil {
+	return err // names the rule the table got wrong
+}
+out, err := chain.Transform(document, nil)
+```
+
+The table is validated as it is compiled: conflicting paths, a target written
+twice, an unknown function or a malformed path is an error before any document
+arrives. Paths, wildcard alignment, function arguments, defaults and the
+generated chain are described in [docs/mapping.md](docs/mapping.md); `goltmap`
+on the command line prints the spec a table compiles to or transforms a
+document with it.
+
+### Tracing and coverage
+
+A trace runs a chain the way `Transform` does, on copies, and reports what each
+step did — so a spec can be checked against real input without the input being
+rewritten, and every write can be attributed to the rule that made it:
+
+```go
+report, err := chain.Trace(document, nil)
+if err != nil {
+	return err
+}
+// report.Steps: each step's input, output and changes
+// report.Steps[i].Writes: rule, from and to of every write
+// report.Coverage.UnmatchedInput: input leaves no rule claimed
+// report.Coverage.UnusedRules(): rules the input never exercised
+```
+
+Only `shift` and `modify-*` report rules, since those walk a spec tree against
+the document. The report format, the meaning of changes and the coverage rules
+are in [docs/trace.md](docs/trace.md); `golttrace` runs the same report from the
+command line, for a spec or a mapping table, and `-strict` fails on unmatched
+input or unused rules.
+
 ## Performance
 
 Principle 1 puts the differential suite first, so nothing was measured until it was green. What
@@ -306,8 +375,12 @@ moves — in any release, since a difference is a bug rather than a promise.
 - The exported names of the root package — `Decode`, `DecodeReader`, `NewObject`, `NewArray`,
   `Object`, `Array`, `Transform`, `Contextual`, `Context`, `SpecError`, `Factory`, `Registry`,
   `NewRegistry`, `StandardRegistry`, `Chain`, `Chainr`, `ErrUnknownOp`, `ChainrOp`,
-  `RegisterFunction` and `Function` — do not change within `0.x`. One may be added in a minor
+  `RegisterFunction`, `Function`, `Trace`, `StepTrace`, `ChangeKind`, `ChangeAdded`,
+  `ChangeRemoved`, `ChangeChanged`, `Change`, `TraceWrite`, `UnresolvedWrite`, `Coverage` and
+  `RuleCoverage` — do not change within `0.x`. One may be added in a minor
   release; one may be removed or renamed only by raising the minor version.
+- `mapping` carries the same promise for its four entry points: `Compile`,
+  `CompileJSON`, `Chain` and `ChainJSON`.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
 - `utils` carries the same promise, and its names froze with `v0.2.0`: `Navigate`,

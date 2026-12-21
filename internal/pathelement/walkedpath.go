@@ -1,5 +1,10 @@
 package pathelement
 
+import (
+	"github.com/emmansun/golt/internal/doc"
+	"github.com/emmansun/golt/internal/trace"
+)
+
 // MatchedElement is what an element captured when it matched a key.
 //
 // It is mutable for one reason: hashCount. A composite increments the count of
@@ -79,8 +84,17 @@ type PathStep struct {
 
 // WalkedPath is the stack of levels walked so far, used to resolve references.
 type WalkedPath struct {
-	steps []PathStep
+	steps    []PathStep
+	recorder *trace.Recorder
 }
+
+// SetRecorder hands the walk a recorder to report matches and writes to. A
+// recorder belongs to one call, so the compiled spec never holds one; the walk
+// created for a call carries it for as long as that call runs.
+func (w *WalkedPath) SetRecorder(recorder *trace.Recorder) { w.recorder = recorder }
+
+// Recorder returns the recorder of the call, or nil when the call is untraced.
+func (w *WalkedPath) Recorder() *trace.Recorder { return w.recorder }
 
 // Add pushes one level.
 func (w *WalkedPath) Add(treeRef any, matched *MatchedElement) {
@@ -99,6 +113,40 @@ func (w *WalkedPath) Len() int { return len(w.steps) }
 
 // Last returns the level just walked.
 func (w *WalkedPath) Last() (PathStep, bool) { return w.FromEnd(0) }
+
+// At returns the level at index, counting from the bottom of the walk.
+func (w *WalkedPath) At(index int) (PathStep, bool) {
+	if index < 0 || index >= len(w.steps) {
+		return PathStep{}, false
+	}
+	return w.steps[index], true
+}
+
+// DocumentPath renders the document path the walk reached, starting at step
+// start. The first steps are the wrapper and the spec root the operations add
+// before they touch the document, so the path the document sees begins at
+// index 2.
+//
+// A key is joined as an index when the level above it held an array, which is
+// the only way to tell "0" the index apart from "0" the member name.
+func (w *WalkedPath) DocumentPath(start int) string {
+	path := trace.Root
+	for index := start; index < len(w.steps); index++ {
+		step := w.steps[index]
+		if step.Matched == nil {
+			continue
+		}
+		key := step.Matched.Key()
+		if index > 0 {
+			if _, isArray := w.steps[index-1].TreeRef.(*doc.Array); isArray {
+				path = trace.JoinIndexText(path, key)
+				continue
+			}
+		}
+		path = trace.JoinKey(path, key)
+	}
+	return path
+}
 
 // FromEnd returns the level fromEnd levels up, counting the level just walked as
 // zero. That is the numbering the "&" and "$" references use.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/emmansun/golt/internal/doc"
 	"github.com/emmansun/golt/internal/pathelement"
+	"github.com/emmansun/golt/internal/trace"
 )
 
 // rootKey is the member a context lookup starts with, and the key the root of
@@ -167,17 +168,26 @@ func (b *base) checksValue() bool { return b.checkValue }
 type leaf struct {
 	base
 	evaluators []evaluator
+
+	// path names the left hand side of the rule in the spec; ruleIndex is the
+	// rule's slot in the trace table of the transformer.
+	path      string
+	ruleIndex int
 }
 
 // newLeaf compiles the right hand side of one key. A string is an expression, a
 // non-empty array is a list of expressions tried in order, and anything else is
 // written as it stands.
-func newLeaf(rawKey string, rhs any, mode Mode) (*leaf, error) {
+func newLeaf(rawKey string, rhs any, mode Mode, parentPath string, rules *[]string) (*leaf, error) {
 	parsed, err := newBase(rawKey, mode)
 	if err != nil {
 		return nil, err
 	}
-	node := &leaf{base: parsed}
+	path := nodePath(parentPath, rawKey, parsed.element)
+	rules_ := *rules
+	index := len(rules_)
+	*rules = append(rules_, path)
+	node := &leaf{base: parsed, path: path, ruleIndex: index}
 
 	if list, isList := rhs.(*doc.Array); isList && list.Len() > 0 {
 		for _, item := range list.Items() {
@@ -223,6 +233,16 @@ func (l *leaf) apply(inputKey string, input optional, walked *pathelement.Walked
 	return true
 }
 
+// nodePath names a node of the spec by the path of its left hand side. The
+// root node sits at the root of the spec rather than adding a segment of its
+// own.
+func nodePath(parentPath, rawKey string, element pathelement.Matchable) string {
+	if parentPath == "" && rawKey == rootKey {
+		return trace.Root
+	}
+	return trace.JoinSpecPath(parentPath, element.CanonicalForm())
+}
+
 func (l *leaf) applyElement(input optional, thisLevel *pathelement.MatchedElement, walked *pathelement.WalkedPath, context *doc.Object) {
 	parent, found := walked.Last()
 	if !found {
@@ -230,9 +250,18 @@ func (l *leaf) applyElement(input optional, thisLevel *pathelement.MatchedElemen
 	}
 	walked.Add(input.value, thisLevel)
 
+	recorder := walked.Recorder()
+	path := ""
+	if recorder != nil {
+		path = walked.DocumentPath(2)
+		recorder.Match(l.ruleIndex, path)
+	}
+
 	value := l.firstAvailable(input, walked, context)
 	if value.present {
-		setData(parent.TreeRef, thisLevel, value.value, l.mode)
+		if setData(parent.TreeRef, thisLevel, value.value, l.mode) && recorder != nil {
+			recorder.Write(l.ruleIndex, "", path)
+		}
 	}
 
 	walked.RemoveLast()
@@ -271,30 +300,35 @@ func writeable(value any, walked *pathelement.WalkedPath) bool {
 	return !doc.Contains(value, parent.TreeRef)
 }
 
-// setData writes value into parent, the level above the one that matched.
+// setData writes value into parent, the level above the one that matched, and
+// reports whether the write happened. A mode that does not allow the write
+// leaves the document alone, which a trace reports as a match without a write.
 //
 // The reference implementation throws when the parent is neither an object nor
 // an array. A spec that was built through a level always has one, so the case is
 // treated as nothing to write rather than as a failure.
-func setData(parent any, matched *pathelement.MatchedElement, value any, mode Mode) {
+func setData(parent any, matched *pathelement.MatchedElement, value any, mode Mode) bool {
 	switch container := parent.(type) {
 	case *doc.Object:
 		if mode.applicableObject(container, matched.Key()) {
 			container.Set(matched.Key(), value)
+			return true
 		}
 	case *doc.Array:
 		origSize, isIndex := matched.OrigSize()
 		if !isIndex {
-			return
+			return false
 		}
 		index, err := strconv.Atoi(matched.Key())
 		if err != nil {
-			return
+			return false
 		}
 		if mode.applicableArray(container, index, origSize) {
 			container.SetAt(index, value)
+			return true
 		}
 	}
+	return false
 }
 
 // composite is a spec whose right hand side is a map of children.
@@ -318,12 +352,12 @@ type composite struct {
 
 // newComposite compiles one map of the spec, deciding as it goes what shape the
 // input is allowed to have and how the children are applied to it.
-func newComposite(rawKey string, specTree *doc.Object, mode Mode) (*composite, error) {
+func newComposite(rawKey string, specTree *doc.Object, mode Mode, parentPath string, rules *[]string) (*composite, error) {
 	parsed, err := newBase(rawKey, mode)
 	if err != nil {
 		return nil, err
 	}
-	children, err := newChildren(specTree, mode)
+	children, err := newChildren(specTree, mode, nodePath(parentPath, rawKey, parsed.element), rules)
 	if err != nil {
 		return nil, err
 	}
@@ -542,13 +576,13 @@ func determineDataType(confirmedArray, confirmedMap, maxExplicitIndex int) dataT
 
 // newChildren compiles one map of the spec into its children, having split the
 // "|" keys and rejected two keys that mean the same thing.
-func newChildren(specTree *doc.Object, mode Mode) ([]spec, error) {
+func newChildren(specTree *doc.Object, mode Mode, parentPath string, rules *[]string) ([]spec, error) {
 	children := make([]spec, 0, specTree.Len())
 	seen := make(map[string]bool, specTree.Len())
 	for _, rawLhs := range specTree.Keys() {
 		rawRhs, _ := specTree.Get(rawLhs)
 		for _, key := range splitOr(rawLhs) {
-			child, err := newSpec(key, rawRhs, mode)
+			child, err := newSpec(key, rawRhs, mode, parentPath, rules)
 			if err != nil {
 				return nil, err
 			}
@@ -565,11 +599,11 @@ func newChildren(specTree *doc.Object, mode Mode) ([]spec, error) {
 
 // newSpec builds the spec for one key and its right hand side. Only a non-empty
 // map becomes a composite: an empty one is a value to write.
-func newSpec(key string, rhs any, mode Mode) (spec, error) {
+func newSpec(key string, rhs any, mode Mode, parentPath string, rules *[]string) (spec, error) {
 	if specTree, isMap := rhs.(*doc.Object); isMap && specTree.Len() > 0 {
-		return newComposite(key, specTree, mode)
+		return newComposite(key, specTree, mode, parentPath, rules)
 	}
-	return newLeaf(key, rhs, mode)
+	return newLeaf(key, rhs, mode, parentPath, rules)
 }
 
 // splitOr splits the "or" sugar "rating|Rating" into its keys. Trailing empty

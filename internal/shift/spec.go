@@ -18,6 +18,7 @@ import (
 
 	"github.com/emmansun/golt/internal/doc"
 	"github.com/emmansun/golt/internal/pathelement"
+	"github.com/emmansun/golt/internal/trace"
 	"github.com/emmansun/golt/internal/traversr"
 )
 
@@ -37,9 +38,14 @@ type spec interface {
 type leaf struct {
 	element pathelement.Matchable
 	writers []*pathelement.Traversal
+
+	// path names the left hand side of the rule in the spec; ruleIndex is the
+	// rule's slot in the trace table of the transformer.
+	path      string
+	ruleIndex int
 }
 
-func newLeaf(rawKey string, rhs any) (*leaf, error) {
+func newLeaf(rawKey string, rhs any, parentPath string, rules *[]string) (*leaf, error) {
 	element, err := pathelement.ParseMatchable(rawKey)
 	if err != nil {
 		return nil, err
@@ -48,7 +54,21 @@ func newLeaf(rawKey string, rhs any) (*leaf, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &leaf{element: element, writers: writers}, nil
+	path := nodePath(parentPath, rawKey, element)
+	rules_ := *rules
+	index := len(rules_)
+	*rules = append(rules_, path)
+	return &leaf{element: element, writers: writers, path: path, ruleIndex: index}, nil
+}
+
+// nodePath names a node of the spec by the path of its left hand side. The
+// root node sits at the root of the spec rather than adding a segment of its
+// own.
+func nodePath(parentPath, rawKey string, element pathelement.Matchable) string {
+	if parentPath == "" && rawKey == rootKey {
+		return trace.Root
+	}
+	return trace.JoinSpecPath(parentPath, element.CanonicalForm())
 }
 
 func (l *leaf) pathElement() pathelement.Matchable { return l.element }
@@ -89,8 +109,22 @@ func (l *leaf) apply(inputKey string, input any, walked *pathelement.WalkedPath,
 	// Our own level is part of the walk from here on, so that the write paths
 	// can refer to it as &0.
 	walked.Add(input, thisLevel)
-	for _, writer := range l.writers {
-		writer.Write(data, out, walked)
+	recorder := walked.Recorder()
+	if recorder == nil {
+		for _, writer := range l.writers {
+			writer.Write(data, out, walked)
+		}
+	} else {
+		inputPath := walked.DocumentPath(2)
+		recorder.Match(l.ruleIndex, inputPath)
+		for _, writer := range l.writers {
+			keys, ok := writer.WriteKeys(data, out, walked)
+			if !ok {
+				recorder.UnresolvedWrite(l.ruleIndex, inputPath)
+				continue
+			}
+			recorder.Write(l.ruleIndex, inputPath, outputPath(out, keys))
+		}
 	}
 	walked.RemoveLast()
 
@@ -162,7 +196,7 @@ type composite struct {
 	strategy strategy
 }
 
-func newComposite(rawKey string, specTree *doc.Object) (*composite, error) {
+func newComposite(rawKey string, specTree *doc.Object, parentPath string, rules *[]string) (*composite, error) {
 	element, err := pathelement.ParseMatchable(rawKey)
 	if err != nil {
 		return nil, err
@@ -174,7 +208,7 @@ func newComposite(rawKey string, specTree *doc.Object) (*composite, error) {
 		return nil, errors.New("$ Shiftr key, can not have children.")
 	}
 
-	children, err := newChildren(specTree)
+	children, err := newChildren(specTree, nodePath(parentPath, rawKey, element), rules)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +267,7 @@ func (c *composite) apply(inputKey string, input any, walked *pathelement.Walked
 
 // newChildren parses one map of the spec into the specs of its children, having
 // split the "|" keys and rejected two keys that mean the same thing.
-func newChildren(specTree *doc.Object) ([]spec, error) {
+func newChildren(specTree *doc.Object, parentPath string, rules *[]string) ([]spec, error) {
 	if specTree.Len() == 0 {
 		return nil, errors.New("Shift ShiftrSpec format error : ShiftrSpec line with empty {} as value is not valid.")
 	}
@@ -242,7 +276,7 @@ func newChildren(specTree *doc.Object) ([]spec, error) {
 	for _, rawLhs := range specTree.Keys() {
 		rawRhs, _ := specTree.Get(rawLhs)
 		for _, key := range splitOr(rawLhs) {
-			child, err := newSpec(key, rawRhs)
+			child, err := newSpec(key, rawRhs, parentPath, rules)
 			if err != nil {
 				return nil, err
 			}
@@ -258,11 +292,11 @@ func newChildren(specTree *doc.Object) ([]spec, error) {
 }
 
 // newSpec builds the spec for one key and its right hand side.
-func newSpec(key string, rhs any) (spec, error) {
+func newSpec(key string, rhs any, parentPath string, rules *[]string) (spec, error) {
 	if specTree, isMap := rhs.(*doc.Object); isMap {
-		return newComposite(key, specTree)
+		return newComposite(key, specTree, parentPath, rules)
 	}
-	return newLeaf(key, rhs)
+	return newLeaf(key, rhs, parentPath, rules)
 }
 
 // splitOr splits the "or" sugar "rating|Rating" into its keys. Trailing empty

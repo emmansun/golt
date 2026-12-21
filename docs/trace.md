@@ -1,0 +1,245 @@
+# Tracing a chain
+
+`Chainr.Trace` answers the questions a spec author asks while writing rules:
+which rule wrote what, where did the document change, which parts of the input
+no rule claimed, and which rules the input never exercised. It runs a chain the
+way `Transform` does and returns a report instead of only the output.
+
+The chain still runs the same stock operations — a trace observes them, it does
+not change what they do — so the output of a traced run is always the output of
+the same untraced one.
+
+The [playground](https://emmansun.github.io/golt/) shows this report under its
+**Trace** tab for every example, whether the rules are a chainr spec or a
+mapping table.
+
+## API
+
+```go
+report, err := chain.Trace(document, nil)
+if err != nil {
+	return err
+}
+
+fmt.Println(report.Output)                  // what Transform would return
+fmt.Println(report.Coverage.UnusedRules())  // rules that matched nothing
+```
+
+The document passed in is left untouched: the trace runs on a copy, and every
+snapshot in the report is its own copy, so a later step rewriting the working
+document cannot rewrite an earlier snapshot and the caller may still read its
+own input after the call.
+
+A traced run is what tests and debugging are for, not a hot path: each step
+clones its input and output and diffs the two to produce `Changes`, and a
+traced call allocates a recorder. A compiled chain stays read only, so several
+goroutines may trace different documents on one chain.
+
+## Report
+
+```json
+{
+  "input": {
+    "order": {"id": "A1", "secret": "hidden", "note": "keep?"},
+    "items": [{"sku": "X", "qty": "2", "unit": "kg"}]
+  },
+  "output": {
+    "orderId": "A1",
+    "lines": [{"code": "X", "label": "X-kg", "quantity": 2}],
+    "currency": "USD"
+  },
+  "steps": [
+    {
+      "index": 0,
+      "operation": "shift",
+      "input": {"...": "the document the step received"},
+      "output": {"...": "what the step produced"},
+      "changes": [
+        {"path": "$.order", "kind": "removed", "before": {"id": "A1", "secret": "hidden", "note": "keep?"}, "after": null},
+        {"path": "$.items", "kind": "removed", "before": [{"sku": "X", "qty": "2", "unit": "kg"}], "after": null},
+        {"path": "$.orderId", "kind": "added", "before": null, "after": "A1"},
+        {"path": "$.lines", "kind": "added", "before": null, "after": [{"code": "X", "label": "X", "quantity": "2"}]}
+      ],
+      "writes": [
+        {"rule": "$.order.id", "from": "$.order.id", "to": "$.orderId"},
+        {"rule": "$.items.*.sku", "from": "$.items[0].sku", "to": "$.lines[0].code"}
+      ]
+    }
+  ],
+  "coverage": {
+    "unmatchedInput": ["$.order.note"],
+    "rules": [
+      {"step": 0, "operation": "shift", "rule": "$.order.id", "matches": 1, "writes": 1, "unresolved": 0},
+      {"step": 0, "operation": "shift", "rule": "$.order.secret", "matches": 1, "writes": 0, "unresolved": 0}
+    ]
+  }
+}
+```
+
+The example is a [`golttrace -table`](#command-line) run of the mapping table in
+[mapping.md](mapping.md), abbreviated. The shift step also adds the temporary
+`_golt_mapping` member that holds the function arguments, and a later remove
+step deletes it.
+
+| Type | Field | Meaning |
+| --- | --- | --- |
+| `Trace` | `input`, `output` | the document the chain was given, and the one it produced |
+| | `steps` | one `StepTrace` per step, in order |
+| | `coverage` | rule statistics and unclaimed input |
+| `StepTrace` | `index`, `operation` | the 0-based position and the operation name the spec gave the step |
+| | `input`, `output` | snapshots before and after the step |
+| | `changes` | every place the step added, removed or changed a value |
+| | `writes` | writes of the rules, only for steps that report rules (`omitempty`) |
+| | `unresolved` | writes a matched rule attempted but could not place (`omitempty`) |
+| `Change` | `path` | the document path changed |
+| | `kind` | `added`, `removed` or `changed` |
+| | `before`, `after` | the values on each side; `before` is null for an addition, `after` is null for a removal |
+| `TraceWrite` | `rule` | the left hand side path of the rule that wrote |
+| | `from` | the document path a shift rule read; absent for a modify rule |
+| | `to` | the document path written |
+| `UnresolvedWrite` | `rule`, `from` | the rule that matched and the document path it matched |
+| `Coverage` | `unmatchedInput` | input leaves the first step claimed nothing for; `null` when the first step does not report rules |
+| | `rules` | every rule of every traced step, in step order then spec order |
+| `RuleCoverage` | `step`, `operation` | where the rule lives |
+| | `rule` | the left hand side path of the rule in the spec |
+| | `matches`, `writes`, `unresolved` | how often the rule claimed, wrote and failed to place |
+
+`Coverage.UnusedRules()` returns the entries of `Coverage.Rules` with
+`matches == 0`, in the same order. `json.Marshal` of a `*Trace` is what
+`golttrace` writes.
+
+### Paths in a report
+
+A document path starts at `$`. An object member that is a plain identifier
+(letters, digits, `_` or `$`) is joined with a dot, any other key is quoted —
+`$.order["line items"]`, so a key containing a dot cannot be read as two
+levels. An array element is `[0]`, `[1]`, in document order.
+
+A rule path is the left hand side of a spec key in canonical form, written
+from `$`: `$.order.id`, `$.items.*.sku`. A modify key's mode prefix (`+`, `~`,
+`_`) and its `?` suffix are spec syntax, not part of the path, so a rule is
+named `$.lines.*.quantity` whether its key is `quantity` or `quantity?`. In a
+mapping compiled from a table, a source path written `items[].sku` becomes the
+shift rule `$.items.*.sku`; the same table rule may appear once as a shift
+rule and again as a modify rule when the table both places and converts the
+value.
+
+### Changes
+
+A step's `changes` lists the difference between its `input` and `output`
+snapshots:
+
+- An added subtree is reported once, at the member or element that was added;
+  a removed subtree once, at the member or element removed. A changed value is
+  followed down to the scalar that differs.
+- Object members are walked in the `before` document's order, so removals come
+  first; members only in `after` follow, in their own order, as additions.
+  Arrays compare their common prefix element by element: additions past the
+  end come before removals past the end.
+- A container that changed type (for example an object replaced by null) is
+  reported as `changed` at that path.
+- Scalars compare by JSON value, and numbers by their literal text: the
+  modification `"2"` to `2` is a `changed` at the leaf, and so would be `2` to
+  `2.0` — the document model keeps the spelling of a number.
+
+### Writes and unresolved writes
+
+Only the `shift` and `modify-*` operations report rules. They walk a spec tree
+against the document, so a rule can be named. `default`, `remove`,
+`cardinality` and `sort` still appear as steps with snapshots and changes, but
+contribute no `writes` and no `RuleCoverage` entries.
+
+A `shift` write names the source path (`from`) and the output path (`to`); one
+matched rule can write several places, because a single shift leaf may have
+more than one output path — a compiled mapping does this whenever a value is
+both placed and copied to a temporary member. A `modify-*` write has no `from`
+— its source is an expression, not a path — and `to` is where it matched.
+
+Write paths are concrete document paths. A shift rule that appends through `[]`
+reports the index the element landed at (`$.codes[0]`, `$.codes[1]`), just as a
+resolved `[&1]` reports the matched index as a number.
+
+An **unresolved** write is a matched rule whose output path could not be
+resolved, because a path reference such as `&5` named a level that was never
+walked. The rule still counts as matched, the write is abandoned (so `writes`
+does not count it and `unresolved` does), `StepTrace.Unresolved` names it, and
+`changes` usually shows the abandoned path at the container that failed to be
+written (for example the whole output turning null when the shift wrote
+nothing). A rule with unresolved writes is worth fixing: it matched input the
+document never received.
+
+### Coverage
+
+`Coverage.Rules` holds one `RuleCoverage` for every rule of every traced step,
+whether or not it fired. `matches` counts the document levels the rule claimed;
+`writes` counts the places it wrote. The two differ when a rule claims input
+and writes nothing by design: a drop rule (a shift leaf whose right hand side
+is `null`) claims its source and writes nothing, leaving `matches` 1 and
+`writes` 0, and a modify rule that matched where its mode refused the write
+leaves the document as it was. A modify target key ending in `?` whose key is
+absent is not applied at all, so it reports no match.
+
+`Coverage.UnmatchedInput` lists the leaf paths of the **first** step's input
+that no rule claimed:
+
+- A leaf is a scalar, an empty object or an empty array; non-empty containers
+  are walked.
+- A leaf counts as claimed when a path a rule matched is the leaf itself or an
+  ancestor of it (a prefix followed by `.` or `[`), or the whole document `$`.
+  A rule that matched `$.order` therefore covers everything under `$.order`.
+- Only the first step walks the document the chain was given; later steps walk
+  what the previous one produced, so their paths do not name input locations.
+- The field is `nil` when the first step does not report rules (`default`,
+  `remove`, `cardinality`, `sort` or a caller's own transform), and an empty
+  slice when it does and every leaf was claimed. The distinction is why a
+  `json` report writes `null` for "not measured" and `[]` for "measured, all
+  claimed".
+
+`Coverage.UnusedRules()` complements it from the other side: a rule that
+matched nothing is a rule the input never exercised, which on a fixture that is
+supposed to cover a mapping means the mapping names a path the data no longer
+has, or the table has a rule left over. `golttrace -strict` fails on either
+gap.
+
+## Command line
+
+`cmd/golttrace` runs a spec or a mapping table over one document:
+
+```sh
+go run ./cmd/golttrace -spec chainr.json -input in.json          # trace a spec
+go run ./cmd/golttrace -table mapping.json -input in.json        # compile a table first
+go run ./cmd/golttrace -spec chainr.json -input in.json -out report.json
+go run ./cmd/golttrace -spec chainr.json -input in.json -strict
+```
+
+| flag | meaning |
+| --- | --- |
+| `-spec` | a chainr spec to trace |
+| `-table` | a mapping table to compile and trace; give exactly one of `-spec` and `-table` |
+| `-input` | the document to transform (required) |
+| `-out` | write the JSON report to this file instead of stdout |
+| `-strict` | exit 1 when the report has unmatched input or unused rules |
+
+The JSON report goes to stdout, or to `-out`. A human summary always goes to
+stderr, so the report can be piped somewhere without it in the way:
+
+```
+steps: 4, writes: 8, unresolved: 0
+unmatched input (1):
+  $.order.note
+unused rules: none
+```
+
+`unmatched input` reads `none` when the first step reported rules and every
+leaf was claimed, `not reported (the first step does not report rules)` when
+`unmatchedInput` is null, and otherwise lists the paths. `unused rules` reads
+`none` or lists `step <n> <operation> <rule>` per unused rule.
+
+| exit | meaning |
+|---|---|
+| 0 | the run completed (`-h` included); with `-strict`, also no coverage gaps |
+| 1 | the spec or table was rejected, the input could not be decoded, the transform failed, or `-strict` found unmatched input or unused rules |
+| 2 | the arguments are wrong, or a file could not be read or written |
+
+With `-strict` the report is still written before the command exits 1, so a CI
+step can keep the report and fail on it at the same time.

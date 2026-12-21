@@ -60,3 +60,18 @@ func lookupFunction(name string) function {
 	}
 	return stockFunctions[name]
 }
+
+// HasFunction reports whether name is a function a spec may call: a stock
+// function or one a caller registered. It lets a spec compiler reject an
+// unknown name while the spec is built rather than when the first document
+// arrives.
+func HasFunction(name string) bool {
+	suppliedMu.RLock()
+	_, ok := supplied[name]
+	suppliedMu.RUnlock()
+	if ok {
+		return true
+	}
+	_, isStock := stockFunctions[name]
+	return isStock
+}
