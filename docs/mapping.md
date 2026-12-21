@@ -52,6 +52,16 @@ lookup rules are compiled:
 ]}
 ```
 
+A table may also carry up to three optional top-level string members for
+readers: `title`, `description` and `intent`. They document what the table is
+for; they are not part of the transformation and are not a configuration
+language. Compilation ignores them, so they never enter the generated spec or
+its canonical hash, and two tables that differ only in metadata compare equal
+in [Diff](#diffing-two-tables). `mapping.Explain` reports them in its
+`metadata` field and at the top of `Text()`. They are plain strings allowed
+only at the top level of the table; metadata on rules, lookup tables or
+templates is refused like any other unknown field.
+
 Run over this input:
 
 ```json
@@ -410,8 +420,10 @@ is compiled, not on the first document:
   unknown policy, a misplaced `default`, mismatched `[]` counts, or a target
   ending in `[]` is refused too.
 - **table options**: a `mode` that is not `"runtime"` or `"stock"`, a `dedupe`
-  that is not a boolean or appears outside stock mode, and every stock lookup
-  restriction listed under [Lookup modes](#lookup-modes).
+  that is not a boolean or appears outside stock mode, every stock lookup
+  restriction listed under [Lookup modes](#lookup-modes), a `title`,
+  `description` or `intent` that is not a string, and metadata placed on a
+  rule, lookup table or template.
 - **templates**: a `templates` member that is not an object, an invalid template
   name, a definition with extra fields, a `params` array that is not an array of
   unique identifiers, a missing, malformed or empty `rules` array, a template
@@ -660,12 +672,36 @@ go run ./cmd/goltmap -table mapping.json -hash             # lowercase SHA-256 o
 go run ./cmd/goltmap -compose fragments.json              # one chainr spec from fragments
 go run ./cmd/goltmap -compose fragments.json -input in.json
 go run ./cmd/goltmap -compose fragments.json -hash
+go run ./cmd/goltmap -table mapping.json -explain                   # static rule, lookup and template view
+go run ./cmd/goltmap -table mapping.json -explain -text            # readable review listing
+go run ./cmd/goltmap -before old.json -after mapping.json          # rule-level diff as JSON
+go run ./cmd/goltmap -before old.json -after mapping.json -text   # review summary
+go run ./cmd/goltmap -table mapping.json -graph json               # rule relation graph
+go run ./cmd/goltmap -table mapping.json -graph mermaid            # Mermaid flowchart
+go run ./cmd/goltmap -table mapping.json -graph dot                # Graphviz digraph
+go run ./cmd/goltmap -table mapping.json -witness                 # witness inputs for coverage gaps
+go run ./cmd/goltmap -table mapping.json -witness -fixtures fixtures/  # only gaps the fixtures miss
+go run ./cmd/goltmap -before old.json -after mapping.json -fixtures fixtures/  # fixture impact report
 ```
 
 `-out` redirects the JSON result; without it the result goes to stdout. The
 command writes indented JSON, except with `-hash`, which writes only the
 lowercase hexadecimal SHA-256 of the canonical spec JSON (`golt.CanonicalHash`)
-and a newline, ready for a build or seed step.
+and a newline, ready for a build or seed step. With `-before` and `-after` it
+writes the rule-level diff instead of a compiled spec; adding `-fixtures`
+replays those fixtures through both tables and writes the fixture impact
+report instead. `-text` renders either comparison as text, and `-fail-on-diff`
+exits 1 when the tables differ after writing the report. With `-graph` it
+writes the rule relation graph in the named format instead of a compiled spec.
+With `-explain` it writes the static rule, lookup and template view of the
+table. With `-witness` it writes the witness report of the table, optionally
+narrowed by `-fixtures`.
+
+`-fixtures` names either a file or a directory. A file holds a JSON array of
+`{"name", "input"}` objects; fixture names must be non-empty and unique. A
+directory holds one input document per `*.json` file, named after the file
+without the extension, and other files are ignored; an empty directory is an
+error rather than a silent "no fixtures".
 
 | flag | meaning |
 | --- | --- |
@@ -673,13 +709,234 @@ and a newline, ready for a build or seed step.
 | `-compose` | a JSON array of mapping table or chainr fragments to combine; give exactly one of `-table` and `-compose` |
 | `-input` | a document to transform with the table or composed chain instead of writing the spec |
 | `-hash` | write only the canonical spec content hash; cannot be combined with `-input` |
+| `-explain` | write the static rule, lookup and template view of the table; needs `-table` |
+| `-graph` | write the rule relation graph of the table as `json` (the edge list), `mermaid` (a flowchart) or `dot` (a Graphviz digraph); needs `-table` and cannot be combined with `-compose`, `-input`, `-hash`, `-explain`, `-witness`, `-before`/`-after`, `-text`, `-fixtures` or `-fail-on-diff` |
+| `-witness` | write witness inputs for the rules and lookup entries the fixtures did not cover; needs `-table` and cannot be combined with `-input`, `-hash`, `-fail-on-diff`, `-explain`, `-graph` or `-before`/`-after` |
+| `-fixtures` | a fixture file or directory of fixture documents; used with `-witness` or with `-before` and `-after` |
+| `-before`, `-after` | compare two mapping tables at the rule level, or replay fixtures when `-fixtures` is given; cannot be combined with `-table`, `-compose`, `-input`, `-hash`, `-explain`, `-graph` or `-witness` |
+| `-text` | with `-explain`, `-witness` or `-before` and `-after`, write the text summary instead of JSON |
+| `-fail-on-diff` | with `-before` and `-after`, exit 1 when the tables differ, after writing the report |
 | `-out` | write the result to this file instead of stdout |
 
 | exit | meaning |
 |---|---|
 | 0 | success (`-h` included) |
-| 1 | the table or fragments were rejected, the input could not be decoded, or the transform failed |
-| 2 | the arguments are wrong, or a file could not be read or written |
+| 1 | the table or fragments were rejected, the input or a fixture could not be decoded, the transform failed or `-fail-on-diff` saw a difference |
+| 2 | the arguments are wrong, or a file could not be read or written, including a fixture directory with no `*.json` files |
+
+## Explaining a table
+
+`mapping.Explain` and `mapping.ExplainJSON` return a static, read-only view of
+a table: what each business rule means, which lookups and templates it uses,
+and which generated spec rules it compiles to, without running any input. The
+view is derived from the same parse and compile steps as `Compile`, so it never
+accepts a table compilation would refuse, and it never modifies the table.
+
+`TableExplanation` carries:
+
+- `metadata` when the table sets any of `title`, `description` or `intent`;
+  the metadata is documentation only and never changes the compiled spec.
+- `options` (`mode`, `dedupe`) and `chain` (canonical spec hash and the step
+  operations in order).
+- `rules`: one entry per business rule after template expansion. Each carries
+  the rule summary fields, `fillsRule` on a default that fills another rule's
+  target, `defaults` on the producing rule naming those defaults, and
+  `generated` listing the spec rules the business rule became. Repeated lookup
+  entry rules are folded into one `generated` entry with `count` and `entries`
+  so a large lookup does not turn the explanation into the generated spec.
+- `lookups`: each table in declaration order with its entries, `normalize`,
+  `reverseOf` and the business rules that read it.
+- `templates`: each definition in declaration order with its parameters,
+  rules and the expanded rule indexes that used it.
+
+`Text()` renders the same view as a compact listing for reading or review;
+the JSON form is the stable interchange format. Coverage, matched rules and
+lookup entries a document used are runtime facts and belong to `Trace`, not
+here. On the command line use `goltmap -table mapping.json -explain`, with
+`-text` for the readable listing.
+
+```go
+explanation, err := mapping.ExplainJSON(tableJSON)
+if err != nil {
+        return err
+}
+fmt.Print(explanation.Text())
+```
+
+## Diffing two tables
+
+`mapping.Diff` and `mapping.DiffJSON` compare two tables at the business rule
+level. Both tables are validated and compiled exactly as `Compile` does, so a
+diff never accepts a table compilation would refuse. The result (`*TableDiff`)
+reports rule, lookup, template and option changes, and keeps the compiled chain
+difference in `Chain` instead of mixing generated output into the rule list:
+
+- `Rules` lists one entry per changed business rule after template expansion.
+  `status` is `added`, `removed`, `changed` or `moved`; `beforeIndex` and
+  `afterIndex` are the 0-based expanded rule positions used by provenance and
+trace. Unchanged rules are matched by their identity (copy source and target,
+  function target and name, default target, drop source, lookup source, target
+  and table), so an insertion does not renumber every later rule. A rule whose
+  identity changed in place is paired by its stable half (copy source, function
+  or default target, lookup source and target) or by position; `changes` names
+  the differing fields of the before and after snapshots (`from`, `to`, `fn`,
+  `args`, `lookup`, `unknown`, `default`, `template`, `with`).
+- `Lookups` lists added and removed lookup tables and changed definitions
+  (`reverseOf`, `normalize`, entry order) with entry changes. An entry value
+  change is `changed`; a rename is reported only when the old and new tables
+  each have exactly one key holding that value, otherwise the change is a
+  removal plus an addition. A `reverseOf` table is derived, so when both sides
+  are reverse tables only their definitions are compared; the entries are
+  reported once on the source table.
+- `Templates` lists template definition changes by name; changes caused by an
+  expand rule's arguments show up on the expanded `Rules` entries through
+  `template` and `with`.
+- `OptionsChanged` compares `mode` and `dedupe`. `Chain.SpecChanged` compares
+  the canonical spec hashes and lists the step operations on each side;
+  `Chain.GeneratedOnly` is true when the spec hash changed while no rule,
+  lookup or template changed (for example an option change). `Equal` is true
+  only when options, business rules and the compiled spec all match.
+- `Text()` renders a compact review summary; the JSON form is the stable
+  interchange format. Both are deterministic: no timestamps and fixed order.
+
+```go
+diff, err := mapping.DiffJSON(beforeJSON, afterJSON)
+if err != nil {
+        return err
+}
+fmt.Print(diff.Text())
+```
+
+The same comparison is available from the command line with `-before` and
+`-after`; see [editing.md](editing.md) for how it fits into a safe edit loop.
+
+## Replaying fixtures against a change
+
+`mapping.AffectedFixtures` and `mapping.AffectedFixturesJSON` take two tables
+and a list of fixtures, compile both tables exactly as `Diff` does, and trace
+every fixture through both chains. Each fixture gets one status:
+
+- `changed`: the before and after outputs differ. The fixture needs its
+expected output reviewed.
+- `candidate`: the outputs match, but the fixture touched a changed business
+  rule, a changed lookup entry, or a lookup table whose definition changed
+  (`normalize`, `reverseOf` or entry order). The rule or entry may only
+  produce the same output for this input; the match is advisory and meant for
+  review, not a proof of impact.
+- `unaffected`: the outputs match and the fixture touched no changed target.
+
+`matches` names the changed target and the side that exercised it: `rule` with
+its expanded rule index on the before or after side, `lookup` for a table level
+change, and `table-entry` for a specific entry. Changed rules come from `Diff`,
+so moved rules and template effects match the same way as changed fields.
+Lookup entries are compared on each resolved table, so changes to a forward
+table also show up as entry changes on a table derived with `reverseOf` even
+though the diff reports the derived entries on the source table.
+
+```go
+report, err := mapping.AffectedFixturesJSON(beforeJSON, afterJSON, fixtures)
+if err != nil {
+        return err
+}
+fmt.Print(report.Text())
+```
+
+Fixtures are reported in name order and their matches are sorted by kind, side,
+rule index, table and entry. The report carries no timestamps and does not
+modify the tables or fixture inputs. On the command line use `-before` and
+`-after` together with `-fixtures`; `-text` and `-fail-on-diff` work the same
+way as for the rule diff.
+
+## Coverage witnesses
+
+`mapping.Witnesses` and `mapping.WitnessesJSON` look at the business rules and
+lookup entries the supplied fixtures did not exercise and return one minimal
+input document for each gap. The witness is advice for the caller, not a
+fixture file: with no fixtures every reachable rule and lookup entry gets a
+witness.
+
+- A witness for a rule uses the rule's source path, one scalar string for the
+  value and one element for each array wildcard. Function arguments merge into
+  one document along their shared prefixes; a function whose arguments are all
+  constants is reached with `{}`. A lookup rule uses the first reachable entry
+  key as its source value. Default rules are not traced as rules and get no
+  witness.
+- A witness for a lookup entry uses the first rule that reads the table and the
+  entry key as the value. Entry keys are reachable when the table's `normalize`
+  steps leave the key unchanged, because normalization steps are idempotent.
+- Every generated witness is traced through the compiled chain before it is
+  reported. A target whose generated input does not cover it, or a lookup entry
+  whose key is changed by `normalize`, is reported in `gaps` with a reason
+  instead of a witness. A witness therefore never names a target it does not
+  cover.
+- Reports follow rule order, then table order and entry order. `Text()` renders
+the witnesses and gaps as a compact summary; the JSON form is the stable
+interchange format. The table and fixture inputs are not modified.
+
+```go
+report, err := mapping.WitnessesJSON(tableJSON, fixtures)
+if err != nil {
+        return err
+}
+for _, witness := range report.Witnesses {
+        // witness.Kind is "rule" or "table-entry"; witness.Input is the document
+}
+```
+
+On the command line use `goltmap -table mapping.json -witness`; with `-fixtures`
+the report lists only the gaps the fixtures left, and `-text` writes the summary.
+
+## Rule relation graph
+
+`mapping.Graph` and `mapping.GraphJSON` export the relations between a table's
+rules and the paths, lookup tables and templates they touch. The graph is
+derived from the same parse as `mapping.Explain`, validates the table exactly
+as `mapping.Compile` does, and does not modify the table or expand lookup
+entries. A lookup table is one node regardless of its entry count.
+
+Nodes are grouped by kind, each with a stable `id`, `kind`, `label` and the
+value that identifies it (`path`, `rule`, `table` or `template`):
+
+| node kind | id form | meaning |
+| --- | --- | --- |
+| `input` | `input:<path>` | an input path read by at least one rule |
+| `rule` | `rule:<index>` | one business rule after template expansion |
+| `lookup` | `lookup:<name>` | one lookup table, aggregated over its entries |
+| `template` | `template:<name>` | one reusable template definition |
+| `output` | `output:<path>` | a target path written by at least one rule |
+
+Edges are directed `from`/`to` node IDs with a `kind`:
+
+| edge kind | from -> to | meaning |
+| --- | --- | --- |
+| `reads` | input -> rule | a rule source path, including each source argument of a function rule |
+| `writes` | rule -> output | the target of a copy, function, lookup or default rule |
+| `lookup` | rule -> lookup | a lookup rule reading that lookup table |
+| `reverseOf` | lookup -> lookup | a derived lookup table naming its forward table |
+| `expands` | template -> rule | the business rule an `expand` entry produced |
+| `fills` | rule -> rule | a default rule filling the target of the producing rule |
+
+Drop rules read a path and write none. Constant arguments of a function rule
+create no input node. `GraphJSON` returns the graph in JSON, the stable
+interchange form:
+
+```go
+graph, err := mapping.GraphJSON(tableJSON)
+if err != nil {
+        return err
+}
+fmt.Print(graph.Mermaid()) // flowchart LR
+```
+
+`Graph.Mermaid()` renders a `flowchart LR` and `Graph.DOT()` renders a Graphviz
+`digraph`. Both use positional node IDs (`n0`, `n1`, ...) so path characters
+stay in quoted labels; Mermaid labels are escaped with numeric entity codes and
+DOT labels with backslash escapes. Node order is input paths sorted
+lexicographically, rules in rule order, lookup tables and templates in table
+order, then output paths sorted; edges are sorted by their source node, kind
+and target node. JSON, Mermaid and DOT output are deterministic and carry no
+timestamps. On the command line use `goltmap -table mapping.json -graph json`,
+`-graph mermaid` or `-graph dot`; `-out` writes the result to a file.
 
 ## Checking a table before you ship it
 

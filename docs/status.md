@@ -23,7 +23,9 @@ P11 finished the chain: the sublist call, and the two reports about its steps, w
 counterpart because a Go transform has no second interface to implement. `v0.2.2` is the patch
 that narrowed the regex and reflection entries; `v0.3.0` is the minor release that carries P9
 and P10; `v0.4.0` is the minor release that carries P11 and the performance work of P12 to P14,
-whose three defects a review then found.
+whose three defects a review then found. P15 and later turn from the reference implementation
+to the person writing and changing a mapping table: compile, trace, lint, review at the
+rule level and inspect the rules' relations.
 
 ## Operations
 
@@ -163,6 +165,8 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P16 | Trace and coverage: `Chainr.Trace` reports every step's changes and rule statistics, with `cmd/golttrace` and `docs/trace.md` | `[x]` |
 | P17 | Provenance, fragments and lint: compiled chains keep rule provenance and lookup entry coverage, `mapping.Compose` joins fragments, `golt.CanonicalJSON`/`CanonicalHash` give stable content identity, and `lint` / `cmd/goltlint` check specs before they run | `[x]` |
 | P18 | Stock lookups without repetition: `"mode": "stock"` expands lookups into portable shift literals, `"dedupe": true` shares one dictionary per rule group, and `testdata/stock.jsonl` replays the 117 Java-produced records | `[x]` |
+| P19 | Rule-level review and the edit loop: `mapping.Diff`, `Explain`, `Witnesses` and `AffectedFixtures`, `goltmap` review flags, optional table metadata, lint replace suggestions and `docs/editing.md` | `[x]` |
+| P20 | Rule relation graph: `mapping.Graph`/`GraphJSON` and `Mermaid()`/`DOT()`, with `goltmap -graph` in json, mermaid or dot form | `[x]` |
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -456,3 +460,45 @@ compiled to 46,283 bytes; dedupe reduced that by 92.8% to 3,310 bytes (96.1% sma
 original). Its 46-kB reverse table was 83.3% dictionaries; stock mode produced 34,866 bytes
 and dedupe 3,272 bytes, 90.6% smaller than the non-deduped stock spec and 92.9% smaller than
 the original. Java JOLT and golt agreed on every fixture run for both tables.
+
+P19 turned from compiling a table to changing one safely. `mapping.Diff` and
+`DiffJSON` validate and compile both tables exactly as `Compile` does and compare
+business rules after template expansion: rules are matched by identity so an
+insertion does not renumber every later rule, an in-place field change is
+`changed` with the differing fields named, and moves are `moved`. Lookup renames
+are only asserted when the old and new tables each have one key holding the same
+value; a derived `reverseOf` table reports its entries once on the source table.
+Options, templates and the compiled spec hash are reported separately, so a
+`generatedOnly` change cannot hide as a business rule change. `mapping.Explain`
+returns the static view of one table — metadata, options, chain hash and steps,
+rules with their `fillsRule`/`defaults` links and folded `generated` spec rules,
+lookups and templates — from the same parse and compile steps, so a rejected
+table has no explanation. `mapping.Witnesses` proposes a minimal input for every
+business rule and lookup entry the supplied fixtures did not cover, tracing each
+candidate through the compiled chain before reporting it and recording
+unreachable targets (a lookup key changed by `normalize`) as gaps.
+`mapping.AffectedFixtures` replays fixtures through both tables and classifies each as
+`changed`, `candidate` (same output but touched a changed target) or
+`unaffected`. Tables may carry optional top-level `title`, `description` and
+`intent` strings: they are validated as plain strings, ignored by compilation
+and never enter the spec, hash or diff equality. `lint` findings for unknown
+operations and functions, undefined lookup tables and escaped JSON now carry a
+structured `suggestions` list naming the nearest known name by rune edit
+distance, with deterministic ties. `docs/editing.md` writes the resulting edit
+protocol down; `goltmap` exposes every view through `-before`/`-after`,
+`-explain`, `-witness`, `-fixtures`, `-text` and `-fail-on-diff`.
+
+P20 exported the relations a table describes as a deterministic graph.
+`mapping.Graph` and `GraphJSON` validate the table as `Compile` does and build
+nodes for input paths, business rules, lookup tables (one node per table, not
+per entry), templates and output paths, with typed edges: `reads` from an input
+path to a rule (including function source arguments), `writes` from a rule to
+an output path, `lookup` from a rule to its lookup table, `reverseOf` from a
+derived table to its forward table, `expands` from a template to the rules it
+produced and `fills` from a default rule to the producing rule whose target it
+fills. Node order is deterministic (sorted input paths, rule order, lookup and
+template declaration order, sorted output paths) and edges are sorted by source,
+kind rank and target. `Mermaid()` renders a `flowchart LR` and `DOT()` a
+Graphviz digraph, both with positional node IDs (`n0`, `n1`, ...) and escaped
+labels so path characters stay in quoted text; neither output carries
+timestamps. `goltmap -graph json|mermaid|dot` writes the same forms.

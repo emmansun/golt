@@ -14,10 +14,12 @@ Key entry points:
 - Root package `golt`: `Decode`, `Chain`, `Chainr`, `Chainr.Trace`, `Registry`,
   `CanonicalJSON`, `CanonicalHash`, `Provenance`
 - `mapping`: mapping table compiler (`Compile`, `CompileJSON`, `Chain`,
-  `ChainJSON`) and fragment composition (`Compose`, `ComposeJSON`)
+  `ChainJSON`), fragment composition (`Compose`, `ComposeJSON`) and review views
+  (`Explain`, `Diff`, `Witnesses`, `AffectedFixtures`, `Graph`)
 - `lint`: spec and document checks (`Check`, `CheckSpec`, `CheckTable`,
-  `CheckDocument`)
-- `cmd/goltmap`: compile a mapping table, compose fragments or run over a document
+  `CheckDocument`) with structured replace suggestions
+- `cmd/goltmap`: compile a mapping table, compose fragments, run over a document,
+  or review a table (`-explain`, `-graph`, `-before`/`-after`, `-witness`)
 - `cmd/golttrace`: run a chain or table and write the trace/coverage report
 - `cmd/goltlint`: check specs, tables and documents and write the lint report
 - `cmd/goltdiff`: differential corpus runner over `testdata/`
@@ -88,12 +90,21 @@ copy, refresh the three copies, and CI checks that they match:
    such as escaped JSON before proceeding.
 4. Verify with `golttrace` and treat `unmatchedInput`, unused business rules,
    unused lookup entries and unresolved writes as findings, not noise.
+5. When editing an existing transformation, follow the safe edit protocol in
+   `docs/editing.md`: read it with `goltmap -explain -text` and `-graph mermaid`
+   when relations are unclear, edit the table (not a table-generated spec), diff
+   with `goltmap -before old.json -after table.json`, replay fixtures with
+   `-fixtures`, use `-witness` to fill coverage gaps, then lint, trace and report
+   the business rule changes and coverage gaps. Optional top-level `title`,
+   `description` and `intent` members document a table for readers and never
+   change compilation.
 
 ## Documentation map
 
 - `README.md`: overview, usage, milestone checklist, versioning promise
 - `docs/semantics.md`: JOLT compatibility contract
-- `docs/mapping.md`: mapping table syntax, compiler refusals, provenance, composition, generated chain
+- `docs/mapping.md`: mapping table syntax, compiler refusals, provenance, composition, rule-level diff, coverage witnesses, fixture impact, rule relation graph, metadata, generated chain
+- `docs/editing.md`: safe edit protocol for agents and reviewers changing mapping tables
 - `docs/trace.md`: trace report schema, provenance/table coverage, CLI
 - `docs/lint.md`: lint findings, duplicate kinds, intentional markers and CLI
 - `docs/status.md`: implementation status and stock functions

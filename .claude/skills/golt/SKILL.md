@@ -67,6 +67,11 @@ Without dedupe the spec grows with every rule's entries; `"dedupe": true`
 the same table, `unknown` policy and default, keeping the output identical and
 shrinking the spec. Array lookup rules and single-rule groups stay inline.
 
+A table may carry optional top-level `title`, `description` and `intent` string
+members for readers. They document what the table is for; compilation ignores
+them, they never change output, the spec hash or diff equality, and they are
+not configuration. Put them only at the top level of the table.
+
 Paths are dot-separated literal keys. A segment may end in one or more `[]`
 to walk or build an array. The first segment must be literal, and a key may
 not be empty, contain whitespace, or contain any of
@@ -86,11 +91,53 @@ Use a chainr spec when the transform needs `cardinality`, `sort`,
 `modify-define-beta`, indexed or transpose shift paths, or multi-step logic
 that the table shapes do not cover. A compiled table is a chainr spec of
 `shift`, `modify-overwrite-beta`, `default` and `remove` steps, so it can be
-inspected, exported and edited. A runtime lookup rule calls `_golt_lookup`, a
+inspected, exported or run. A table-generated spec is build output: edit the
+table, not the spec. A runtime lookup rule calls `_golt_lookup`, a
 modifier function `mapping` registers for the process, so a spec with runtime
 lookup rules must run through golt and not another JOLT implementation; a stock
 lookup rule expands into stock shift rules instead, sharing one dictionary per
 group when `"dedupe": true`.
+
+## Editing an existing table
+
+When changing an existing transformation, keep the mapping table as the single
+source of truth and follow the protocol in `docs/editing.md`:
+
+1. Read before editing: `goltmap -table mapping.json -explain -text` lists the
+   rules, lookups, templates and generated spec rules, and `-graph mermaid`
+   (or `-graph json` / `-graph dot`) shows which rules read and write which
+   paths, which lookups they use and which defaults fill which rules. These
+   views are read-only. Keep a copy of the starting table, make the smallest
+   intended change in the table only, and never hand-edit a table-generated
+   spec. A hand-written spec is the source only when a table cannot express
+   the transform, and should say why.
+2. Compile it (`goltmap -table mapping.json`) and fix every `mapping:` error in
+   the table before running inputs.
+3. Compare at the rule level before fixtures:
+
+   ```sh
+   go run ./cmd/goltmap -before old.json -after mapping.json -text
+   ```
+
+   Confirm every reported rule, lookup and template change is intended:
+   `changed` names differing fields (including `template` and `with`),
+   `added`/`removed`/`moved` cover the rule list, lookup `renamed` is only
+   asserted for a unique value (treat an added/removed pair as a rename
+   candidate), `optionsChanged` covers `mode`/`dedupe`, and `generatedOnly`
+   means the spec hash moved without any business change. After removing or
+   renaming a lookup entry, check the rule's `unknown` policy and fixtures that
+   used the old value. Replay fixtures through both tables with
+   `-fixtures fixtures/` to see which outputs changed (`changed`), which
+   touched a changed target but produced the same output (`candidate`) or
+   neither (`unaffected`); matches are advisory, so review a candidate rather
+   than editing it blindly.
+4. Run the same lint, trace and coverage loop as below for every affected
+   fixture, update fixtures whose output changed on purpose, and report the
+   business changes and any remaining coverage gaps. Where a rule or lookup
+   entry has no fixture, `goltmap -table mapping.json -witness` with
+   `-fixtures fixtures/` and `-text` proposes a verified input; a target no
+   input can reach appears under `gaps` with the reason. Keep a witness only
+   after checking its output is the intended one.
 
 ## Workflow
 
@@ -120,10 +167,12 @@ use `goltmap`, `golttrace` and `goltlint` directly instead of
    ```
 
    `goltlint` exits 1 on error findings and non-intentional duplicate
-   subtrees. Fix errors; review warnings such as `escaped-json` (a spec
-   hidden in a string) and use `intentionalDuplicate` or `-intentional`
-   for repeated subtrees that are deliberate. Lint is static, so it does
-   not replace tracing.
+   subtrees. Findings for unknown operations or functions, undefined lookup
+   tables and escaped JSON carry `suggestions` proposing a replacement value;
+   lint never applies them. Fix errors; review warnings such as `escaped-json`
+   (a spec hidden in a string) and use `intentionalDuplicate` or `-intentional`
+   for repeated subtrees that are deliberate. Lint is static, so it does not
+   replace tracing.
 5. Run it over a representative document:
 
    ```sh
@@ -192,11 +241,19 @@ use `goltmap`, `golttrace` and `goltlint` directly instead of
   the generated spec. `goltmap -compose` and `mapping.Compose` assemble a
   mapping table and hand-written chainr fragments into one chain; when
   fragments reuse a lookup name it becomes `name#2`, `name#3`, and each
-  keeps its own provenance.
+  keeps its own provenance. `goltmap -before old.json -after mapping.json`
+  writes the rule-level diff as JSON, `-text` renders it for review and
+  `-fail-on-diff` exits 1 on a difference after writing the report.
+  `goltmap -table mapping.json -explain` writes the static rule, lookup,
+  template and generated-spec view, and `-graph json`, `-graph mermaid` or
+  `-graph dot` writes the rule relation graph. With `-fixtures`, `-before` and
+  `-after` replay fixtures through both tables, and `-witness` narrows its
+  witness report to the gaps the fixtures left.
 
 ## References
 
 - Mapping table syntax and compiler refusals: `docs/mapping.md`
+- Safe edit protocol and rule-level diff: `docs/editing.md`, `docs/mapping.md`
 - Lint findings, duplicates and size ranking: `docs/lint.md`
 - Trace report schema, coverage semantics and CLI: `docs/trace.md`
 - JOLT compatibility contract and supported operations: `docs/semantics.md`

@@ -97,6 +97,8 @@ testability, not by feature count:
 - [x] P16 — Trace and coverage: `Chainr.Trace` reports every step's changes and rule statistics, with `cmd/golttrace` and [docs/trace.md](docs/trace.md)
 - [x] P17 — Provenance, fragments and lint: compiled chains keep rule provenance and lookup entry coverage, `mapping.Compose` joins fragments, `golt.CanonicalJSON`/`CanonicalHash` give stable content identity, and `lint` / `cmd/goltlint` check specs before they run
 - [x] P18 — Stock lookups without repetition: `"mode": "stock"` expands lookups into portable shift literals, `"dedupe": true` shares one dictionary per rule group, and `testdata/stock.jsonl` replays the 117 Java-produced records
+- [x] P19 — Rule-level review and the edit loop: `mapping.Diff`, `Explain`, `Witnesses` and `AffectedFixtures` project a table and its changes at business rule level, with `goltmap` review flags, optional top-level metadata, lint replace suggestions and [docs/editing.md](docs/editing.md)
+- [x] P20 — Rule relation graph: `mapping.Graph` exports input, rule, lookup, template and output nodes with typed edges as JSON, Mermaid or DOT, with `goltmap -graph`
 
 P0 covers every fixture that describes a transform. The 21 that do not — spec-loading
 assertions and Java API helpers — are enumerated in
@@ -227,6 +229,29 @@ forward table was 82.1% lookup dictionaries and compiled to 46,283 bytes, with d
 reducing that by 92.8% to 3,310 bytes (96.1% smaller than the original); its 46-kB reverse
 table compiled to 34,866 bytes and dedupe reduced that by 90.6% to 3,272 bytes (92.9% smaller
 than the original), with Java JOLT and golt agreeing on every fixture run.
+
+P19 turned to changing a table safely. `mapping.Diff` and `DiffJSON` compare two tables
+at the business rule level after template expansion: rule identity survives insertion and
+removal (`added`, `removed`, `changed`, `moved`), lookup renames are only asserted when
+the value identifies one key, and generated spec changes are kept apart so an option or
+compiler change cannot hide as a business rule change. `mapping.Explain` projects one
+table into its rules, lookups, templates, generated spec rules and compiled chain hash
+without running input, while `Witnesses` and `AffectedFixtures` answer which gaps remain
+and which fixtures a change touched. A table may carry optional top-level `title`,
+`description` and `intent` strings for readers; compilation ignores them and they never
+enter the spec or hash. `lint` findings carry structured replace suggestions for near
+misses, and [docs/editing.md](docs/editing.md) writes the edit loop down: edit the table,
+diff it, lint it, replay fixtures, fill gaps with witnesses and report the result.
+`goltmap` exposes the views through `-before`/`-after`, `-explain`, `-witness`,
+`-fixtures`, `-text` and `-fail-on-diff`.
+
+P20 exported the relations between those rules. `mapping.Graph` and `GraphJSON` return a
+deterministic graph of input paths, rules, lookup tables, templates and output paths,
+with typed `reads`, `writes`, `lookup`, `reverseOf`, `expands` and `fills` edges; a lookup
+table is one node however many entries it holds. `Mermaid()` and `DOT()` render the graph
+with positional node IDs and escaped labels, and `goltmap -graph json|mermaid|dot`
+writes either form. Both views derive from the same parse and validation as `Compile`,
+so a table the compiler refuses has no graph or explanation either.
 
 The effort model for the full-parity target is roughly 9,500 to 9,900 lines of Go; scope lives in the milestone table of [docs/status.md](docs/status.md).
 
@@ -377,6 +402,18 @@ and `goltmap -hash` prints the canonical spec hash. A compiled chain keeps
 provenance, so a trace reports which business rule or lookup entry produced
 each generated rule and which entries of each lookup table a run used.
 
+Reviewing a table uses the same source of truth. Optional top-level `title`,
+`description` and `intent` members document the table for readers and never
+change the compiled spec, its hash or diff equality. `goltmap -table mapping.json
+-explain` prints the static rule, lookup, template and generated-spec view, and
+`-graph json`, `-graph mermaid` or `-graph dot` prints the rule relation graph.
+`goltmap -before old.json -after mapping.json -text` compares two tables at the
+business rule level, adding `-fixtures fixtures/` replays every fixture through
+both tables to report which outputs changed, and `goltmap -table mapping.json
+-witness -fixtures fixtures/` proposes an input for each rule or lookup entry the
+fixtures did not cover. [docs/editing.md](docs/editing.md) describes the full
+edit protocol.
+
 ### Tracing and coverage
 
 A trace runs a chain the way `Transform` does, on copies, and reports what each
@@ -417,8 +454,11 @@ go run ./cmd/goltlint -spec chainr.json -out report.json
 
 The command exits 1 on error findings or non-intentional duplicates, 2 on usage
 or file errors, and 0 otherwise; warnings about escaped JSON and duplicates
-marked intentional are reported without failing. See [docs/lint.md](docs/lint.md)
-for the finding codes, duplicate kinds and the `intentionalDuplicate` marker.
+marked intentional are reported without failing. Findings for unknown
+operations and functions, undefined lookup tables and escaped JSON carry a
+structured `suggestions` list proposing a replacement value; lint never applies
+them. See [docs/lint.md](docs/lint.md) for the finding codes, duplicate kinds,
+suggestions and the `intentionalDuplicate` marker.
 
 ## Performance
 
@@ -471,11 +511,14 @@ moves — in any release, since a difference is a bug rather than a promise.
   within `0.x`. One may be added in a minor release; one may be removed or renamed only by
   raising the minor version.
 - `mapping` carries the same promise for its entry points: `Compile`,
-  `CompileJSON`, `Chain`, `ChainJSON`, `Compose`, `ComposeJSON` and `LookupFunctionName`.
+  `CompileJSON`, `Chain`, `ChainJSON`, `Compose`, `ComposeJSON`, `Explain`,
+  `ExplainJSON`, `Diff`, `DiffJSON`, `Witnesses`, `WitnessesJSON`,
+  `AffectedFixtures`, `AffectedFixturesJSON`, `Graph`, `GraphJSON` and
+  `LookupFunctionName`, and for their result types and status constants.
 - `lint` carries the same promise for `Check`, `CheckSpec`, `CheckTable`,
   `CheckDocument`, `Options`, `Spec`, `Table`, `Document`, `Report`, `Finding`,
-  `Duplicate`, `SizeEntry`, `Location`, the finding and duplicate code constants and
-  the severity constants.
+  `Suggestion`, `Duplicate`, `SizeEntry`, `Location`, the finding, suggestion
+  and duplicate code constants and the severity constants.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
 - `utils` carries the same promise, and its names froze with `v0.2.0`: `Navigate`,
