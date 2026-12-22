@@ -32,8 +32,9 @@
 // The fixture calls take the page's fixture list instead: a JSON array of
 // {"name":..., "input":...} where input is the raw JSON text the editor shows.
 // Keeping the input as text means decoding a fixture never rewrites number
-// literals or member order. Fixture names must be non-empty, unique and not
-// the reserved "input" name of the pane. goltFixtureRun answers per fixture,
+// literals or member order. Fixture names must be non-empty and unique, like
+// the mapping CLI requires; the page itself keeps saved fixtures from reusing
+// the "input" name of the pane. goltFixtureRun answers per fixture,
 // so one malformed input becomes that fixture's error. goltExplain is the
 // static business-rule view of a table, including the spec rules each rule
 // generates and the raw text of every value it carries.
@@ -259,14 +260,10 @@ type fixtureRunReport struct {
 	Results []fixtureResult `json:"results"`
 }
 
-// fixtureNameReserved is the name the page gives the Input pane when it hands
-// the pane over as a fixture. A saved fixture may not use it, so merging the
-// two lists can never produce a duplicate name.
-const fixtureNameReserved = "input"
-
 // fixtureItemsFromJSON reads the fixture list and checks the names once, so
-// every fixture call accepts the same names: non-empty, unique and not the
-// reserved input pane name.
+// every fixture call accepts the same names mapping accepts: non-empty and
+// unique. The page names the Input pane fixture "input", so that name has to
+// stay usable here.
 func fixtureItemsFromJSON(fixturesJSON string) ([]fixtureInput, error) {
 	if strings.TrimSpace(fixturesJSON) == "" {
 		return nil, nil
@@ -279,9 +276,6 @@ func fixtureItemsFromJSON(fixturesJSON string) ([]fixtureInput, error) {
 	for _, item := range items {
 		if strings.TrimSpace(item.Name) == "" {
 			return nil, fmt.Errorf("fixture name must not be empty")
-		}
-		if item.Name == fixtureNameReserved {
-			return nil, fmt.Errorf("fixture name %q is reserved for the input pane", fixtureNameReserved)
 		}
 		if seen[item.Name] {
 			return nil, fmt.Errorf("duplicate fixture name %q", item.Name)

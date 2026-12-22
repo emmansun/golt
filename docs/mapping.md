@@ -29,7 +29,15 @@ The [playground](https://emmansun.github.io/golt/) runs the same compiler in
 the browser: switch the rules select to **Mapping table**, open **Compiled
 spec** to read the chainr the table expands to, **Explain** to see every
 business rule with the spec rules it generates, and **Trace** or **Review**
-to see the run, lint findings, witnesses and affected fixtures.
+to see the run, lint findings, witnesses and affected fixtures. In **Review**,
+**Witness candidates** lists a minimal input for each reachable rule or lookup
+entry the Input pane and fixtures miss: **use as input** loads it into the Input
+pane and reruns, **save as fixture** keeps it in the fixture list, and a target
+no input can cover is listed under **without a witness** with its reason (see
+[Coverage witnesses](#coverage-witnesses)). The pane
+headers format or compact JSON without changing member order or number
+literals, and a share link or exported workspace carries the rules, input,
+mode, fixtures and pinned baseline.
 
 ## The table
 
@@ -895,7 +903,9 @@ way as for the rule diff.
 lookup entries the supplied fixtures did not exercise and return one minimal
 input document for each gap. The witness is advice for the caller, not a
 fixture file: with no fixtures every reachable rule and lookup entry gets a
-witness.
+witness. In the playground this report appears in **Review** under **Witness
+candidates**, where a candidate can be loaded into the Input pane or saved as
+a fixture.
 
 - A witness for a rule uses the rule's source path, one scalar string for the
   value and one element for each array wildcard. Function arguments merge into

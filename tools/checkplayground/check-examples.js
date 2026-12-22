@@ -190,8 +190,7 @@ globalThis.goltReady = () => markReady();
 	}
 	const badNameLists = [
 		['[{"name":"","input":"{}"}]', "an empty fixture name"],
-		['[{"name":"a","input":"{}"},{"name":"a","input":"{}"}]', "a duplicate fixture name"],
-		['[{"name":"input","input":"{}"}]', "the reserved input fixture name"]
+		['[{"name":"a","input":"{}"},{"name":"a","input":"{}"}]', "a duplicate fixture name"]
 	];
 	for (const [list, label] of badNameLists) {
 		const namedRun = JSON.parse(globalThis.goltFixtureRun(witnessCompiled.out, list));
@@ -199,6 +198,11 @@ globalThis.goltReady = () => markReady();
 		if (namedRun.ok || !namedRun.error || namedWitness.ok || !namedWitness.error) {
 			reviewFail(`refuse ${label}`, namedRun.ok || namedWitness.ok ? "a fixture call accepted a bad fixture name" : `${namedRun.error} / ${namedWitness.error}`);
 		}
+	}
+	const inputNamedReply = JSON.parse(globalThis.goltFixtureWitnesses(witnessTable, JSON.stringify([{ name: "input", input: '{"a":1}' }])));
+	const inputNamedReport = inputNamedReply.ok ? JSON.parse(inputNamedReply.out) : null;
+	if (!inputNamedReport || inputNamedReport.witnesses.length !== 1 || inputNamedReport.witnesses[0].rule !== 1) {
+		reviewFail("accept the input pane fixture name in a batch witness call", inputNamedReply.ok ? `got ${JSON.stringify(inputNamedReport)}` : inputNamedReply.error);
 	}
 	const exactTable = '{"templates":{"keepNumber":{"rules":[{"to":"v","default":9007199254740993}]}},"lookups":{"codes":{"entries":{"1":9007199254740993}}},"rules":[{"lookup":"codes","from":"code","to":"label","unknown":"default","default":9007199254740993},{"to":"n","default":9007199254740993},{"to":"m","fn":"concat","args":[{"value":9007199254740993}]},{"expand":"keepNumber"}]}';
 	const exactReply = JSON.parse(globalThis.goltExplain(exactTable));

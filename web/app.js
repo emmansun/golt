@@ -20,8 +20,16 @@
 		example: document.getElementById("example"),
 		run: document.getElementById("run"),
 		share: document.getElementById("share"),
+		exportButton: document.getElementById("exportWorkspace"),
+		importButton: document.getElementById("importWorkspace"),
+		importFile: document.getElementById("importFile"),
 		theme: document.getElementById("theme"),
 		view: document.getElementById("view"),
+		copy: document.getElementById("copy"),
+		formatSpec: document.getElementById("formatSpec"),
+		compactSpec: document.getElementById("compactSpec"),
+		formatInput: document.getElementById("formatInput"),
+		compactInput: document.getElementById("compactInput"),
 		tabOutput: document.getElementById("tabOutput"),
 		tabTrace: document.getElementById("tabTrace"),
 		tabReview: document.getElementById("tabReview"),
@@ -46,6 +54,8 @@
 		raw: "",
 		spec: "",
 		report: null,
+		traceRaw: "",
+		explainRaw: "",
 		view: "tree",
 		tab: "output",
 		gate: 0,
@@ -147,6 +157,7 @@
 		state.raw = "";
 		state.spec = "";
 		state.report = null;
+		state.traceRaw = "";
 		state.review = emptyReview();
 		if (table) {
 			const compiled = parse(state.engine.compileTable(specText));
@@ -172,6 +183,7 @@
 			return;
 		}
 		const traced = parse(state.engine.trace(specText, els.input.value));
+		state.traceRaw = traced.ok ? traced.out : "";
 		if (traced.ok) {
 			try {
 				state.report = JSON.parse(traced.out);
@@ -312,6 +324,7 @@
 		els.tabSpec.setAttribute("aria-pressed", String(state.tab === "spec"));
 		els.view.hidden = state.tab !== "output";
 		els.view.textContent = state.view === "tree" ? "show raw" : "show tree";
+		els.copy.hidden = state.tab === "review" || state.tab === "fixtures";
 	}
 
 	function render() {
@@ -754,6 +767,23 @@
 
 	// — fixture workbench —
 
+	function validFixtures(items) {
+		const fixtures = [];
+		const names = new Set();
+		for (const item of items) {
+			if (!item || typeof item.name !== "string" || typeof item.input !== "string") continue;
+			if (item.name.trim() === "" || item.name === inputFixture || names.has(item.name)) continue;
+			try {
+				JSON.parse(item.input);
+			} catch (err) {
+				continue;
+			}
+			names.add(item.name);
+			fixtures.push({ name: item.name, input: item.input });
+		}
+		return fixtures;
+	}
+
 	function restoreFixtures(text) {
 		if (text === null) return;
 		let parsed;
@@ -763,18 +793,7 @@
 			return;
 		}
 		if (!Array.isArray(parsed)) return;
-		const names = new Set();
-		for (const item of parsed) {
-			if (!item || typeof item.name !== "string" || typeof item.input !== "string") continue;
-			if (item.name.trim() === "" || item.name === inputFixture || names.has(item.name)) continue;
-			try {
-				JSON.parse(item.input);
-			} catch (err) {
-				continue;
-			}
-			names.add(item.name);
-			state.fixtures.push({ name: item.name, input: item.input });
-		}
+		state.fixtures = validFixtures(parsed);
 	}
 
 	function writeFixtures() {
@@ -976,6 +995,7 @@
 		const wrap = document.createElement("div");
 		wrap.className = "explain";
 		if (!state.engine || typeof state.engine.explain !== "function") {
+			state.explainRaw = "";
 			const pre = document.createElement("pre");
 			pre.textContent = "No explanation yet.";
 			wrap.append(pre);
@@ -983,6 +1003,7 @@
 			return;
 		}
 		const reply = engineReport(state.engine.explain(els.spec.value));
+		state.explainRaw = reply.ok ? reply.out : "";
 		if (!reply.ok) {
 			wrap.append(gapLine(reply.error, "warn"));
 			els.output.append(wrap);
@@ -1363,7 +1384,7 @@
 
 	async function pack(text) {
 		const bytes = new TextEncoder().encode(text);
-		if (typeof CompressionStream !== "function") {
+		if (typeof CompressionStream !== "function" || typeof DecompressionStream !== "function") {
 			return "u" + base64url(bytes);
 		}
 		const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"));
@@ -1380,11 +1401,17 @@
 	}
 
 	async function share() {
-		const payload = JSON.stringify({ s: els.spec.value, i: els.input.value, m: mode() });
+		const payload = JSON.stringify({
+			s: els.spec.value,
+			i: els.input.value,
+			m: mode(),
+			f: state.fixtures,
+			b: state.baseline
+		});
 		history.replaceState(null, "", "#p=" + (await pack(payload)));
 		try {
 			await navigator.clipboard.writeText(location.href);
-			setStatus("Link copied. It carries the rules, the input and the mode, and nothing else.", "ok");
+			setStatus("Link copied. It carries the rules, the input, the mode, the fixtures and the pinned baseline, and nothing else.", "ok");
 		} catch (err) {
 			setStatus("The link is in the address bar; copy it from there.", "ok");
 		}
@@ -1398,10 +1425,204 @@
 			if (typeof payload.s === "string") els.spec.value = payload.s;
 			if (typeof payload.i === "string") els.input.value = payload.i;
 			if (modes.includes(payload.m)) els.mode.value = payload.m;
+			if (Array.isArray(payload.f)) {
+				state.fixtures = validFixtures(payload.f);
+				writeFixtures();
+			}
+			if (typeof payload.b === "string") {
+				state.baseline = payload.b;
+				writeBaseline(state.baseline);
+			}
+			save();
 			return true;
 		} catch (err) {
 			setStatus("That share link could not be read, so the last local state was loaded instead.", "error");
 			return false;
+		}
+	}
+
+	// The exported workspace carries the text fields as strings, so number
+	// literals and member order survive the round trip untouched.
+	function workspacePayload() {
+		return {
+			format: "golt-playground",
+			version: 1,
+			mode: mode(),
+			spec: els.spec.value,
+			input: els.input.value,
+			fixtures: state.fixtures.map((fixture) => ({ name: fixture.name, input: fixture.input })),
+			baseline: state.baseline
+		};
+	}
+
+	function applyWorkspace(payload) {
+		if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+		if (payload.format !== "golt-playground" || payload.version !== 1) return false;
+		if (typeof payload.spec !== "string" || typeof payload.input !== "string" || !modes.includes(payload.mode)) return false;
+		els.spec.value = payload.spec;
+		els.input.value = payload.input;
+		els.mode.value = payload.mode;
+		state.fixtures = Array.isArray(payload.fixtures) ? validFixtures(payload.fixtures) : [];
+		writeFixtures();
+		state.baseline = typeof payload.baseline === "string" ? payload.baseline : "";
+		writeBaseline(state.baseline);
+		return true;
+	}
+
+	function exportWorkspace() {
+		const text = JSON.stringify(workspacePayload(), null, 2) + "\n";
+		const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = "golt-workspace.json";
+		document.body.append(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(url), 0);
+		setStatus("Exported the workspace as golt-workspace.json.", "ok");
+	}
+
+	async function importWorkspace(event) {
+		const file = event.target.files && event.target.files[0];
+		event.target.value = "";
+		if (!file) return;
+		let payload;
+		try {
+			payload = JSON.parse(await file.text());
+		} catch (err) {
+			setStatus("That file is not JSON, so no workspace was imported.", "error");
+			return;
+		}
+		if (!applyWorkspace(payload)) {
+			setStatus('That file is not a golt playground workspace (format "golt-playground", version 1).', "error");
+			return;
+		}
+		applyMode();
+		fillExamples();
+		els.example.value = "";
+		save();
+		if (state.engine) {
+			validate();
+			runNow();
+		} else {
+			render();
+		}
+		setStatus("Imported the workspace from " + file.name + ".", "ok");
+	}
+
+	// — editing, formatting and copying —
+
+	// Reformat JSON text without decoding it, so member order and the literal a
+	// number was written with survive exactly. JSON.parse only validates the text.
+	function reformatJSON(text, pretty) {
+		const tokens = [];
+		let index = 0;
+		while (index < text.length) {
+			const ch = text[index];
+			if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+				index++;
+				continue;
+			}
+			if ("{}[]:,".includes(ch)) {
+				tokens.push(ch);
+				index++;
+				continue;
+			}
+			if (ch === "\"") {
+				let end = index + 1;
+				while (end < text.length) {
+					if (text[end] === "\\") {
+						end += 2;
+						continue;
+					}
+					if (text[end] === "\"") {
+						end++;
+						break;
+					}
+					end++;
+				}
+				tokens.push(text.slice(index, end));
+				index = end;
+				continue;
+			}
+			let end = index;
+			while (end < text.length && !" \t\n\r{}[]:,\"".includes(text[end])) end++;
+			tokens.push(text.slice(index, end));
+			index = end;
+		}
+		if (!pretty) return tokens.join("");
+		let out = "";
+		let depth = 0;
+		for (let i = 0; i < tokens.length; i++) {
+			const token = tokens[i];
+			if (token === "{" || token === "[") {
+				const close = token === "{" ? "}" : "]";
+				out += token;
+				if (tokens[i + 1] === close) {
+					out += close;
+					i++;
+				} else {
+					depth++;
+					out += "\n" + "  ".repeat(depth);
+				}
+			} else if (token === "}" || token === "]") {
+				depth = Math.max(0, depth - 1);
+				out += "\n" + "  ".repeat(depth) + token;
+			} else if (token === ":") {
+				out += ": ";
+			} else if (token === ",") {
+				out += ",\n" + "  ".repeat(depth);
+			} else {
+				out += token;
+			}
+		}
+		return out;
+	}
+
+	function reformatArea(area, pretty, label) {
+		const action = pretty ? "format" : "compact";
+		if (area.value.trim() === "") {
+			setStatus("There is no JSON in the " + label + " pane to " + action + ".", "error");
+			return;
+		}
+		try {
+			JSON.parse(area.value);
+		} catch (err) {
+			setStatus("The " + label + " pane is not valid JSON: " + err.message, "error");
+			return;
+		}
+		area.value = reformatJSON(area.value, pretty);
+		save();
+		validate();
+		setStatus((pretty ? "Formatted" : "Compacted") + " the " + label + " pane. Member order and number literals are unchanged.", "ok");
+	}
+
+	function copyableOutput() {
+		if (state.tab === "output") return state.raw;
+		if (state.tab === "spec") return state.spec;
+		if (state.tab === "trace") return state.traceRaw;
+		if (state.tab === "explain") return state.explainRaw;
+		return "";
+	}
+
+	function outputLabel() {
+		if (state.tab === "spec") return "compiled spec";
+		if (state.tab === "trace") return "trace report";
+		if (state.tab === "explain") return "explain report";
+		return "output";
+	}
+
+	async function copyOutput() {
+		const text = copyableOutput();
+		if (text === "") {
+			setStatus("There is nothing in the " + outputLabel() + " to copy yet.", "error");
+			return;
+		}
+		try {
+			await navigator.clipboard.writeText(text);
+			setStatus("Copied the " + outputLabel() + " to the clipboard.", "ok");
+		} catch (err) {
+			setStatus("The clipboard refused the copy; select the text in the pane instead.", "error");
 		}
 	}
 
@@ -1495,11 +1716,7 @@
 	function wire() {
 		els.mode.addEventListener("change", () => {
 			applyMode();
-			const available = fillExamples();
-			if (available.length > 0) {
-				loadExample(available[0]);
-				return;
-			}
+			fillExamples();
 			save();
 			validate();
 			runNow();
@@ -1516,21 +1733,30 @@
 		});
 		els.run.addEventListener("click", runNow);
 		els.share.addEventListener("click", share);
+		els.exportButton.addEventListener("click", exportWorkspace);
+		els.importButton.addEventListener("click", () => els.importFile.click());
+		els.importFile.addEventListener("change", importWorkspace);
 		els.theme.addEventListener("click", cycleTheme);
 		els.view.addEventListener("click", () => {
 			state.view = state.view === "tree" ? "raw" : "tree";
 			render();
 		});
+		els.copy.addEventListener("click", copyOutput);
+		els.formatSpec.addEventListener("click", () => reformatArea(els.spec, true, "Spec"));
+		els.compactSpec.addEventListener("click", () => reformatArea(els.spec, false, "Spec"));
+		els.formatInput.addEventListener("click", () => reformatArea(els.input, true, "Input"));
+		els.compactInput.addEventListener("click", () => reformatArea(els.input, false, "Input"));
 
 		for (const area of [els.spec, els.input]) {
 			area.addEventListener("keydown", indent);
-			area.addEventListener("keydown", (event) => {
-				if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-					event.preventDefault();
-					runNow();
-				}
-			});
 		}
+		// Ctrl/Cmd+Enter runs from anywhere, including a select or a button.
+		document.addEventListener("keydown", (event) => {
+			if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && state.engine) {
+				event.preventDefault();
+				runNow();
+			}
+		});
 
 		els.spec.addEventListener("input", () => {
 			validateSoon();

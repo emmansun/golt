@@ -26,8 +26,11 @@
       <span>Example</span>
       <select id="example" aria-label="Load an example"></select>
     </label>
-    <button id="run" class="primary" disabled title="Ctrl+Enter">Run <kbd>Ctrl</kbd><kbd>↵</kbd></button>
-    <button id="share" title="Put this spec and input in the address bar">Share link</button>
+    <button id="run" class="primary" disabled title="Ctrl+Enter or Cmd+Enter">Run <kbd>Ctrl</kbd><kbd>↵</kbd></button>
+    <button id="share" title="Put the rules, input, mode, fixtures and baseline in the address bar">Share link</button>
+    <button id="exportWorkspace" title="Download the rules, input, fixtures and baseline as JSON">Export</button>
+    <button id="importWorkspace" title="Load a workspace exported from this page">Import</button>
+    <input id="importFile" type="file" accept="application/json,.json" hidden>
     <button id="theme" title="Cycle colour scheme">Theme</button>
   </div>
 </header>
@@ -38,7 +41,11 @@
   <section class="pane">
     <header>
       <h2 id="specTitle">Spec</h2>
-      <span id="specHint" class="hint">a chainr: an array of operations</span>
+      <span class="paneTools">
+        <span id="specHint" class="hint">a chainr: an array of operations</span>
+        <button id="formatSpec" class="link" type="button" title="Pretty-print without changing member order or number literals">format</button>
+        <button id="compactSpec" class="link" type="button" title="Remove insignificant whitespace without changing member order or number literals">compact</button>
+      </span>
     </header>
     <textarea id="spec" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="chainr spec"></textarea>
     <p id="specNote" class="note" aria-live="polite"></p>
@@ -47,7 +54,11 @@
   <section class="pane">
     <header>
       <h2>Input</h2>
-      <span class="hint">any JSON document</span>
+      <span class="paneTools">
+        <span class="hint">any JSON document</span>
+        <button id="formatInput" class="link" type="button" title="Pretty-print without changing member order or number literals">format</button>
+        <button id="compactInput" class="link" type="button" title="Remove insignificant whitespace without changing member order or number literals">compact</button>
+      </span>
     </header>
     <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="input document"></textarea>
     <p id="inputNote" class="note" aria-live="polite"></p>
@@ -66,6 +77,7 @@
           <button id="tabSpec" class="tab" type="button" aria-pressed="false">Compiled spec</button>
         </span>
         <button id="view" class="link" type="button">show raw</button>
+        <button id="copy" class="link" type="button" title="Copy the exact text of the current view">copy</button>
       </span>
     </header>
     <div id="output" class="output" aria-live="polite" tabindex="0"></div>
