@@ -150,17 +150,24 @@ func (l *lookupRuntime) entryKey(raw any) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	for _, step := range l.normalize {
+	return applyNormalize(key, l.normalize), true
+}
+
+// applyNormalize runs a table's normalize steps in written order. Runtime
+// lookups and reverse table derivation share it so a derived key is in the
+// same form a lookup produces for its input text.
+func applyNormalize(text string, steps []string) string {
+	for _, step := range steps {
 		switch step {
 		case "trim":
-			key = strings.TrimSpace(key)
+			text = strings.TrimSpace(text)
 		case "lower":
-			key = strings.ToLower(key)
+			text = strings.ToLower(text)
 		case "upper":
-			key = strings.ToUpper(key)
+			text = strings.ToUpper(text)
 		}
 	}
-	return key, true
+	return text
 }
 
 // matchedEntry returns the entry key raw matches, or false when raw is null,

@@ -1,0 +1,382 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/emmansun/golt/main/schema/mapping-table.schema.json",
+  "title": "golt mapping table",
+  "description": "Structural JSON Schema for a golt mapping table. It checks the table's shape: members, rule kinds, path syntax, identifiers and option combinations. The mapping compiler stays the authority for cross-rule checks such as wildcard alignment, source and target conflicts, lookup and template references, unused declarations and stock mode restrictions. A table file carries no \"$schema\" member (the compiler refuses unknown fields); associate this schema with table files from the editor, for example a VS Code json.schemas entry with fileMatch [\"*.mapping.json\"].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rules"],
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "Optional reader-facing title. Compilation ignores it."
+    },
+    "description": {
+      "type": "string",
+      "description": "Optional reader-facing description. Compilation ignores it."
+    },
+    "intent": {
+      "type": "string",
+      "description": "Optional reader-facing intent. Compilation ignores it."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["runtime", "stock"],
+      "default": "runtime",
+      "description": "\"runtime\" compiles lookup rules to the registered _golt_lookup function; \"stock\" expands them into portable literal shift rules."
+    },
+    "dedupe": {
+      "type": "boolean",
+      "description": "Only allowed with \"mode\": \"stock\". Shares one dictionary per group of scalar lookup rules with the same table, unknown policy and default."
+    },
+    "lookups": {
+      "type": "object",
+      "description": "Shared lookup tables, named by identifier. Every table must be read by a rule or named by a reverseOf.",
+      "propertyNames": {"$ref": "#/definitions/identifier"},
+      "additionalProperties": {"$ref": "#/definitions/lookup"}
+    },
+    "templates": {
+      "type": "object",
+      "description": "Reusable rule lists, named by identifier. Every template must be used by an expand rule.",
+      "propertyNames": {"$ref": "#/definitions/identifier"},
+      "additionalProperties": {"$ref": "#/definitions/template"}
+    },
+    "rules": {
+      "type": "array",
+      "description": "Non-empty list of business rules.",
+      "minItems": 1,
+      "items": {"$ref": "#/definitions/rule"}
+    }
+  },
+  "allOf": [
+    {
+      "description": "\"dedupe\" is only defined for stock mode, whether it is true or false.",
+      "if": {"required": ["dedupe"]},
+      "then": {
+        "required": ["mode"],
+        "properties": {"mode": {"const": "stock"}}
+      }
+    }
+  ],
+  "definitions": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "An identifier: a lookup table, template, parameter or function name."
+    },
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scalar": {
+      "description": "A default or lookup entry value: a string, number or boolean.",
+      "type": ["string", "number", "boolean"]
+    },
+    "value": {
+      "description": "A function argument constant: a string, number, boolean or null.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^[^\\s.*@$&\\[\\]|#?\\\\',()\"]+(?:\\[\\])*(?:\\.[^\\s.*@$&\\[\\]|#?\\\\',()\"]+(?:\\[\\])*)*$",
+      "description": "Dot separated literal keys, each optionally ending in one or more \"[]\". A key may not be empty, contain whitespace or contain any of . * @ $ & [ ] | # ? \\ ' , ( ) \"."
+    },
+    "plainPath": {
+      "type": "string",
+      "pattern": "^[^\\s.*@$&\\[\\]|#?\\\\',()\"]+(?:\\.[^\\s.*@$&\\[\\]|#?\\\\',()\"]+)*$",
+      "description": "A path without any array wildcard."
+    },
+    "lookupTarget": {
+      "type": "string",
+      "pattern": "^(?:[^\\s.*@$&\\[\\]|#?\\\\',()\"]+(?:\\[\\])*\\.)*[^\\s.*@$&\\[\\]|#?\\\\',()\"]+$",
+      "description": "A path that may contain earlier array wildcards but ends in a literal key."
+    },
+    "functionArg": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from"],
+          "properties": {"from": {"$ref": "#/definitions/path"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value"],
+          "properties": {"value": {"$ref": "#/definitions/value"}}
+        }
+      ]
+    },
+    "rule": {
+      "description": "One business rule or template expansion.",
+      "oneOf": [
+        {"$ref": "#/definitions/copyRule"},
+        {"$ref": "#/definitions/functionRule"},
+        {"$ref": "#/definitions/lookupRule"},
+        {"$ref": "#/definitions/defaultRule"},
+        {"$ref": "#/definitions/dropRule"},
+        {"$ref": "#/definitions/expandRule"}
+      ]
+    },
+    "copyRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": {"$ref": "#/definitions/path"},
+        "to": {"$ref": "#/definitions/path"}
+      }
+    },
+    "functionRule": {
+      "description": "Call a modifier function, either converting a copied value in place (\"from\") or computing from arguments (\"args\").",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["to", "fn", "from"],
+          "properties": {
+            "from": {"$ref": "#/definitions/path"},
+            "to": {"$ref": "#/definitions/path"},
+            "fn": {"$ref": "#/definitions/identifier"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["to", "fn", "args"],
+          "properties": {
+            "to": {"$ref": "#/definitions/path"},
+            "fn": {"$ref": "#/definitions/identifier"},
+            "args": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"$ref": "#/definitions/functionArg"}
+            }
+          }
+        }
+      ]
+    },
+    "lookupRule": {
+      "description": "Map a source value through a named lookup table. The source and target need the same \"[]\" count.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "lookup", "unknown"],
+      "properties": {
+        "from": {"$ref": "#/definitions/path"},
+        "to": {"$ref": "#/definitions/lookupTarget"},
+        "lookup": {"$ref": "#/definitions/identifier"},
+        "unknown": {
+          "type": "string",
+          "enum": ["keep", "drop", "default"],
+          "description": "What an unmatched source value writes."
+        },
+        "default": {"$ref": "#/definitions/scalar"}
+      },
+      "allOf": [
+        {
+          "description": "A \"default\" value is required by \"unknown\": \"default\" and refused by every other policy.",
+          "if": {
+            "required": ["unknown"],
+            "properties": {"unknown": {"const": "default"}}
+          },
+          "then": {"required": ["default"]},
+          "else": {"not": {"required": ["default"]}}
+        }
+      ]
+    },
+    "defaultRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["to", "default"],
+      "properties": {
+        "to": {
+          "allOf": [{"$ref": "#/definitions/plainPath"}],
+          "description": "The member to fill when missing or null. A default target may not contain \"[]\"."
+        },
+        "default": {"$ref": "#/definitions/scalar"}
+      }
+    },
+    "dropRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "drop"],
+      "properties": {
+        "from": {"$ref": "#/definitions/path"},
+        "drop": {"const": true}
+      }
+    },
+    "expandRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expand"],
+      "properties": {
+        "expand": {"$ref": "#/definitions/identifier"},
+        "with": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/definitions/identifier"},
+          "additionalProperties": {"type": "string"}
+        }
+      }
+    },
+    "normalize": {
+      "type": "array",
+      "items": {"enum": ["trim", "lower", "upper"]},
+      "description": "Steps applied in order to the lookup input text before matching. On a reverseOf table they are applied to the keys derived from the source table's values."
+    },
+    "lookup": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["entries"],
+          "properties": {
+            "entries": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {"type": "string", "minLength": 1},
+              "additionalProperties": {"$ref": "#/definitions/scalar"}
+            },
+            "normalize": {"$ref": "#/definitions/normalize"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reverseOf"],
+          "properties": {
+            "reverseOf": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of a forward lookup table whose string values become the keys; these are normalized by this table's normalize steps."
+            },
+            "normalize": {"$ref": "#/definitions/normalize"}
+          }
+        }
+      ]
+    },
+    "template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rules"],
+      "properties": {
+        "params": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/definitions/identifier"},
+          "description": "Parameter names referenced as \"{name}\" in template rule strings."
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/definitions/templateRule"}
+        }
+      }
+    },
+    "templateRule": {
+      "description": "A rule inside a template. String members may hold \"{param}\" placeholders, so their values are only checked after substitution; templates may not expand other templates.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to"],
+          "properties": {
+            "from": {"$ref": "#/definitions/nonEmptyString"},
+            "to": {"$ref": "#/definitions/nonEmptyString"}
+          }
+        },
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["to", "fn", "from"],
+              "properties": {
+                "from": {"$ref": "#/definitions/nonEmptyString"},
+                "to": {"$ref": "#/definitions/nonEmptyString"},
+                "fn": {"$ref": "#/definitions/nonEmptyString"}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["to", "fn", "args"],
+              "properties": {
+                "to": {"$ref": "#/definitions/nonEmptyString"},
+                "fn": {"$ref": "#/definitions/nonEmptyString"},
+                "args": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {"$ref": "#/definitions/templateArg"}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to", "lookup", "unknown"],
+          "properties": {
+            "from": {"$ref": "#/definitions/nonEmptyString"},
+            "to": {"$ref": "#/definitions/nonEmptyString"},
+            "lookup": {"$ref": "#/definitions/nonEmptyString"},
+            "unknown": {"$ref": "#/definitions/nonEmptyString"},
+            "default": {"$ref": "#/definitions/scalar"}
+          },
+          "allOf": [
+            {
+              "description": "A literal \"default\" policy still requires a default value; other policies only forbid it when written literally.",
+              "if": {
+                "required": ["unknown"],
+                "properties": {"unknown": {"const": "default"}}
+              },
+              "then": {"required": ["default"]}
+            },
+            {
+              "if": {
+                "required": ["unknown"],
+                "properties": {"unknown": {"enum": ["keep", "drop"]}}
+              },
+              "then": {"not": {"required": ["default"]}}
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["to", "default"],
+          "properties": {
+            "to": {"$ref": "#/definitions/nonEmptyString"},
+            "default": {"$ref": "#/definitions/scalar"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "drop"],
+          "properties": {
+            "from": {"$ref": "#/definitions/nonEmptyString"},
+            "drop": {"const": true}
+          }
+        }
+      ]
+    },
+    "templateArg": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from"],
+          "properties": {"from": {"$ref": "#/definitions/nonEmptyString"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value"],
+          "properties": {"value": {"$ref": "#/definitions/value"}}
+        }
+      ]
+    }
+  }
+}

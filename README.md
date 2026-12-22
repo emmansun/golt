@@ -50,7 +50,11 @@ Start with a mapping table when copies, functions, lookups and defaults cover th
 templates keep repeated groups short. Write a chainr spec by hand when a table cannot
 express the transform — `cardinality`, `sort`, indexed or transpose shift paths, or
 multi-step logic. Both forms support lint and trace; mapping tables additionally offer explain,
-diff, witnesses and graph.
+diff, witnesses and graph. A table file can be completed and checked structurally in an
+editor with the shipped JSON Schema,
+[schema/mapping-table.schema.json](schema/mapping-table.schema.json) (see
+[Editor schema](docs/mapping.md#editor-schema)); the compiler stays the authority for
+cross-rule checks.
 
 ### Install the CLI tools once
 
@@ -281,6 +285,8 @@ accept a spec that JOLT would reject.
 
 - [docs/mapping.md](docs/mapping.md) — mapping table syntax, lookups, templates, compiler
   refusals, explain, diff, witnesses, fixture impact, relation graph and metadata
+- [schema/mapping-table.schema.json](schema/mapping-table.schema.json) — JSON Schema
+  (draft-07) for mapping table files, for editor completion and structural validation
 - [docs/editing.md](docs/editing.md) — safe edit protocol for changing a mapping table
 - [docs/lint.md](docs/lint.md) — lint findings, replace suggestions, duplicate kinds and CLI
 - [docs/trace.md](docs/trace.md) — trace report schema, provenance, coverage and CLI

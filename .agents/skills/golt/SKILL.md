@@ -269,6 +269,10 @@ In a golt checkout these files are under `docs/`; outside one, read the same
 paths under <https://github.com/emmansun/golt/tree/main/docs>.
 
 - Mapping table syntax and compiler refusals: `docs/mapping.md`
+- Mapping table JSON Schema (editor completion and structural checks only; the
+  compiler remains the authority): `schema/mapping-table.schema.json`, outside a
+  checkout
+  <https://raw.githubusercontent.com/emmansun/golt/main/schema/mapping-table.schema.json>
 - Safe edit protocol and rule-level diff: `docs/editing.md`, `docs/mapping.md`
 - Lint findings, duplicates and size ranking: `docs/lint.md`
 - Trace report schema, coverage semantics and CLI: `docs/trace.md`

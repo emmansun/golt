@@ -108,6 +108,54 @@ func TestLookupNormalize(t *testing.T) {
 		`{}`)
 }
 
+// TestLookupReverseNormalizeDerivesNormalizedKeys: a reverseOf table applies its
+// own normalize steps to the keys it derives from the forward table's values,
+// because a lookup normalizes its input to the same form before matching. The
+// forward table's own normalize does not change its values.
+func TestLookupReverseNormalizeDerivesNormalizedKeys(t *testing.T) {
+	table := `{
+		"lookups": {
+			"code": {"entries": {"US": "United States", "FR": "France"}},
+			"name": {"reverseOf": "code", "normalize": ["trim", "lower"]}
+		},
+		"rules": [
+			{"from": "country", "to": "out", "lookup": "name", "unknown": "drop"}
+		]
+	}`
+	runMapping(t, table,
+		`{"country": "  United States "}`,
+		`{"out": "US"}`)
+	runMapping(t, table,
+		`{"country": "FRANCE"}`,
+		`{"out": "FR"}`)
+
+	forwardNormalized := `{
+		"lookups": {
+			"code": {"entries": {"us": "United States"}, "normalize": ["trim", "lower"]},
+			"name": {"reverseOf": "code"}
+		},
+		"rules": [
+			{"from": "country", "to": "code", "lookup": "code", "unknown": "drop"},
+			{"from": "name", "to": "code2", "lookup": "name", "unknown": "drop"}
+		]
+	}`
+	runMapping(t, forwardNormalized,
+		`{"country": " US ", "name": "United States"}`,
+		`{"code": "United States", "code2": "us"}`)
+
+	_, err := ChainJSON([]byte(`{
+		"mode": "stock",
+		"lookups": {
+			"code": {"entries": {"US": "United States"}},
+			"name": {"reverseOf": "code", "normalize": ["lower"]}
+		},
+		"rules": [{"from": "country", "to": "out", "lookup": "name", "unknown": "drop"}]
+	}`))
+	if err == nil || err.Error() != `mapping: rule 0: stock lookup "name" cannot normalize the input; use "mode": "runtime"` {
+		t.Errorf("stock reverse lookup with normalize returned %v", err)
+	}
+}
+
 // TestLookupSharedTableAndReverse: one forward table feeds several rules, and a
 // reverseOf table derives the inverse without writing it twice.
 func TestLookupSharedTableAndReverse(t *testing.T) {
@@ -361,6 +409,22 @@ func TestLookupRejectedTables(t *testing.T) {
 				"reverse": {"reverseOf": "forward"}
 			}, "rules": [{"from": "a", "to": "b", "lookup": "forward", "unknown": "drop"}]}`,
 			`mapping: lookup "reverse": cannot reverse "forward": value "X" is produced by both "a" and "b"`,
+		},
+		{
+			"reverse values collide after normalize",
+			`{"lookups": {
+				"forward": {"entries": {"a": "X", "b": "x"}},
+				"reverse": {"reverseOf": "forward", "normalize": ["lower"]}
+			}, "rules": [{"from": "a", "to": "b", "lookup": "forward", "unknown": "drop"}]}`,
+			`mapping: lookup "reverse": cannot reverse "forward": normalized key "x" is produced by both "a" and "b"`,
+		},
+		{
+			"reverse values are non-empty after normalize",
+			`{"lookups": {
+				"forward": {"entries": {"a": " "}},
+				"reverse": {"reverseOf": "forward", "normalize": ["trim"]}
+			}, "rules": [{"from": "a", "to": "b", "lookup": "forward", "unknown": "drop"}]}`,
+			`mapping: lookup "reverse": cannot reverse "forward": entry "a" value " " is empty after normalize`,
 		},
 		{
 			"a lookup table must be used",

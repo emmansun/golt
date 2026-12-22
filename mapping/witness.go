@@ -437,18 +437,7 @@ func firstReachableEntry(table *lookupTable) (string, bool) {
 // steps are idempotent, so an entry is reachable exactly when normalizing its
 // key leaves the key unchanged; the key itself is then the input value.
 func lookupEntryInput(table *lookupTable, key string) (string, bool) {
-	normalized := key
-	for _, step := range table.normalize {
-		switch step {
-		case "trim":
-			normalized = strings.TrimSpace(normalized)
-		case "lower":
-			normalized = strings.ToLower(normalized)
-		case "upper":
-			normalized = strings.ToUpper(normalized)
-		}
-	}
-	if normalized != key {
+	if applyNormalize(key, table.normalize) != key {
 		return "", false
 	}
 	return key, true

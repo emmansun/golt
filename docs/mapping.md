@@ -209,7 +209,11 @@ A table definition has either `entries` or `reverseOf`, and an optional
   `reverseOf`; every value of the forward table must be a non-empty string and
   unique, because it becomes a key.
 - Keys of `entries` are matched exactly as written. `normalize` changes the
-  text of the input value, not the table keys or values.
+  text of the input value, not the table keys or values. On a `reverseOf`
+  table, `normalize` is applied to the keys it derives, because a lookup
+  normalizes its input before matching; the forward table's own `normalize`
+  does not change its values. Derived keys must stay non-empty and unique after
+  normalizing.
 - Every lookup table must be used by a rule or referenced by `reverseOf`; an
   unused table is refused.
 - A definition has no other members.
@@ -415,10 +419,11 @@ is compiled, not on the first document:
   name, a definition with extra fields, neither or both of `entries` and
   `reverseOf`, empty `entries`, an empty key, a `null` or container entry value,
   a malformed `normalize`, a `reverseOf` naming itself, an unknown table or a
-  reverse table, reversing a non-string, empty or duplicated value, and an
-  unused table. A lookup rule missing `from`, `to`, `lookup` or `unknown`, an
-  unknown policy, a misplaced `default`, mismatched `[]` counts, or a target
-  ending in `[]` is refused too.
+  reverse table, reversing a non-string, empty or duplicated value, a derived
+  key that is empty or collides after `normalize`, and an unused table. A
+  lookup rule missing `from`, `to`, `lookup` or `unknown`, an unknown policy, a
+  misplaced `default`, mismatched `[]` counts, or a target ending in `[]` is
+  refused too.
 - **table options**: a `mode` that is not `"runtime"` or `"stock"`, a `dedupe`
   that is not a boolean or appears outside stock mode, every stock lookup
   restriction listed under [Lookup modes](#lookup-modes), a `title`,
@@ -437,6 +442,40 @@ index (`mapping: rule 1: ...`) or template (`mapping: template "x": ...`) where
 the problem is. Rule numbers count the rules after template expansion.
 `CompileJSON` and `ChainJSON` wrap a malformed table document as
 `mapping: decoding table: ...`.
+
+## Editor schema
+
+[schema/mapping-table.schema.json](../schema/mapping-table.schema.json) is a
+JSON Schema (draft-07) for a table file. Editors that read JSON Schema — VS Code
+with `json.schemas`, JetBrains IDEs, or an AI agent handed the file — use it for
+completion and structural diagnostics: members, rule kinds, path syntax,
+identifier spelling, lookup and template shapes, and the `dedupe`/`mode`
+pairing. It is a syntax aid only. Cross-rule checks are not expressible in a
+JSON Schema, so the compiler remains the authority: a table the schema accepts
+can still be refused for wildcard alignment, source or target conflicts, an
+unknown function or lookup, an unused lookup table or template, a placeholder
+naming an undeclared parameter, or a stock lookup restriction. Compile every
+table before trusting it.
+
+A table file carries no `"$schema"` member because the compiler refuses unknown
+fields; associate the schema from the editor instead. In VS Code:
+
+```json
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["**/*.mapping.json"],
+      "url": "./schema/mapping-table.schema.json"
+    }
+  ]
+}
+```
+
+Outside a checkout, use
+<https://raw.githubusercontent.com/emmansun/golt/main/schema/mapping-table.schema.json>.
+Inside templates, string values may hold `{param}` placeholders whose
+substituted text is only checked at compile time, so the schema accepts those
+strings as non-empty strings instead of paths or identifiers.
 
 ## The generated chain
 

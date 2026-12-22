@@ -147,7 +147,7 @@ func TestExplainRulesLookupsAndTemplates(t *testing.T) {
 	back := explanation.Lookups[1]
 	if back.Name != "back" || back.ReverseOf != "country" ||
 		!reflect.DeepEqual(back.Normalize, []string{"lower"}) ||
-		!reflect.DeepEqual(back.Entries, []ExplainedLookupEntry{{Key: "United States", Value: "US"}, {Key: "France", Value: "FR"}}) ||
+		!reflect.DeepEqual(back.Entries, []ExplainedLookupEntry{{Key: "united states", Value: "US"}, {Key: "france", Value: "FR"}}) ||
 		!reflect.DeepEqual(back.Rules, []int{3}) {
 		t.Errorf("lookup back is %+v", back)
 	}

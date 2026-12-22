@@ -510,6 +510,10 @@ func parseLookupDefinition(name string, object *doc.Object) (*lookupTable, error
 
 // resolveReverse fills definition.entries with the inverse of its source table.
 // The source values become keys, so each has to be a unique non-empty string.
+// The reverse table's own normalize steps are applied to the derived keys
+// because a lookup normalizes its input text before matching; the forward
+// table's normalize steps do not change its values. Normalized keys must stay
+// non-empty and unique.
 func resolveReverse(name string, definition *lookupTable, lookups map[string]*lookupTable) error {
 	fail := func(format string, args ...any) error {
 		return fmt.Errorf("lookup %q: %s", name, fmt.Sprintf(format, args...))
@@ -526,6 +530,7 @@ func resolveReverse(name string, definition *lookupTable, lookups map[string]*lo
 	}
 	definition.entries = make(map[string]any, len(source.order))
 	seen := make(map[string]string, len(source.order))
+	seenKey := make(map[string]string, len(source.order))
 	for _, key := range source.order {
 		value := source.entries[key]
 		text, ok := value.(string)
@@ -539,8 +544,16 @@ func resolveReverse(name string, definition *lookupTable, lookups map[string]*lo
 			return fail("cannot reverse %q: value %q is produced by both %q and %q", definition.reverseOf, text, previous, key)
 		}
 		seen[text] = key
-		definition.entries[text] = key
-		definition.order = append(definition.order, text)
+		derived := applyNormalize(text, definition.normalize)
+		if derived == "" {
+			return fail("cannot reverse %q: entry %q value %q is empty after normalize", definition.reverseOf, key, text)
+		}
+		if previous, duplicate := seenKey[derived]; duplicate {
+			return fail("cannot reverse %q: normalized key %q is produced by both %q and %q", definition.reverseOf, derived, previous, key)
+		}
+		seenKey[derived] = key
+		definition.entries[derived] = key
+		definition.order = append(definition.order, derived)
 	}
 	return nil
 }
