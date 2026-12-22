@@ -340,6 +340,7 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 .gap { margin: 0; }
 .gap[data-tone="ok"] { color: var(--ok); }
 .gap[data-tone="warn"] { color: var(--warn); }
+.gap[data-tone="error"] { color: var(--error); }
 
 .gaps ul { margin: 0 0 4px; padding-left: 20px; }
 

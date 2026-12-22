@@ -58,6 +58,7 @@
 		engine: null,
 		raw: "",
 		spec: "",
+		specError: "",
 		report: null,
 		traceRaw: "",
 		explainRaw: "",
@@ -174,12 +175,14 @@
 		const table = mode() === "mapping";
 		state.raw = "";
 		state.spec = "";
+		state.specError = "";
 		state.report = null;
 		state.traceRaw = "";
 		state.review = emptyReview();
 		if (table) {
 			const compiled = parse(state.engine.compileTable(specText));
 			if (!compiled.ok) {
+				state.specError = compiled.error;
 				computeReview(true, compiled.error, true, "");
 				render();
 				setNote(els.inputNote, "");
@@ -298,6 +301,15 @@
 			state.diffRaw = "";
 			render();
 		}
+		// The compiled spec is derived from the table, so it is stale as soon
+		// as the table changes, whichever tab is open; drop the old text and
+		// the old error so switching to Compiled spec shows the pending state
+		// instead of either one while validate waits.
+		if (mode() === "mapping") {
+			state.spec = "";
+			state.specError = "";
+			if (state.tab === "spec") render();
+		}
 		state.gate = setTimeout(validate, 400);
 	}
 
@@ -309,15 +321,19 @@
 		// The explain and graph views read the current table on every render, so a
 		// table edit while either is open needs a render just like review and
 		// fixtures.
-		const visible = full || state.tab === "explain" || state.tab === "graph";
+		const visible = full || state.tab === "explain" || state.tab === "graph" || state.tab === "spec";
 		if (table) {
 			const reply = parse(state.engine.compileTable(els.spec.value));
 			if (!reply.ok) {
+				state.spec = "";
+				state.specError = reply.error;
 				computeReview(true, reply.error, full, "");
 				setNote(els.specNote, reply.error, "error");
 				if (visible) render();
 				return;
 			}
+			state.spec = reply.out;
+			state.specError = "";
 			let count = "";
 			try {
 				const steps = JSON.parse(reply.out);
@@ -332,6 +348,7 @@
 			return;
 		}
 		const reply = parse(state.engine.compile(els.spec.value));
+		state.specError = "";
 		computeReview(false, "", full, els.spec.value);
 		if (reply.ok) {
 			setNote(els.specNote, "Spec loads.", "ok");
@@ -385,6 +402,16 @@
 			return;
 		}
 		if (state.tab === "spec") {
+			if (state.spec === "") {
+				if (state.specError !== "") {
+					els.outputNote.textContent = "The table did not compile, so there is no spec to show.";
+					els.output.append(gapLine("Table did not compile: " + state.specError, "error"));
+					return;
+				}
+				els.outputNote.textContent = "The compiled spec appears once the table compiles.";
+				els.output.append(gapLine("Waiting for the table to compile.", ""));
+				return;
+			}
 			els.outputNote.textContent = "The chainr spec the table compiles to. Copy it into Spec mode to edit it by hand.";
 			const pre = document.createElement("pre");
 			pre.textContent = state.spec;
