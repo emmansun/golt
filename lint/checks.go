@@ -168,7 +168,7 @@ func (l *linter) lintModifySpec(value any, source, path string) {
 				Message:     fmt.Sprintf("unknown modifier function %q", name),
 				Source:      source,
 				Path:        path,
-				Suggestions: replaceSuggestion(path, name, modifier.FunctionNames()),
+				Suggestions: replaceFunctionSuggestion(path, typed, name, modifier.FunctionNames()),
 			})
 		}
 	}
@@ -477,10 +477,11 @@ func (l *linter) checkEscapedJSON(source, text, path string, ancestors []string,
 		Source:   source,
 		Path:     path,
 		Suggestions: []Suggestion{{
-			Kind:    SuggestionReplace,
-			Message: "replace the escaped JSON string with the decoded JSON value",
-			Path:    path,
-			Value:   decoded,
+			Kind:     SuggestionReplace,
+			Message:  "replace the escaped JSON string with the decoded JSON value",
+			Path:     path,
+			Value:    decoded,
+			Expected: text,
 		}},
 	})
 	if kind == "spec" {

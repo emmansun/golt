@@ -134,7 +134,19 @@ source of truth and follow the protocol in `docs/editing.md`:
    `-fixtures fixtures/` to see which outputs changed (`changed`), which
    touched a changed target but produced the same output (`candidate`) or
    neither (`unaffected`); matches are advisory, so review a candidate rather
-   than editing it blindly.
+   than editing it blindly. Then compare the behaviour of the two programs on
+   the same fixtures:
+
+   ```sh
+   goltverify -before old.json -after mapping.json -fixtures fixtures/
+   ```
+
+   The report's `gate` is `verified`, `mismatch` or `unverified`. Passing is
+   verified on those fixtures, not an equivalence proof: a pair that agrees on
+   every fixture can still differ on an input no fixture covers. A `mismatch`
+   lists differences in member order (`order`), number literals (`literal`),
+   values, types, lengths and added or removed members; the trace summary is
+   diagnostic only and does not show both programs ran the same path.
 4. Run the same lint, trace and coverage loop as below for every affected
    fixture, update fixtures whose output changed on purpose, and report the
    business changes and any remaining coverage gaps. `goltmap -table
@@ -143,22 +155,29 @@ source of truth and follow the protocol in `docs/editing.md`:
    rule or lookup entry has no fixture, `goltmap -table mapping.json -witness`
    with `-fixtures fixtures/` and `-text` proposes a verified input; a target
    no input can reach appears under `gaps` with the reason. Keep a witness
-   only after checking its output is the intended one.
+   only after checking its output is the intended one. For a hand-written
+   chainr spec, `golttrace -spec spec.json -witness -fixtures fixtures/ -text`
+   proposes inputs for uncovered first-step rules and lists later steps and
+   unmodelled paths under `unmeasured` with a reason (not a claim that they
+   are unreachable); `golttrace -spec spec.json -input fixture.json -path
+   '$.target' -text` shows which steps wrote, changed or failed to write one
+   path in that run, which is not a complete lineage of the final value.
 
 ## Workflow
 
-The commands below use the installed `goltmap`, `golttrace` and `goltlint`
-commands so this skill works outside a golt checkout. If they are not on PATH,
+The commands below use the installed `goltmap`, `golttrace`, `goltlint` and
+`goltverify` commands so this skill works outside a golt checkout. If they are not on PATH,
 install them once: download a prebuilt archive
 (`golt_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows, for Linux, macOS and
 Windows on `amd64` and `arm64`) from
-https://github.com/emmansun/golt/releases and put the three binaries on PATH, or
+https://github.com/emmansun/golt/releases and put the binaries on PATH, or
 with Go 1.26 or later run:
 
 ```sh
 go install github.com/emmansun/golt/cmd/goltmap@latest
 go install github.com/emmansun/golt/cmd/goltlint@latest
 go install github.com/emmansun/golt/cmd/golttrace@latest
+go install github.com/emmansun/golt/cmd/goltverify@latest
 ```
 
 Inside a golt checkout without the commands installed, use
@@ -188,10 +207,22 @@ Inside a golt checkout without the commands installed, use
    `goltlint` exits 1 on error findings and non-intentional duplicate
    subtrees. Findings for unknown operations or functions, undefined lookup
    tables and escaped JSON carry `suggestions` proposing a replacement value;
-   lint never applies them. Fix errors; review warnings such as `escaped-json`
-   (a spec hidden in a string) and use `intentionalDuplicate` or `-intentional`
-   for repeated subtrees that are deliberate. Lint is static, so it does not
-   replace tracing.
+   lint never applies them on its own. When a finding has a suggestion, apply
+   it on the original text instead of retyping the name:
+
+   ```sh
+   goltlint -table table.json -apply -out fixed.json
+   ```
+
+   `-apply` takes exactly one input, writes the `ApplyReport` JSON to stdout
+   and the edited text to `-out`, and never writes the input file. Every
+   suggestion ends under `applied` or `skipped` with a reason (`overlap`,
+   `missing-target`, `stale`, `unsupported`); review anything skipped and exit
+   1 (a skip or a remaining error finding). Comments, whitespace, number
+   literals and unedited members are kept byte for byte. Fix remaining errors;
+   review warnings such as `escaped-json` (a spec hidden in a string) and use
+   `intentionalDuplicate` or `-intentional` for repeated subtrees that are
+   deliberate. Lint is static, so it does not replace tracing.
 5. Run it over a representative document:
 
    ```sh
@@ -227,9 +258,45 @@ Inside a golt checkout without the commands installed, use
    example a chain starting with `default`); `[]` means it was measured and
    every leaf was claimed. Only `shift` and `modify-*` steps report rule
    coverage; `default`, `remove`, `cardinality` and `sort` still appear as
-   steps with snapshots and changes.
+   steps with snapshots and changes. When one output value looks wrong, add
+   `-path '$.target'` to the trace command (or pass `-text`) to see the
+   events of that run that wrote, changed or failed to write that path or a
+   parent or child of it. Attribution is rule-level for `shift` and
+   `modify-*` steps; events of `default`, `remove` and other steps are step
+   changes marked `attributed: false`. The report covers that run only and
+   never claims a complete lineage of the final value. For a hand-written
+   spec, `golttrace -spec spec.json -witness -fixtures fixtures/ -text`
+   proposes inputs for uncovered first-step rules and lists later steps and
+   unmodelled paths as `unmeasured` with a reason, which is not a claim that
+   they are unreachable.
 
-7. Iterate until the output is right and `-strict` exits 0 for the fixture.
+7. When changing an existing program, compare the before and after behaviour
+   on the fixtures before calling the change done:
+
+   ```sh
+   goltverify -before old.json -after mapping.json -fixtures fixtures/ -text
+   ```
+
+   Either side may be a mapping table or a chainr spec. Report the result as
+   verified on those fixtures; never as equivalent. Use `-fail-on-mismatch`
+   when a script should exit 1 for a gate other than `verified` after writing
+   the report. For a hand-written chainr spec,
+   `goltverify -optimize -spec spec.json -fixtures fixtures/ -out
+   candidate.json` proposes conservative rewrites (empty identity steps,
+   adjacent literal `remove`/`default` steps, repeated stock lookup dispatch)
+   and reports the candidate with the same strict gate; review every pass
+   result, adopt only a verified candidate, never adopt on byte savings alone,
+   and note that adding lookup staging can add steps even when the spec gets
+   smaller. `-out` writes nothing unless the verification gate is `verified`.
+   When a legacy hand-written chainr spec uses only the shapes a
+   mapping table compiles to (a spec generated from a table is the canonical
+   case), `goltverify -lift -spec spec.json -fixtures fixtures/ -out
+   table.json` proposes the equivalent mapping table with the same strict
+   gate. Lifting is a strict subset with no partial lift and no raw
+   pass-through: a rejections list means the spec stays a chainr spec and
+   `-out` writes nothing, and a lifted candidate is adopted only after it
+   verifies on non-empty fixtures.
+8. Iterate until the output is right and `-strict` exits 0 for the fixture.
    If a gap is intentional, record why in the test or comment rather than
    hiding it.
 
@@ -269,9 +336,29 @@ Inside a golt checkout without the commands installed, use
   -fixtures fixtures/` runs every fixture through the table and exits 1 when
   one fails. With `-fixtures`, `-before` and `-after` replay fixtures through
   both tables, and `-witness` narrows its witness report to the gaps the
-  fixtures left. `-error-format json` on `goltmap` and `golttrace` writes
-  failures as one JSON object with a stable code and location, and JSON
-  reports carry `"schemaVersion": 1`.
+  fixtures left. `-error-format json` on `goltmap`, `golttrace` and
+  `goltverify` writes failures as one JSON object with a stable code and
+  location, and JSON reports carry `"schemaVersion": 1`. `goltverify -before
+  old.json -after mapping.json -fixtures fixtures/` compares the outputs of a
+  before and an after program strictly — object member order, array order and
+  number literals significant, whitespace, comments and string escapes not —
+  and reports a gate of `verified`, `mismatch` or `unverified`. Its report
+  embeds the canonical output of each equal fixture and the trace summary of
+  each side for diagnosis only; passing verifies on the supplied fixtures and
+  is not an equivalence proof. `goltverify -optimize -spec spec.json
+  -fixtures fixtures/` proposes conservative spec rewrites and pairs the
+  proposal with that strict verification; `-out candidate.json` writes the
+  candidate only when the gate is `verified`, without touching the input,
+  `-fail-on-unverified` exits 1 unless the gate is `verified`, and `-text`
+  prints the pass results with the verification summary. `goltverify -lift
+  -spec spec.json -fixtures fixtures/` proposes a mapping table for a legacy
+  chainr spec built from the shapes a mapping table compiles to (a
+  table-generated spec is always recognized) and pairs the proposal with the
+  same strict verification; a spec outside the strict subset reports its
+  rejections, has no candidate and keeps the gate `unverified`, and `-out
+  table.json` writes only a liftable candidate whose gate is `verified`,
+  without touching the input. A lifted candidate is reported as verified on
+  those fixtures, never as equivalent.
 
 ## References
 
@@ -284,8 +371,13 @@ paths under <https://github.com/emmansun/golt/tree/main/docs>.
   checkout
   <https://raw.githubusercontent.com/emmansun/golt/main/schema/mapping-table.schema.json>
 - Safe edit protocol and rule-level diff: `docs/editing.md`, `docs/mapping.md`
-- Lint findings, duplicates and size ranking: `docs/lint.md`
-- Trace report schema, coverage semantics and CLI: `docs/trace.md`
+- Lint findings, suggestion kinds and applying suggestions: `docs/lint.md`
+- Trace report schema, path observations, spec witnesses, coverage semantics and CLI: `docs/trace.md`
+- Strict behaviour diff, gates, report schema and `goltverify`: `docs/verify.md`
+- Conservative spec rewrite passes, report schema and `goltverify -optimize`:
+  `docs/optimize.md`
+- Strict lift of legacy chainr specs to mapping tables, support and rejection
+  matrix, and `goltverify -lift`: `docs/lift.md`
 - JOLT compatibility contract and supported operations: `docs/semantics.md`
 - Repository status, stock functions and release notes: `docs/status.md`
 - Quick manual check without a local build:

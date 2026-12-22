@@ -18,8 +18,8 @@ golt works with two rule formats:
   shift rules with `"mode": "stock"`. It is easier to write and review for most everyday
   transformations.
 
-The library, the `goltmap` / `golttrace` / `goltlint` commands and the browser playground all
-work with both formats.
+The library, the `goltmap` / `golttrace` / `goltlint` / `goltverify` commands and the browser
+playground all work with both formats.
 
 Try it in the browser: **[playground](https://emmansun.github.io/golt/)** — the same library
 compiled to WebAssembly, so the spec and the document never leave the page. Switch the rules
@@ -53,8 +53,9 @@ import it as a `golt-workspace.json` file.
 - **Running an existing spec or table** — call the Go library from a service or use
   `goltmap` / `golttrace` from a shell; see
   [Running a spec or mapping table](#running-a-spec-or-mapping-table).
-- **Reviewing or changing a table** — explain, graph, rule-level diff, fixture impact and
-  witnesses are grouped in [Reviewing and changing a table](#reviewing-and-changing-a-table).
+- **Reviewing or changing a table** — explain, graph, rule-level diff, fixture impact,
+  witnesses and strict behaviour diff are grouped in
+  [Reviewing and changing a table](#reviewing-and-changing-a-table).
 
 ## Authoring a mapping table or spec
 
@@ -70,8 +71,8 @@ cross-rule checks.
 
 ### Install the CLI tools once
 
-Both authoring paths use the same three commands: `goltmap`, `goltlint` and
-`golttrace`. Tagged [releases](https://github.com/emmansun/golt/releases) carry
+Both authoring paths use the same commands: `goltmap`, `goltlint`, `golttrace` and
+`goltverify`. Tagged [releases](https://github.com/emmansun/golt/releases) carry
 prebuilt binaries for Linux, macOS and Windows on `amd64` and `arm64`; `v0.6.0`
 is the first tag with archives. No Go toolchain is needed.
 
@@ -87,12 +88,12 @@ curl -fsSLO "https://github.com/emmansun/golt/releases/download/${version}/SHA25
 grep "golt_${version}_linux_amd64.tar.gz" SHA256SUMS | sha256sum -c -
 mkdir golt && tar -xzf "golt_${version}_linux_amd64.tar.gz" -C golt
 mkdir -p ~/.local/bin
-install -m 0755 golt/goltmap golt/goltlint golt/golttrace ~/.local/bin/
+install -m 0755 golt/goltmap golt/goltlint golt/golttrace golt/goltverify ~/.local/bin/
 ```
 
 On macOS use `shasum -a 256 -c -` for the checksum step; on Windows extract the
-`.zip` archive with `Expand-Archive`. Each archive holds the three authoring
-commands plus `goltdiff`, the differential corpus runner with its
+`.zip` archive with `Expand-Archive`. Each archive holds the authoring commands
+plus `goltdiff`, the differential corpus runner with its
 `testdata/golden.jsonl` corpus, and `LICENSE`, `NOTICE` and `README.md`.
 Prebuilt binaries answer `-version` with `<command> <tag>`.
 
@@ -103,10 +104,12 @@ reports the module version:
 go install github.com/emmansun/golt/cmd/goltmap@latest
 go install github.com/emmansun/golt/cmd/goltlint@latest
 go install github.com/emmansun/golt/cmd/golttrace@latest
+go install github.com/emmansun/golt/cmd/goltverify@latest
 ```
 
-Inside a golt checkout, `go run ./cmd/goltmap`, `go run ./cmd/goltlint` and
-`go run ./cmd/golttrace` work without installing them.
+Inside a golt checkout, `go run ./cmd/goltmap`, `go run ./cmd/goltlint`,
+`go run ./cmd/golttrace` and `go run ./cmd/goltverify` work without installing
+them.
 
 ### Shortest path: let an agent write it
 
@@ -132,8 +135,8 @@ for what you need in natural language, for example "write a mapping table that r
 `order.id` to `orderId` and drops `order.secret`", or "change the currency default and show
 the rule-level diff". The agent compiles and validates the table, runs lint, trace and
 coverage checks, and uses the edit protocol from `docs/editing.md` when changing an existing
-table. The skill calls the installed `goltmap`, `goltlint` and `golttrace` commands and
-links the reference docs on GitHub, so it works outside this repository. Clone this
+table. The skill calls the installed `goltmap`, `goltlint`, `golttrace` and `goltverify`
+commands and links the reference docs on GitHub, so it works outside this repository. Clone this
 repository only if you want the full local documentation, to contribute, or to work without
 installing the tools.
 
@@ -186,6 +189,11 @@ goltmap -before old.json -after mapping.json -text       # rule-level diff
 goltmap -table mapping.json -fixtures fixtures/ -text                 # every fixture through the table
 goltmap -before old.json -after mapping.json -fixtures fixtures/ -text  # fixture impact
 goltmap -table mapping.json -witness -fixtures fixtures/ -text         # inputs for uncovered targets
+golttrace -spec spec.json -witness -fixtures fixtures/ -text          # inputs for uncovered first-step rules of a spec
+golttrace -spec spec.json -input input.json -path '$.target' -text    # events that touched one path
+goltverify -before old.json -after mapping.json -fixtures fixtures/    # strict behaviour diff
+goltverify -optimize -spec spec.json -fixtures fixtures/ -out candidate.json  # proposed spec rewrites, verified on fixtures
+goltverify -lift -spec spec.json -fixtures fixtures/ -out table.json           # proposed mapping table, verified on fixtures
 ```
 
 - `-explain -text` projects the table into business rules, lookup entries, templates and
@@ -198,10 +206,39 @@ goltmap -table mapping.json -witness -fixtures fixtures/ -text         # inputs 
   `changed`, `candidate` or `unaffected`; with `-table` alone it runs every fixture through
   the table, reports one result per fixture and exits 1 when any fixture fails.
 - `-witness` proposes a traced input for each rule or lookup entry the fixtures missed and
-  lists unreachable targets as gaps.
-- `goltmap` and `golttrace` accept `-error-format json` to write a failure as one JSON object
-  with a stable code and the rule index or path involved, and every JSON review report
-  carries `"schemaVersion": 1` for consumers.
+  lists unreachable targets as gaps. `golttrace -spec spec.json -witness` does the same for
+  the first-step rules of a hand written chainr spec: later steps and paths the generator
+  does not model appear under `unmeasured` with a reason, which is not a claim that they are
+  unreachable.
+- `golttrace -path` reports the events of the traced run that wrote, changed or failed to
+  write one document path or a parent or child of it, with rule attribution for shift and
+  modify-* steps; the report describes that one run and is not a complete lineage of the
+  final value (see [docs/trace.md](docs/trace.md)).
+- `goltverify` runs a before and an after program — a chainr spec or a mapping table on
+  either side — over the same fixtures and compares the outputs strictly, with object member
+  order, array order and number literals significant, into a gate of `verified`, `mismatch`
+  or `unverified`. Passing verifies on the fixtures supplied, not equivalence: see
+  [docs/verify.md](docs/verify.md).
+- `goltverify -optimize -spec spec.json -fixtures fixtures/` proposes conservative rewrites of a
+  hand written chainr spec: empty identity steps removed, adjacent literal `remove` or `default`
+  steps merged, and repeated literal lookup dispatches rewritten to gather, dictionary and
+  scatter shifts where the stock expansion shape and grouping conditions hold. The report pairs
+  the proposal with the strict verification of the candidate on the fixtures; `-out` writes the
+  candidate only when the gate is `verified`, without touching the input, and nothing is
+  adopted on byte savings alone. See
+  [docs/optimize.md](docs/optimize.md).
+- `goltverify -lift -spec spec.json -fixtures fixtures/` proposes a mapping table for a
+  legacy chainr spec that uses only the shapes a mapping table compiles to; a spec
+  generated from a mapping table is the canonical case and is always recognized. Lifting is
+  a strict subset with no partial lift and no raw pass-through: every unsupported construct
+  is listed with a reason code and leaves the spec non-liftable with no candidate. The
+  report pairs the proposal with the strict verification of the candidate table on the
+  fixtures, and `-out` writes the table only when liftable and the gate is `verified`,
+  without touching the input. See
+  [docs/lift.md](docs/lift.md).
+- `goltmap`, `golttrace` and `goltverify` accept `-error-format json` to write a failure as
+  one JSON object with a stable code and the rule index or path involved, and every JSON
+  review report carries `"schemaVersion": 1` for consumers.
 
 Optional top-level `title`, `description` and `intent` strings document a table for readers;
 compilation ignores them, and they never change the spec, hash or diff. The full edit
@@ -288,15 +325,22 @@ goltmap -compose fragments.json -input input.json          # compose tables/chai
 goltmap -compose fragments.json -out chainr.json           # export the composed chainr spec
 goltmap -table mapping.json -hash                          # canonical spec SHA-256
 goltlint -spec spec.json                                   # lint a chainr spec
+goltlint -spec spec.json -apply -out fixed.json            # apply suggestions to a copy
 golttrace -spec spec.json -input input.json -strict        # trace a chainr spec
 golttrace -table mapping.json -input input.json -strict    # trace a mapping table
+golttrace -spec spec.json -input input.json -path '$.a' -text   # events that touched one path
+golttrace -spec spec.json -witness -fixtures fixtures/ -text    # inputs for uncovered first-step rules
+goltverify -before old.json -after mapping.json -fixtures fixtures/   # strict behaviour diff
+goltverify -optimize -spec spec.json -fixtures fixtures/ -out candidate.json   # proposed spec rewrites
+goltverify -lift -spec spec.json -fixtures fixtures/ -out table.json            # proposed mapping table
 ```
 
 `fragments.json` is a JSON array whose entries are mapping table objects or chainr spec
 arrays. `goltmap -hash` prints a stable content hash (`golt.CanonicalHash`) suitable for a
 build or deployment step. Flags, exit codes and report shapes are documented in
-[docs/mapping.md](docs/mapping.md), [docs/lint.md](docs/lint.md) and
-[docs/trace.md](docs/trace.md).
+[docs/mapping.md](docs/mapping.md), [docs/lint.md](docs/lint.md),
+[docs/trace.md](docs/trace.md), [docs/verify.md](docs/verify.md),
+[docs/optimize.md](docs/optimize.md) and [docs/lift.md](docs/lift.md).
 
 ## Why
 
@@ -333,8 +377,15 @@ accept a spec that JOLT would reject.
 - [schema/mapping-table.schema.json](schema/mapping-table.schema.json) — JSON Schema
   (draft-07) for mapping table files, for editor completion and structural validation
 - [docs/editing.md](docs/editing.md) — safe edit protocol for changing a mapping table
-- [docs/lint.md](docs/lint.md) — lint findings, replace suggestions, duplicate kinds and CLI
-- [docs/trace.md](docs/trace.md) — trace report schema, provenance, coverage and CLI
+- [docs/lint.md](docs/lint.md) — lint findings, suggestion kinds, applying suggestions on the original text, duplicate kinds and CLI
+- [docs/trace.md](docs/trace.md) — trace report schema, path observations, spec witnesses,
+  provenance, coverage and CLI
+- [docs/verify.md](docs/verify.md) — strict behaviour diff between two programs, gates,
+  report schema and `goltverify`
+- [docs/optimize.md](docs/optimize.md) — conservative spec rewrite passes, conditions, byte
+  counts, report schema, adoption gate and `goltverify -optimize`
+- [docs/lift.md](docs/lift.md) — strict lift of legacy chainr specs to mapping tables, support
+  and rejection matrix, report schema, adoption gate and `goltverify -lift`
 - [docs/semantics.md](docs/semantics.md) — JOLT compatibility contract and deviations
 - [docs/status.md](docs/status.md) — capability matrix and milestone history
 - [docs/release-notes/](docs/release-notes/) — per-version release notes
@@ -372,9 +423,15 @@ moves — in any release, since a difference is a bug rather than a promise.
   `ChangeAdded`, `ChangeRemoved`, `ChangeChanged`, `Change`, `TraceWrite`, `UnresolvedWrite`,
   `Coverage`, `RuleCoverage`, `TableCoverage`, `CanonicalJSON`, `CanonicalHash`, `Provenance`,
   `RuleOrigin`, `TableOrigin`, `Origin`, `OriginKind`, `OriginRule`, `OriginTableEntry`,
-  `OriginTableFallback`, `OriginGenerated`, `TableEntryRef` and `LookupCall` — do not change
-  within `0.x`. One may be added in a minor release; one may be removed or renamed only by
-  raising the minor version.
+  `OriginTableFallback`, `OriginGenerated`, `TableEntryRef`, `LookupCall`, `ObservePath`,
+  `PathSchemaVersion`, `PathEvent`, `PathReport`, `PathEventRuleWrite`,
+  `PathEventUnresolvedWrite`, `PathEventStepChange`, `PathRelationExact`,
+  `PathRelationAncestor`, `PathRelationDescendant`, `SpecWitnessSchemaVersion`, `Fixture`,
+  `FixtureError`, `SpecWitness`, `SpecWitnessGap`, `UnmeasuredTarget`, `SpecWitnessReport`,
+  `SpecWitnesses`, `SpecWitnessesJSON`, `UnmeasuredUnsupportedPath`,
+  `UnmeasuredRequiresEarlierSteps`, `UnmeasuredNoRuleAttribution`, `SpecWitnessTraceFailed`
+  and `SpecWitnessNotCovered` — do not change within `0.x`. One may be added in a minor
+  release; one may be removed or renamed only by raising the minor version.
 - `mapping` carries the same promise for its entry points: `Compile`, `CompileJSON`, `Chain`,
   `ChainJSON`, `Compose`, `ComposeJSON`, `Explain`, `ExplainJSON`, `Diff`, `DiffJSON`,
   `Witnesses`, `WitnessesJSON`, `AffectedFixtures`, `AffectedFixturesJSON`, `RunFixtures`,
@@ -382,9 +439,21 @@ moves — in any release, since a difference is a bug rather than a promise.
   `LookupFunctionName`, and for their result types, `SchemaVersion` and the error code and
   status constants.
 - `lint` carries the same promise for `Check`, `CheckSpec`, `CheckTable`, `CheckDocument`,
-  `Options`, `Spec`, `Table`, `Document`, `Report`, `Finding`, `Suggestion`, `Duplicate`,
-  `SizeEntry`, `Location`, `SchemaVersion`, the finding, suggestion and duplicate code
+  `Apply`, `Options`, `ApplyOptions`, `Spec`, `Table`, `Document`, `Report`, `Finding`,
+  `Suggestion`, `SuggestionRef`, `SkippedEdit`, `ApplyReport`, `Duplicate`, `SizeEntry`,
+  `Location`, `SchemaVersion`, the finding, suggestion, duplicate and skip reason
   constants and the severity constants.
+- `verify` carries the same promise for `CompileSpecJSON`, `CompileSpecValue`,
+  `CompileTableJSON`, `CompileTableValue`, `CompileJSON`, `Compare`, `CompareJSON`, `GateFor`,
+  `Program` (`Kind`, `Hash`), `Fixture`, `SchemaVersion`, `Comparison`, `Result`,
+  `Difference`, `SideError`, `TraceReport`, `TraceSummary`, `RuleWrite`, `UnresolvedWrite`,
+  and the status, gate, side, phase and difference kind constants.
+- `optimize` carries the same promise for `Propose`, `ProposeJSON`, `SchemaVersion`,
+  `Options`, `Stats`, `PassResult`, `Proposal`, and the pass applied, candidate and skipped
+  status constants.
+- `lift` carries the same promise for `Propose`, `ProposeJSON`, `SchemaVersion`, `Options`,
+  `Rejection`, `StepReport`, `Metadata`, `Proposal`, and the step status and rejection code
+  constants.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
 - `utils` carries the same promise, and its names froze with `v0.2.0`: `Navigate`,

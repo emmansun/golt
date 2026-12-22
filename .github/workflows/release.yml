@@ -74,7 +74,7 @@ jobs:
           # the module cache has nothing to save or restore.
           cache: false
 
-      # The three authoring commands ship together with the differential runner
+      # The authoring commands ship together with the differential runner
       # and the corpus it measures against. CGO stays off so the archives run
       # on minimal hosts.
       - name: Build and package
@@ -95,7 +95,7 @@ jobs:
           if [ "$GOOS" = "windows" ]; then
             suffix=".exe"
           fi
-          for command in goltmap goltlint golttrace goltdiff; do
+          for command in goltmap goltlint golttrace goltverify goltdiff; do
             go build -trimpath -ldflags "$ldflags" -o "${stage}/${command}${suffix}" "./cmd/${command}"
           done
           cp LICENSE NOTICE README.md "$stage/"
@@ -121,7 +121,7 @@ jobs:
           set -euo pipefail
           mkdir -p smoke
           tar -xzf dist/golt_*_linux_amd64.tar.gz -C smoke
-          for command in goltmap goltlint golttrace goltdiff; do
+          for command in goltmap goltlint golttrace goltverify goltdiff; do
             output="$(./smoke/${command} -version)"
             if [ "$output" != "${command} ${VERSION}" ]; then
               echo "unexpected ${command} -version output: $output" >&2
@@ -130,10 +130,12 @@ jobs:
           done
           printf '%s\n' '{"rules": [{"from": "a", "to": "b"}]}' > smoke/table.json
           printf '%s\n' '{"a": 1}' > smoke/input.json
+          printf '%s\n' '[{"name": "smoke", "input": {"a": 1}}]' > smoke/fixtures.json
           ./smoke/goltmap -table smoke/table.json -input smoke/input.json > smoke/out.json
           grep -q '"b"' smoke/out.json
           ./smoke/goltlint -table smoke/table.json > /dev/null
           ./smoke/golttrace -table smoke/table.json -input smoke/input.json -strict > /dev/null
+          ./smoke/goltverify -before smoke/table.json -after smoke/table.json -fixtures smoke/fixtures.json -fail-on-mismatch > /dev/null
           (cd smoke && ./goltdiff > /dev/null)
 
       - name: Upload the archive

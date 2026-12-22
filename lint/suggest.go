@@ -19,10 +19,31 @@ func replaceSuggestion(path, name string, candidates []string) []Suggestion {
 		return nil
 	}
 	return []Suggestion{{
-		Kind:    SuggestionReplace,
-		Message: fmt.Sprintf("replace %q with %q", name, nearest),
-		Path:    path,
-		Value:   nearest,
+		Kind:     SuggestionReplace,
+		Message:  fmt.Sprintf("replace %q with %q", name, nearest),
+		Path:     path,
+		Value:    nearest,
+		Expected: name,
+	}}
+}
+
+// replaceFunctionSuggestion proposes swapping the function name inside one
+// modification expression for the nearest known function, keeping the leading
+// '=', the arguments and the rest of the text. The value is the whole rewritten
+// expression, because that is the value a replace edit sets at the path; the
+// finding itself stays pointed at the expression path.
+func replaceFunctionSuggestion(path, expression, name string, candidates []string) []Suggestion {
+	nearest, ok := nearestName(name, candidates)
+	if !ok {
+		return nil
+	}
+	rewritten := "=" + nearest + expression[1+len(name):]
+	return []Suggestion{{
+		Kind:     SuggestionReplaceFunction,
+		Message:  fmt.Sprintf("replace function %q with %q, keeping the arguments and the rest of the expression", name, nearest),
+		Path:     path,
+		Value:    rewritten,
+		Expected: expression,
 	}}
 }
 

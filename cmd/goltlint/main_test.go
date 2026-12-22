@@ -211,3 +211,185 @@ func TestVersionFlag(t *testing.T) {
 		}
 	}
 }
+
+func decodeApplyReport(t *testing.T, raw []byte) lint.ApplyReport {
+	t.Helper()
+	var report lint.ApplyReport
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatalf("decoding the apply report %s: %v", raw, err)
+	}
+	return report
+}
+
+// TestReportCarriesSourceDigests: a plain lint run records the SHA-256 of the
+// source text so an apply step can tell whether a report is stale.
+func TestReportCarriesSourceDigests(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation": "shift", "spec": {"a": "b"}}]`)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-spec", spec}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+	}
+	report := decodeReport(t, stdout.Bytes())
+	if len(report.SourceDigests) != 1 || len(report.SourceDigests[spec]) != 64 {
+		t.Errorf("source digests are %v, want one SHA-256 for %q", report.SourceDigests, spec)
+	}
+}
+
+// TestApplyWritesEditedTextOutsideInput: -apply writes the ApplyReport JSON to
+// stdout, writes the edited text to -out keeping comments and number literals,
+// leaves the input file untouched and exits 0 when the result is clean.
+func TestApplyWritesEditedTextOutsideInput(t *testing.T) {
+	dir := t.TempDir()
+	const specText = "// keep\n[{\"spec\": {\"a\": 1e2}, \"operation\": \"shif\"}]\n"
+	spec := writeFile(t, dir, "spec.json", specText)
+	out := filepath.Join(dir, "fixed.json")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-spec", spec, "-apply", "-out", out}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+	}
+	report := decodeApplyReport(t, stdout.Bytes())
+	if report.SchemaVersion != lint.SchemaVersion || len(report.Applied) != 1 || len(report.Skipped) != 0 {
+		t.Errorf("apply report is %+v, want schema 1, one applied and nothing skipped", report)
+	}
+	if !strings.Contains(stdout.String(), `"applied"`) || !strings.Contains(stdout.String(), `"skipped"`) {
+		t.Errorf("stdout is %s, want applied and skipped fields", stdout.String())
+	}
+	fixed, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("reading the edited file: %v", err)
+	}
+	want := "// keep\n[{\"spec\": {\"a\": 1e2}, \"operation\": \"shift\"}]\n"
+	if string(fixed) != want {
+		t.Errorf("edited file is %q, want %q", fixed, want)
+	}
+	original, err := os.ReadFile(spec)
+	if err != nil || string(original) != specText {
+		t.Errorf("input file changed to %q (err %v); -apply must not edit the input", original, err)
+	}
+	if !strings.Contains(stderr.String(), "applied: 1, skipped: 0") {
+		t.Errorf("stderr is %q", stderr.String())
+	}
+}
+
+// TestApplyTableSuggestion: -apply works on a mapping table and only the
+// misspelled lookup name changes.
+func TestApplyTableSuggestion(t *testing.T) {
+	dir := t.TempDir()
+	const tableText = `{"lookups": {"country": {"entries": {"US": "United States"}}}, "rules": [{"from": "a", "to": "b", "lookup": "contry", "unknown": "drop"}]}`
+	table := writeFile(t, dir, "table.json", tableText)
+	out := filepath.Join(dir, "fixed.json")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-table", table, "-apply", "-out", out}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+	}
+	report := decodeApplyReport(t, stdout.Bytes())
+	if len(report.Applied) != 1 || len(report.Skipped) != 0 {
+		t.Errorf("apply report is %+v, want one applied", report)
+	}
+	fixed, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("reading the edited file: %v", err)
+	}
+	want := strings.Replace(tableText, `"lookup": "contry"`, `"lookup": "country"`, 1)
+	if string(fixed) != want {
+		t.Errorf("edited file is %q, want %q", fixed, want)
+	}
+}
+
+// TestApplyWithoutOutLeavesInputAlone: -apply without -out reports what would
+// be applied and still never writes the input file.
+func TestApplyWithoutOutLeavesInputAlone(t *testing.T) {
+	dir := t.TempDir()
+	const specText = `[{"operation": "shif", "spec": {"a": "b"}}]`
+	spec := writeFile(t, dir, "spec.json", specText)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-spec", spec, "-apply"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+	}
+	report := decodeApplyReport(t, stdout.Bytes())
+	if len(report.Applied) != 1 || len(report.Skipped) != 0 {
+		t.Errorf("apply report is %+v, want one applied", report)
+	}
+	original, err := os.ReadFile(spec)
+	if err != nil || string(original) != specText {
+		t.Errorf("input file changed to %q (err %v); -apply without -out must not edit the input", original, err)
+	}
+}
+
+// TestApplyRefusesOutSameAsInput: -out naming the input path is a usage error
+// and the input file is left exactly as it was.
+func TestApplyRefusesOutSameAsInput(t *testing.T) {
+	dir := t.TempDir()
+	const specText = `[{"operation": "shif", "spec": {"a": "b"}}]`
+	spec := writeFile(t, dir, "spec.json", specText)
+	for _, out := range []string{spec, filepath.Join(dir, ".", "spec.json")} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", spec, "-apply", "-out", out}, &stdout, &stderr); code != 2 {
+			t.Errorf("out %s exit is %d, want 2: %s", out, code, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("out %s stdout is %q, want empty", out, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "must not name the input path") {
+			t.Errorf("stderr is %q, want the in-place refusal", stderr.String())
+		}
+	}
+	original, err := os.ReadFile(spec)
+	if err != nil || string(original) != specText {
+		t.Errorf("input file changed to %q (err %v); -apply must never edit the input", original, err)
+	}
+}
+
+// TestApplyRequiresOneInput: -apply takes exactly one -spec, -table or -json.
+func TestApplyRequiresOneInput(t *testing.T) {
+	dir := t.TempDir()
+	one := writeFile(t, dir, "one.json", `[{"operation": "shift", "spec": {"a": "b"}}]`)
+	two := writeFile(t, dir, "two.json", `[{"operation": "shift", "spec": {"a": "b"}}]`)
+	document := writeFile(t, dir, "doc.json", `{}`)
+	for _, args := range [][]string{
+		{"-apply"},
+		{"-apply", "-spec", one, "-table", document},
+		{"-apply", "-spec", one, "-spec", two},
+		{"-apply", "-json", document, "-spec", one},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Errorf("%q exit is %d, want 2: %s", args, code, stderr.String())
+		}
+	}
+}
+
+// TestApplyExitsOneOnSkippedOrRemainingErrors: a skipped suggestion exits 1
+// with the reason on stderr, and so does an applied batch whose edited text
+// still has an error finding.
+func TestApplyExitsOneOnSkippedOrRemainingErrors(t *testing.T) {
+	dir := t.TempDir()
+	document := writeFile(t, dir, "config.json", `{"config": {"rules": "[{\"operation\":\"shif\",\"spec\":{}}]"}}`)
+	out := filepath.Join(dir, "fixed.json")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-json", document, "-apply", "-out", out}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+	}
+	report := decodeApplyReport(t, stdout.Bytes())
+	if len(report.Applied) != 1 || len(report.Skipped) != 1 || report.Skipped[0].Reason != lint.SkipMissingTarget {
+		t.Errorf("apply report is %+v, want one applied and one missing-target skip", report)
+	}
+	if !strings.Contains(stderr.String(), "skipped $.config.rules[0].operation: missing-target") {
+		t.Errorf("stderr is %q", stderr.String())
+	}
+
+	spec := writeFile(t, dir, "spec.json", `[{"operation": "shif", "spec": {"a": "b"}}, {"operation": "does-not-exist", "spec": {}}]`)
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"-spec", spec, "-apply"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("remaining error exit is %d, want 1: %s", code, stderr.String())
+	}
+	report = decodeApplyReport(t, stdout.Bytes())
+	if len(report.Applied) != 1 || len(report.Skipped) != 0 {
+		t.Errorf("apply report is %+v, want one applied and nothing skipped", report)
+	}
+	if !strings.Contains(stderr.String(), "findings after apply: 1 error(s), 0 warning(s)") {
+		t.Errorf("stderr is %q, want the remaining error count", stderr.String())
+	}
+}

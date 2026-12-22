@@ -45,6 +45,7 @@ import (
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/errorreport"
+	"github.com/emmansun/golt/internal/fixtureio"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -172,9 +173,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(errorreport.CodeIO, err, 2)
 		}
 		if *fixturesPath != "" {
-			fixtures, err := loadFixtures(*fixturesPath)
+			fixtures, err := fixtureio.Load(*fixturesPath)
 			if err != nil {
-				return fail(fixtureErrorCode(err), err, fixtureExitCode(err))
+				return fail(fixtureio.ErrorCode(err), err, fixtureio.ExitCode(err))
 			}
 			report, err := mapping.AffectedFixturesJSON(before, after, fixtures)
 			if err != nil {
@@ -258,9 +259,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		var fixtures []mapping.Fixture
 		if *fixturesPath != "" {
-			fixtures, err = loadFixtures(*fixturesPath)
+			fixtures, err = fixtureio.Load(*fixturesPath)
 			if err != nil {
-				return fail(fixtureErrorCode(err), err, fixtureExitCode(err))
+				return fail(fixtureio.ErrorCode(err), err, fixtureio.ExitCode(err))
 			}
 		}
 		report, err := mapping.WitnessesJSON(source, fixtures)
@@ -282,9 +283,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(errorreport.CodeIO, err, 2)
 		}
-		fixtures, err := loadFixtures(*fixturesPath)
+		fixtures, err := fixtureio.Load(*fixturesPath)
 		if err != nil {
-			return fail(fixtureErrorCode(err), err, fixtureExitCode(err))
+			return fail(fixtureio.ErrorCode(err), err, fixtureio.ExitCode(err))
 		}
 		report, err := mapping.RunFixturesJSON(source, fixtures)
 		if err != nil {
@@ -375,16 +376,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fail(errorreport.CodeIO, err, 2)
 	}
 	return 0
-}
-
-// fixtureErrorCode names the failure code of a loadFixtures error: a fixture
-// document that could not be decoded is a decode error, anything else is I/O.
-func fixtureErrorCode(err error) string {
-	var decodeErr *fixtureDecodeError
-	if errors.As(err, &decodeErr) {
-		return errorreport.CodeDecode
-	}
-	return errorreport.CodeIO
 }
 
 func writeText(path, text string, stdout io.Writer) error {

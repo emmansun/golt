@@ -13,6 +13,15 @@ The [playground](https://emmansun.github.io/golt/) shows this report under its
 **Trace** tab for every example, whether the rules are a chainr spec or a
 mapping table.
 
+Two companions answer narrower questions about the same traced run.
+[Path observations](#path-observations) (`Trace.ObservePath`) list the events
+that touched one document path or a parent or child of it; the report describes
+this run only and is not a complete lineage of the final value.
+[Spec witnesses](#spec-witnesses) (`SpecWitnesses` and `SpecWitnessesJSON`)
+generate minimal inputs for the rules of the first step that no fixture covers,
+tracing each candidate before reporting it; a target listed as unmeasured or as
+a gap is not claimed to be unreachable.
+
 ## API
 
 ```go
@@ -277,6 +286,169 @@ with hundreds of entries would hide a table rule the input missed. A `rule`
 kind rule that matched nothing is still listed, and `golttrace -strict` fails
 on those as before.
 
+### Path observations
+
+`Trace.ObservePath` takes a document path and returns the events of the traced
+run that wrote, changed or failed to write that path, a parent of it or a child
+of it, in step order:
+
+```go
+report, err := chain.Trace(document, nil)
+if err != nil {
+	return err
+}
+observed := report.ObservePath("$.lines[0].code")
+fmt.Println(observed.Text())
+```
+
+The report encodes as `"schemaVersion": 1` (`golt.PathSchemaVersion`):
+
+```json
+{
+  "schemaVersion": 1,
+  "path": "$.orderId",
+  "events": [
+    {
+      "step": 0,
+      "operation": "shift",
+      "kind": "rule-write",
+      "rule": "$.order.id",
+      "from": "$.order.id",
+      "to": "$.orderId",
+      "relation": "exact",
+      "change": {"path": "$.orderId", "kind": "added", "before": null, "after": "A1"},
+      "attributed": true
+    }
+  ]
+}
+```
+
+| `PathReport` / `PathEvent` field | Meaning |
+| --- | --- |
+| `path` | the document path the report observed |
+| `events` | the matching events in step order; never `null`, an untouched path encodes `[]` |
+| `step`, `operation` | which step the event belongs to |
+| `kind` | `rule-write`, `unresolved-write` or `step-change` |
+| `rule` | the left hand side path of the rule, for `rule-write` and `unresolved-write` |
+| `from` | the document path a shift rule read, or the path an unresolved write matched; absent for a modify rule |
+| `to` | the document path written, for `rule-write` |
+| `relation` | how the observed path relates to the path that matched: `exact`, `ancestor` (the event path is a strict ancestor, so a subtree holding the observed path was added, removed or replaced) or `descendant` (the event path is below the observed path) |
+| `change` | the step change at the matched path, or the nearest ancestor change when a whole subtree was added, removed or replaced; absent for `unresolved-write` |
+| `attributed` | `true` for events of shift and modify-* rules; `false` for a `step-change`, because default, remove, cardinality and sort report no rules |
+
+How events are chosen:
+
+- A `shift` or `modify-*` step only yields rule events. A write whose target or
+  read path is the observed path or a parent or child of it becomes a
+  `rule-write`; the closest relation wins (an exact match beats an ancestor,
+  which beats a descendant), and the change attached is the one at the matched
+  path. A match through the read side is how observing an input member that a
+  shift rule consumed reports that consumption.
+- A matched rule whose output path could not be resolved becomes an
+  `unresolved-write`, matched on its `from` path or, failing that, its rule
+  path. It carries no change.
+- The other operations (`default`, `remove`, `cardinality`, `sort`) yield
+  `step-change` events from their `changes`, with `attributed` false.
+- Relation and prefix checks respect path-segment boundaries: `$.a` never
+  matches `$.ab`.
+
+The report describes **this traced run only**. It is not a complete lineage of
+the value at the observed path: a later step may rewrite, remove or rebuild the
+path, and a `rule-write` names only the rule that wrote at the matched path, not
+the rules behind the value it carried. A path the run never touched yields an
+empty `events` list — that says nothing about other inputs. `golttrace -path`
+prints the same report and `-text` prints it one step per line:
+
+```
+path: $.orderId
+events: 1
+  step 0 shift
+    rule-write $.order.id: $.order.id -> $.orderId (exact, added)
+```
+
+### Spec witnesses
+
+`SpecWitnesses` compiles a chainr spec, traces the supplied fixtures and
+generates a minimal input for every rule of the **first** step that no fixture
+covered:
+
+```go
+report, err := golt.SpecWitnesses(spec, []golt.Fixture{{"order", document}})
+if err != nil {
+	return err
+}
+report, err = golt.SpecWitnessesJSON(rawSpec, fixtures)
+```
+
+`golt.Fixture` is `{Name, Input}` and is the root package's own type;
+`mapping.Fixture` and `mapping.Witnesses` are unchanged. Fixtures are traced in
+name order. A fixture name that is empty or duplicated, and a fixture whose
+trace fails, are refused with a `*golt.FixtureError` whose message starts with
+`invalid-fixture:`; `SpecWitnessesJSON` returns a decoding error for malformed
+JSON and the compilation error for an invalid spec.
+
+The report encodes as `"schemaVersion": 1` (`golt.SpecWitnessSchemaVersion`):
+
+| `SpecWitnessReport` / entry field | Meaning |
+| --- | --- |
+| `witnesses` | one traced minimal input per uncovered first-step rule; always a list, possibly empty |
+| `gaps` | uncovered first-step rules whose generated candidate did not verify (`omitempty`) |
+| `unmeasured` | targets this version does not generate inputs for (`omitempty`) |
+| `SpecWitness`: `step`, `operation`, `rule`, `input` | the rule the witness covers and the input that was traced to confirm it |
+| `SpecWitnessGap`: `step`, `operation`, `rule`, `code`, `reason` | `code` is `trace-failed` when tracing the candidate failed, or `not-covered` when it traced cleanly but the target rule did not match |
+| `UnmeasuredTarget`: `step`, `operation`, `rule`, `reason` | `rule` is absent for a step that reports no rules; `reason` is `unsupported-path`, `requires-earlier-steps` or `no-rule-attribution` |
+
+What is measured, and what is not:
+
+- Only the first step runs on the input the chain was given. Uncovered rules of
+  later steps are listed with reason `requires-earlier-steps`, because they run
+  on the previous step's output; fixtures that cover them remove them from the
+  report.
+- Within the first step, only a rule whose left hand side is made of literal
+  keys, escaped literal keys and `[]` segments gets a candidate input. A star, a
+  constant `#(...)`, a path reference, an explicit index, a transpose or an
+  alternation puts the rule and its subtree under `unmeasured` with reason
+  `unsupported-path`.
+- Every candidate is built as the smallest document that has the rule's path
+  (`"x"` at the leaf, one element per `[]` segment) and then traced through the
+  compiled chain. A trace failure is a gap with `trace-failed`; a trace that
+  does not make the target rule match is a gap with `not-covered`. An `[]`
+  segment is a supported candidate but `[]` does not match an array index on a
+  shift left hand side, so such a rule lands in `gaps` rather than `witnesses`.
+- Steps whose operation reports no rules (`default`, `remove`, `cardinality`,
+  `sort`) appear once per step with reason `no-rule-attribution`. It says the
+  tool cannot measure them; it is not a statement that their targets are
+  unreachable.
+
+A witness is confirmed against the compiled chain before it is reported, but
+only for the rule it names and only in that traced run. An `unmeasured` or
+`gaps` entry is not evidence that a target is unreachable, and a report with an
+empty `witnesses` list only says the fixtures covered every first-step rule
+this version can measure.
+
+```json
+{
+  "schemaVersion": 1,
+  "witnesses": [
+    {"step": 0, "operation": "shift", "rule": "$.order.id", "input": {"order": {"id": "x"}}}
+  ],
+  "unmeasured": [
+    {"step": 0, "operation": "shift", "rule": "$.items.*.sku", "reason": "unsupported-path"},
+    {"step": 1, "operation": "default", "reason": "no-rule-attribution"}
+  ]
+}
+```
+
+The same report with `golttrace -spec chainr.json -witness -text`:
+
+```
+witnesses: 1
+  step 0 shift $.order.id: {"order":{"id":"x"}}
+unmeasured: 2
+  step 0 shift $.items.*.sku: unsupported-path
+  step 1 default: no-rule-attribution
+```
+
 ## Command line
 
 `cmd/golttrace` runs a spec or a mapping table over one document:
@@ -287,15 +459,23 @@ go run ./cmd/golttrace -table mapping.json -input in.json        # compile a tab
 go run ./cmd/golttrace -spec chainr.json -input in.json -out report.json
 go run ./cmd/golttrace -spec chainr.json -input in.json -strict
 go run ./cmd/golttrace -table mapping.json -input in.json -error-format json
+go run ./cmd/golttrace -spec chainr.json -input in.json -path $.orderId
+go run ./cmd/golttrace -spec chainr.json -input in.json -path $.orderId -text
+go run ./cmd/golttrace -spec chainr.json -witness -fixtures fixtures/
+go run ./cmd/golttrace -spec chainr.json -witness -text
 ```
 
 | flag | meaning |
 | --- | --- |
 | `-spec` | a chainr spec to trace |
 | `-table` | a mapping table to compile and trace; give exactly one of `-spec` and `-table` |
-| `-input` | the document to transform (required) |
-| `-out` | write the JSON report to this file instead of stdout |
-| `-strict` | exit 1 when the report has unmatched input or unused rules |
+| `-input` | the document to transform (required unless `-witness` is given) |
+| `-out` | write the report to this file instead of stdout |
+| `-strict` | exit 1 when the trace has unmatched input or unused rules |
+| `-path` | report the events that touched one document path instead of the trace report |
+| `-witness` | with `-spec`, report minimal inputs for the uncovered first-step rules; refuses `-table`, `-path`, `-input` and `-strict` |
+| `-fixtures` | fixture file or directory of fixture documents for `-witness`; requires `-witness` |
+| `-text` | write the report as text instead of JSON; requires `-path` or `-witness` |
 | `-error-format` | write failures to stderr as `text` (the default) or as one JSON object with a stable code and location; see [mapping.md](mapping.md#structured-errors) |
 | `-version` | print the command version and exit |
 
@@ -323,6 +503,21 @@ tables:
 
 A hand written spec prints no `tables` section.
 
+With `-path` the report written to stdout or `-out` is the `PathReport` of that
+path, and the trace summary on stderr is followed by one line:
+
+```
+path: $.orderId, events: 1
+```
+
+With `-witness` no document is traced as the report subject: the fixtures name
+covered rules, every uncovered candidate is traced internally, and the witness
+report is written to stdout or `-out`. The stderr summary is one line:
+
+```
+witnesses: 1, gaps: 0, unmeasured: 2
+```
+
 With `-error-format json` a failure is written to stderr as one compact JSON
 object instead of the text line, with the same exit status; the codes, location
 fields and fallback codes are listed in
@@ -332,7 +527,7 @@ keeps the standard flag error and usage output (exit 2).
 | exit | meaning |
 |---|---|
 | 0 | the run completed (`-h` and `-version` included); with `-strict`, also no coverage gaps |
-| 1 | the spec or table was rejected, the input could not be decoded, the transform failed, or `-strict` found unmatched input or unused rules |
+| 1 | the spec or table was rejected, the input or a fixture source could not be decoded, a fixture name is invalid or a fixture failed to trace, the transform failed, or `-strict` found unmatched input or unused rules |
 | 2 | the arguments are wrong, or a file could not be read or written |
 
 With `-strict` the report is still written before the command exits 1, so a CI

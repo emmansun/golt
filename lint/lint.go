@@ -52,6 +52,12 @@ const (
 	// SuggestionReplace proposes replacing the value at the suggestion's path
 	// with Value, for example a misspelled name with the nearest known one.
 	SuggestionReplace = "replace"
+	// SuggestionReplaceFunction proposes replacing a modification expression
+	// string with Value, which differs from the old expression only in the
+	// function name: the leading '=', the arguments and the rest of the text
+	// are kept. It is used for a misspelled function inside an expression,
+	// where SuggestionReplace would wipe out the arguments as well.
+	SuggestionReplaceFunction = "replace-function"
 )
 
 // Kinds of duplicate a Report can list.
@@ -79,12 +85,20 @@ const (
 type Spec struct {
 	Name  string
 	Value any
+	// Text is the original JSON text of the source when the caller has it. When
+	// set, the report records its SHA-256 in SourceDigests so an apply step can
+	// refuse a stale report. Check does not parse it; it must be the text Value
+	// was decoded from.
+	Text []byte
 }
 
 // Table is one mapping table to check.
 type Table struct {
 	Name  string
 	Value any
+	// Text is the original JSON text of the source when the caller has it; see
+	// Spec.Text.
+	Text []byte
 }
 
 // Document is any JSON document to scan. A document is not validated as a spec
@@ -93,6 +107,9 @@ type Table struct {
 type Document struct {
 	Name  string
 	Value any
+	// Text is the original JSON text of the source when the caller has it; see
+	// Spec.Text.
+	Text []byte
 }
 
 // Options tunes a check. The zero value uses the standard registry, the default
@@ -128,12 +145,17 @@ func (l Location) String() string {
 }
 
 // Suggestion is one proposed edit for a Finding. It is advice only: lint never
-// applies it, and a finding that has no safe guess carries no suggestion.
+// applies it on its own, and a finding that has no safe guess carries no
+// suggestion. [Apply] applies suggestions on request.
 type Suggestion struct {
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
 	Path    string `json:"path,omitempty"`
 	Value   any    `json:"value,omitempty"`
+	// Expected is the value the path held when the suggestion was produced.
+	// Apply refuses to edit a target that no longer holds it, so a report built
+	// against a different document is caught before anything is written.
+	Expected any `json:"expected,omitempty"`
 }
 
 // Finding is one diagnostic.
@@ -171,6 +193,11 @@ type Report struct {
 	Findings      []Finding   `json:"findings"`
 	Duplicates    []Duplicate `json:"duplicates"`
 	Largest       []SizeEntry `json:"largest"`
+	// SourceDigests maps each source name to the lowercase SHA-256 of its
+	// original text, for sources checked with Text. It is omitted when no
+	// source text was supplied. [Apply] compares it with the text it is given
+	// and refuses a report that belongs to different bytes.
+	SourceDigests map[string]string `json:"sourceDigests,omitempty"`
 }
 
 // HasErrors reports whether the report holds an error finding or a duplicate
@@ -194,12 +221,15 @@ func (r Report) HasErrors() bool {
 func Check(specs []Spec, tables []Table, documents []Document, opts Options) Report {
 	l := newLinter(opts)
 	for _, spec := range specs {
+		l.recordSourceDigest(spec.Name, spec.Text)
 		l.lintSpec(spec)
 	}
 	for _, table := range tables {
+		l.recordSourceDigest(table.Name, table.Text)
 		l.lintTable(table)
 	}
 	for _, document := range documents {
+		l.recordSourceDigest(document.Name, document.Text)
 		l.scan(document.Name, document.Value, "$", nil, false, 0)
 	}
 	l.finish()
@@ -280,6 +310,16 @@ func newLinter(opts Options) *linter {
 
 func (l *linter) addFinding(finding Finding) {
 	l.report.Findings = append(l.report.Findings, finding)
+}
+
+func (l *linter) recordSourceDigest(name string, text []byte) {
+	if text == nil {
+		return
+	}
+	if l.report.SourceDigests == nil {
+		l.report.SourceDigests = make(map[string]string, 1)
+	}
+	l.report.SourceDigests[name] = hashBytes(text)
 }
 
 func hashBytes(encoded []byte) string {

@@ -2,16 +2,28 @@
 // and reports what each step did and which rules and input leaves the run
 // exercised.
 //
+// With -path the command reports the events of the run that touched one
+// document path, or a parent or child of it, in step order. With -spec and
+// -witness it reports minimal inputs for the rules of the first step that no
+// fixture covers; later steps and paths the generator does not model are listed
+// as unmeasured rather than unreachable.
+//
 // The JSON report goes to stdout unless -out names a file. A human summary goes
 // to stderr, so the report can be piped somewhere without it in the way. With
+// -text the report is written as compact text instead of JSON. With
 // -error-format json a failure is written to stderr as one JSON object
 // carrying a stable code and, for a mapping table, the location of the problem.
 //
+// A path report describes the traced run only and is not a complete lineage of
+// the final value. A witness covers its rule in the traced run that verified
+// it; it says nothing about the targets listed as unmeasured or as gaps.
+//
 // Exit status is 0 when the run completed, 1 when the spec or table was
-// rejected, the input cannot be decoded or the transform fails, and 2 when the
-// arguments are wrong or a file cannot be read or written. With -strict the
-// status is also 1 when the report lists unmatched input leaves or unused
-// rules, which makes a full-coverage fixture a gate.
+// rejected, the input or a fixture cannot be decoded, a fixture is invalid or
+// the transform fails, and 2 when the arguments are wrong or a file cannot be
+// read or written. With -strict the status is also 1 when the report lists
+// unmatched input leaves or unused rules, which makes a full-coverage fixture a
+// gate.
 package main
 
 import (
@@ -26,6 +38,7 @@ import (
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/errorreport"
+	"github.com/emmansun/golt/internal/fixtureio"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -34,7 +47,7 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if buildinfo.Requested(args, "spec", "table", "input", "out", "error-format") {
+	if buildinfo.Requested(args, "spec", "table", "input", "out", "error-format", "path", "fixtures") {
 		fmt.Fprintf(stdout, "golttrace %s\n", buildinfo.String())
 		return 0
 	}
@@ -49,8 +62,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	specPath := flags.String("spec", "", "the chainr spec to trace")
 	tablePath := flags.String("table", "", "the mapping table to compile and trace")
 	inputPath := flags.String("input", "", "the document to transform (required)")
-	outPath := flags.String("out", "", "write the JSON report to this file instead of stdout")
+	outPath := flags.String("out", "", "write the report to this file instead of stdout")
 	strict := flags.Bool("strict", false, "exit 1 when the trace has unmatched input or unused rules")
+	path := flags.String("path", "", "report the events that touched one document path")
+	witness := flags.Bool("witness", false, "report minimal inputs for the rules no fixture covers (-spec only)")
+	fixturesPath := flags.String("fixtures", "", "fixture file or directory of fixture documents for -witness")
+	text := flags.Bool("text", false, "write the report as text instead of JSON")
 	errorFormatFlag := flags.String("error-format", errorreport.FormatText, "write errors as text or as a JSON object: text or json")
 	version := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
@@ -71,6 +88,33 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *version {
 		fmt.Fprintf(stdout, "golttrace %s\n", buildinfo.String())
 		return 0
+	}
+	if *witness {
+		if *tablePath != "" {
+			return fail(errorreport.CodeUsage, errors.New("-witness only works with -spec, not -table"), 2)
+		}
+		if *specPath == "" {
+			return fail(errorreport.CodeUsage, errors.New("-witness requires -spec"), 2)
+		}
+		if *path != "" {
+			return fail(errorreport.CodeUsage, errors.New("-witness cannot be combined with -path"), 2)
+		}
+		if *inputPath != "" {
+			return fail(errorreport.CodeUsage, errors.New("-witness does not take -input"), 2)
+		}
+		if *strict {
+			return fail(errorreport.CodeUsage, errors.New("-witness cannot be combined with -strict"), 2)
+		}
+		if flags.NArg() != 0 {
+			return fail(errorreport.CodeUsage, fmt.Errorf("unexpected argument %q", flags.Arg(0)), 2)
+		}
+		return runWitness(*specPath, *fixturesPath, *outPath, *text, fail, stdout, stderr)
+	}
+	if *fixturesPath != "" {
+		return fail(errorreport.CodeUsage, errors.New("-fixtures requires -witness"), 2)
+	}
+	if *text && *path == "" {
+		return fail(errorreport.CodeUsage, errors.New("-text requires -path or -witness"), 2)
 	}
 	if (*specPath == "") == (*tablePath == "") {
 		return fail(errorreport.CodeUsage, errors.New("give exactly one of -spec and -table"), 2)
@@ -98,6 +142,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(errorreport.CodeTransform, err, 1)
 	}
+	if *path != "" {
+		observation := report.ObservePath(*path)
+		if *text {
+			if err := writeText(*outPath, observation.Text(), stdout); err != nil {
+				return fail(errorreport.CodeIO, err, 2)
+			}
+		} else if err := writeReport(*outPath, observation, stdout); err != nil {
+			return fail(errorreport.CodeIO, err, 2)
+		}
+		summarize(stderr, report)
+		fmt.Fprintf(stderr, "path: %s, events: %d\n", observation.Path, len(observation.Events))
+		if *strict && (len(report.Coverage.UnmatchedInput) != 0 || len(report.Coverage.UnusedRules()) != 0) {
+			return 1
+		}
+		return 0
+	}
 	if err := writeReport(*outPath, report, stdout); err != nil {
 		return fail(errorreport.CodeIO, err, 2)
 	}
@@ -105,6 +165,48 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *strict && (len(report.Coverage.UnmatchedInput) != 0 || len(report.Coverage.UnusedRules()) != 0) {
 		return 1
 	}
+	return 0
+}
+
+// runWitness reports minimal inputs for the rules of the first step that no
+// fixture covers. A fixture that cannot be traced and an invalid fixture name
+// are reported with the invalid-fixture code; a spec that does not compile is
+// an invalid spec; a malformed fixture source is a decode error.
+func runWitness(specPath, fixturesPath, outPath string, text bool, fail func(string, error, int) int, stdout, stderr io.Writer) int {
+	rawSpec, err := os.ReadFile(specPath)
+	if err != nil {
+		return fail(errorreport.CodeIO, err, 2)
+	}
+	spec, err := golt.Decode(rawSpec)
+	if err != nil {
+		return fail(errorreport.CodeDecode, err, 1)
+	}
+	var fixtures []golt.Fixture
+	if fixturesPath != "" {
+		loaded, err := fixtureio.Load(fixturesPath)
+		if err != nil {
+			return fail(fixtureio.ErrorCode(err), err, fixtureio.ExitCode(err))
+		}
+		for _, fixture := range loaded {
+			fixtures = append(fixtures, golt.Fixture{Name: fixture.Name, Input: fixture.Input})
+		}
+	}
+	report, err := golt.SpecWitnesses(spec, fixtures)
+	if err != nil {
+		var fixtureErr *golt.FixtureError
+		if errors.As(err, &fixtureErr) {
+			return fail(mapping.CodeInvalidFixture, err, 1)
+		}
+		return fail(errorreport.CodeInvalidSpec, err, 1)
+	}
+	if text {
+		if err := writeText(outPath, report.Text(), stdout); err != nil {
+			return fail(errorreport.CodeIO, err, 2)
+		}
+	} else if err := writeReport(outPath, report, stdout); err != nil {
+		return fail(errorreport.CodeIO, err, 2)
+	}
+	fmt.Fprintf(stderr, "witnesses: %d, gaps: %d, unmeasured: %d\n", len(report.Witnesses), len(report.Gaps), len(report.Unmeasured))
 	return 0
 }
 
@@ -135,19 +237,28 @@ func compile(specPath, tablePath string, fail func(string, error, int) int) (*go
 	return chain, 0
 }
 
-func writeReport(path string, report *golt.Trace, stdout io.Writer) error {
+func writeReport(path string, value any, stdout io.Writer) error {
 	if path == "" {
-		return encode(stdout, report)
+		return encode(stdout, value)
 	}
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	if err := encode(f, report); err != nil {
+	if err := encode(f, value); err != nil {
 		f.Close()
 		return err
 	}
 	return f.Close()
+}
+
+// writeText writes a text report to stdout or to path.
+func writeText(path, text string, stdout io.Writer) error {
+	if path == "" {
+		_, err := io.WriteString(stdout, text)
+		return err
+	}
+	return os.WriteFile(path, []byte(text), 0o600)
 }
 
 func encode(w io.Writer, value any) error {

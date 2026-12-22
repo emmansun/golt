@@ -21,13 +21,15 @@ const (
 // Fallback codes used when an error does not come from the mapping package and
 // therefore carries no structured code of its own.
 const (
-	CodeUsage       = "usage"
-	CodeIO          = "io-error"
-	CodeMapping     = "mapping-error"
-	CodeDecode      = "decode-error"
-	CodeInvalidSpec = "invalid-spec"
-	CodeTransform   = "transform-error"
-	CodeInternal    = "internal-error"
+	CodeUsage               = "usage"
+	CodeIO                  = "io-error"
+	CodeMapping             = "mapping-error"
+	CodeDecode              = "decode-error"
+	CodeInvalidSpec         = "invalid-spec"
+	CodeNoCandidate         = "no-candidate"
+	CodeUnverifiedCandidate = "unverified-candidate"
+	CodeTransform           = "transform-error"
+	CodeInternal            = "internal-error"
 )
 
 // Detail is the JSON form of one command failure. Rule is a pointer so rule 0

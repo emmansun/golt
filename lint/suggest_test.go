@@ -105,14 +105,31 @@ func TestSuggestionsForUnknownOperation(t *testing.T) {
 }
 
 // TestUnknownModifyExpressionSuggestion: an unknown function inside a modify
-// expression carries the suggestion at the expression's path.
+// expression carries a replace-function suggestion at the expression's path,
+// whose value keeps the '=', the arguments and the rest of the text.
 func TestUnknownModifyExpressionSuggestion(t *testing.T) {
 	spec := decode(t, `[{"operation": "modify-overwrite-beta", "spec": {
-		"a": "=toUper(@(1,b))",
+		"a": "=toUper(@(1,b),'x')",
 		"b": "=definitelyUnknown"
 	}}]`)
 	report := CheckSpec(Spec{Name: "spec.json", Value: spec}, Options{MinDuplicateBytes: 1 << 20})
-	requireReplaceSuggestion(t, findingWithPath(report, CodeUnknownFunction, "$[0].spec.a"), "$[0].spec.a", "toUpper")
+	finding := findingWithPath(report, CodeUnknownFunction, "$[0].spec.a")
+	if finding == nil {
+		t.Fatal("finding is missing")
+	}
+	if len(finding.Suggestions) != 1 {
+		t.Fatalf("suggestions of %s are %+v, want one", finding.Path, finding.Suggestions)
+	}
+	suggestion := finding.Suggestions[0]
+	if suggestion.Kind != SuggestionReplaceFunction || suggestion.Path != "$[0].spec.a" {
+		t.Errorf("suggestion is %+v, want a replace-function at $[0].spec.a", suggestion)
+	}
+	if suggestion.Value != "=toUpper(@(1,b),'x')" {
+		t.Errorf("suggestion value is %#v, want the expression with only the function name replaced", suggestion.Value)
+	}
+	if suggestion.Expected != "=toUper(@(1,b),'x')" {
+		t.Errorf("suggestion expected is %#v, want the old expression", suggestion.Expected)
+	}
 	requireNoSuggestions(t, findingWithPath(report, CodeUnknownFunction, "$[0].spec.b"))
 }
 

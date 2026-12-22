@@ -33,9 +33,12 @@ if report.HasErrors() {
 `Check` inspects specs, tables and documents in order and returns one combined
 report; `CheckSpec`, `CheckTable` and `CheckDocument` wrap it for one input.
 `Spec`, `Table` and `Document` each carry a `Name` and a decoded `Value`
-(`*golt.Object`, `*golt.Array`, `string`, `bool`, `json.Number`, `nil`). A
-document is not validated as a spec or table, but its duplicates, rule set
-identities and escaped JSON strings are checked.
+(`*golt.Object`, `*golt.Array`, `string`, `bool`, `json.Number`, `nil`), plus an
+optional `Text`, the original JSON bytes `Value` was decoded from. When `Text`
+is set, `Report.SourceDigests` maps the source name to the SHA-256 of those
+bytes so [Apply](#applying-suggestions) can refuse a stale report. A document
+is not validated as a spec or table, but its duplicates, rule set identities
+and escaped JSON strings are checked.
 
 `Options` tunes the check:
 
@@ -49,7 +52,8 @@ identities and escaped JSON strings are checked.
 `Report.HasErrors` is true when the report holds an error finding or a duplicate
 that is not marked intentional. Warnings alone do not fail it. When encoded to
 JSON, `Report` carries `"schemaVersion": 1` (`lint.SchemaVersion`) so a
-consumer can tell which report shape it is reading.
+consumer can tell which report shape it is reading. `Report.SourceDigests` is
+omitted when no source `Text` was supplied.
 
 ## Findings
 
@@ -84,14 +88,15 @@ field is omitted when a finding has no suggestion.
 {"code": "unknown-operation", "severity": "error", "message": "unknown operation \"shif\"",
  "path": "$[0].operation",
  "suggestions": [{"kind": "replace", "message": "replace \"shif\" with \"shift\"",
-                  "path": "$[0].operation", "value": "shift"}]}
+                  "path": "$[0].operation", "value": "shift", "expected": "shif"}]}
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `Kind` | `replace`: set the value at `Path` to `Value` (currently the only kind) |
+| `Kind` | `replace`: set the value at `Path` to `Value`; `replace-function`: replace only the function name inside a `modify-*` expression, with `Value` holding the whole new expression |
 | `Path` | the same location as the finding's `Path` |
-| `Value` | the proposed replacement value |
+| `Value` | the proposed replacement value, or the whole rewritten expression for `replace-function` |
+| `Expected` | the value the path held when the suggestion was produced; `Apply` refuses to edit a value that no longer equals it |
 | `Message` | a one-line description of the edit |
 
 `unknown-operation`, `unknown-function` and `undefined-table` suggest the
@@ -103,10 +108,86 @@ tie breaks on the lexicographically smaller name, so the suggestion does not
 depend on map order. When nothing is that close there is no suggestion rather
 than a wild guess.
 
+For a misspelled function inside a `modify-*` expression such as
+`=concatt('a',@(1,unit))`, the suggestion is `replace-function`: `Value` is the
+complete expression with only the function name replaced
+(`=concat('a',@(1,unit))`), so the leading `=`, the arguments and the rest of
+the text are kept. Rewriting the whole value with `replace` would wipe out the
+arguments as well.
+
 `escaped-json` proposes replacing the string with the decoded JSON value, which
 is the edit the warning describes; the value is carried as nested JSON, not as a
 string. A suggestion only rewrites a value; findings that need a decision, such
 as `nested-chainr`, `duplicate-rule-set` and duplicate subtrees, carry none.
+
+## Applying suggestions
+
+`lint.Apply` applies selected suggestions to the original JSON text on request;
+the command line `-apply` flag is a thin wrapper around it.
+
+```go
+text, err := os.ReadFile("spec.json")
+// ... decode text, build report with Spec{Name: "spec.json", Value: value, Text: text}
+edited, result, err := lint.Apply(text, report, lint.ApplyOptions{})
+```
+
+```go
+type SuggestionRef struct {
+	Finding    int `json:"finding"`
+	Suggestion int `json:"suggestion"`
+}
+
+type ApplyOptions struct {
+	Refs []SuggestionRef // empty selects every suggestion in the report
+}
+
+type SkippedEdit struct {
+	Finding    int    `json:"finding"`
+	Suggestion int    `json:"suggestion"`
+	Path       string `json:"path,omitempty"`
+	Reason     string `json:"reason"`
+}
+
+type ApplyReport struct {
+	SchemaVersion int             `json:"schemaVersion"`
+	Applied       []SuggestionRef `json:"applied"`
+	Skipped       []SkippedEdit   `json:"skipped"`
+}
+
+func Apply(data []byte, report Report, opts ApplyOptions) (edited []byte, result *ApplyReport, err error)
+```
+
+The text is edited in place, not decoded and re-encoded: `Apply` walks the raw
+JSON, locates the value token at each suggestion's path, and replaces exactly
+that byte range. Comments, whitespace, number literals such as `1e2` or `2.00`
+and every unedited member stay byte for byte as they were.
+
+| Rule | Behaviour |
+| --- | --- |
+| selection | `ApplyOptions.Refs` picks suggestions by finding and suggestion index; empty `Refs` selects all. Unselected suggestions take no part and are not reported. An out-of-range reference is an error |
+| staleness | every selected suggestion's finding source must have a digest in `Report.SourceDigests` equal to the SHA-256 of `data`; a missing or different digest refuses the whole batch as `stale` and returns the input unchanged, because a report without `SourceDigests` (built without `Text`) cannot prove which bytes it describes |
+| target check | the path must exist in the text and the value token there must equal the suggestion's `Expected` value; otherwise the edit is skipped as `missing-target` |
+| overlap | edits sharing bytes — duplicate suggestions on one path, or an edit of a parent value and an edit inside it — are all skipped as `overlap`; edits that only touch end to end do not overlap |
+| unsupported | an unknown `Kind`, a suggestion with no `Expected`, a `replace` with no `Value`, or a `replace-function` whose `Value` is not a string is skipped as `unsupported` |
+
+There is no silent partial success: every selected suggestion ends in `Applied`
+or in `Skipped` with a reason, and edits in the same batch that do not conflict
+with a skipped one are still applied. The reason constants are `SkipStale`,
+`SkipOverlap`, `SkipMissingTarget` and `SkipUnsupported`.
+
+`Apply` does not re-run lint and never edits a file; a caller that wants the
+proof that the edited text is clean checks it again with `Check*` and its own
+`Text`.
+
+`ApplyReport` encodes as:
+
+```json
+{"schemaVersion": 1,
+ "applied": [{"finding": 0, "suggestion": 0}],
+ "skipped": [{"finding": 1, "suggestion": 0, "path": "$.rules[0].lookup", "reason": "missing-target"}]}
+```
+
+`Applied` and `Skipped` are never null. `schemaVersion` is `lint.SchemaVersion`.
 
 ## Duplicates and size
 
@@ -156,6 +237,7 @@ go run ./cmd/goltlint -spec chainr.json
 go run ./cmd/goltlint -table mapping.json -json config.json
 go run ./cmd/goltlint -table mapping.json -out report.json
 go run ./cmd/goltlint -json document.json -min-duplicate-bytes 512 -intentional <hash>
+go run ./cmd/goltlint -spec chainr.json -apply -out fixed.json
 ```
 
 | Flag | Meaning |
@@ -165,7 +247,8 @@ go run ./cmd/goltlint -json document.json -min-duplicate-bytes 512 -intentional 
 | `-json` | a JSON document to scan (repeatable) |
 | `-intentional` | a duplicate hash to treat as intentional (repeatable) |
 | `-min-duplicate-bytes` | ignore duplicate subtrees smaller than this many canonical bytes |
-| `-out` | write the JSON report to this file instead of stdout |
+| `-out` | write the JSON report to this file instead of stdout; with `-apply`, write the edited JSON text here instead |
+| `-apply` | apply the suggestions to the one input on the original JSON text; stdout carries the `ApplyReport` JSON |
 | `-version` | print the command version and exit |
 
 The JSON report goes to stdout unless `-out` is given. A short summary goes to
@@ -180,11 +263,29 @@ largest:
 
 The `largest` section is printed only when the ranking has entries.
 
+### Applying suggestions from the command line
+
+`-apply` takes exactly one of `-spec`, `-table` and `-json`, so it is clear which
+file is being edited. The `ApplyReport` JSON goes to stdout, the edited text goes
+to `-out` when given, and the input file is never written: `-out` naming the
+input path is a usage error (exit 2). Without `-out` the edited text is only
+computed and the report still describes what would be applied.
+
+After applying, the edited text is decoded and linted again, and a summary goes
+to stderr:
+
+```
+applied: 1, skipped: 1
+  skipped $.config.rules[0].operation: missing-target
+findings after apply: 1 error(s), 0 warning(s)
+```
+
 | exit | meaning |
 |---|---|
-| 0 | no error findings and no non-intentional duplicates (`-h` included) |
-| 1 | an error finding or non-intentional duplicate was reported, or an input is not valid JSON |
+| 0 | no error findings and no non-intentional duplicates (`-h` included); with `-apply`, every selected suggestion was applied and the edited text has no error finding |
+| 1 | an error finding or non-intentional duplicate was reported, or an input is not valid JSON; with `-apply`, at least one suggestion was skipped or an error finding remains after the edit |
 | 2 | the arguments are wrong, or a file cannot be read or written |
 
 Warnings and intentional duplicates are still reported, but do not make the
-command exit 1.
+command exit 1. Without `-apply` the command behaves exactly as before and
+never edits a file.

@@ -11,7 +11,8 @@ keep it that way.
 
 Key entry points:
 
-- Root package `golt`: `Decode`, `Chain`, `Chainr`, `Chainr.Trace`, `Registry`,
+- Root package `golt`: `Decode`, `Chain`, `Chainr`, `Chainr.Trace`,
+  `Chainr.ObservePath`, `SpecWitnesses`, `SpecWitnessesJSON`, `Registry`,
   `CanonicalJSON`, `CanonicalHash`, `Provenance`
 - `mapping`: mapping table compiler (`Compile`, `CompileJSON`, `Chain`,
   `ChainJSON`), fragment composition (`Compose`, `ComposeJSON`), review views
@@ -19,16 +20,39 @@ Key entry points:
   (`RunFixtures`, `RunFixturesJSON`, `RunChainFixtureInputs`) and structured
   errors (`Error`, `AsError`)
 - `lint`: spec and document checks (`Check`, `CheckSpec`, `CheckTable`,
-  `CheckDocument`) with structured replace suggestions
+  `CheckDocument`) with structured `replace` and `replace-function`
+  suggestions, source digests and suggestion application on the original JSON
+  text (`Apply`, `ApplyOptions`, `SuggestionRef`, `ApplyReport`)
+- `verify`: strict behaviour comparison of two compiled programs over fixtures
+  (`CompileSpecJSON`, `CompileSpecValue`, `CompileTableJSON`,
+  `CompileTableValue`, `Compare`, `CompareJSON`), with object member order and
+  number literals significant and a gate of `verified`, `mismatch` or
+  `unverified`
+- `optimize`: conservative chainr spec rewrite proposals (`Propose`, `ProposeJSON`),
+  reporting applied, candidate and skipped forms with step and byte stats and an unapplied
+  candidate spec; adoption is gated by `verify` over fixtures
+- `lift`: strict lift of legacy chainr specs to mapping tables (`Propose`, `ProposeJSON`),
+  recognizing the shapes the mapping compiler emits (a spec generated from a table is
+  always recognized) and rejecting everything else with reason codes; no partial lift and
+  no raw pass-through, adoption is gated by `verify` over fixtures
 - `cmd/goltmap`: compile a mapping table, compose fragments, run over a document,
   or review or replay a table (`-explain`, `-graph`, `-before`/`-after`,
   `-witness`, `-fixtures`)
-- `cmd/golttrace`: run a chain or table and write the trace/coverage report
+- `cmd/golttrace`: run a chain or table and write the trace/coverage report;
+  `-path` reports the events that touched one document path of that run, and
+  `-spec` with `-witness` (or `-fixtures`) reports minimal inputs for uncovered
+  first-step rules
 - `cmd/goltlint`: check specs, tables and documents and write the lint report
+- `cmd/goltverify`: compare a before and an after program over fixtures
+  (`-before`, `-after`, `-fixtures`, `-fail-on-mismatch`) and report the gate;
+  `-optimize -spec S` proposes conservative spec rewrites and verifies the candidate
+  (`-fixtures`, `-out`, `-fail-on-unverified`); `-lift -spec S` proposes a mapping
+  table for a compiled chainr spec and verifies the candidate table
 - `cmd/goltdiff`: differential corpus runner over `testdata/`
 - `cmd/goltwasm` and `web/`: browser playground
 - `internal/`: operations, document model, modifier functions, path elements,
-  trace recorder and the golden harness
+  trace recorder, shared fixture loading (`internal/fixtureio`) and the golden
+  harness
 
 ## Ground rules
 
@@ -59,7 +83,7 @@ gofmt -l .                                   # must print nothing
 go vet ./...
 go test -count=1 ./...
 go test -run '^$' -bench . -benchtime=10x ./...   # keep benchmarks running
-go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace ./cmd/goltlint
+go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace ./cmd/goltlint ./cmd/goltverify
 go run ./cmd/goltdiff                            # differential corpus
 ```
 
@@ -90,17 +114,41 @@ copy, refresh the three copies, and CI checks that they match:
 1. Prefer a mapping table for copies, functions, defaults and drops.
 2. Compile with `goltmap`; fix every `mapping:` error before running input.
 3. Run `goltlint` over the table or spec; fix every error and review warnings
-   such as escaped JSON before proceeding.
+   such as escaped JSON before proceeding. When a finding carries a suggestion,
+   `goltlint -apply -out fixed.json` applies them on the original text without
+   touching the input; review any `skipped` entries and move the edited file
+   over the source only after the lint rerun is clean.
 4. Verify with `golttrace` and treat `unmatchedInput`, unused business rules,
-   unused lookup entries and unresolved writes as findings, not noise.
+   unused lookup entries and unresolved writes as findings, not noise. For a
+   hand written chainr spec, `golttrace -spec spec.json -witness -fixtures
+   fixtures/ -text` proposes traced inputs for uncovered first-step rules and
+   lists later steps or unmodelled paths as `unmeasured` with a reason (not a
+   claim that they are unreachable); `golttrace -path` shows which steps wrote,
+   changed or failed to write one path in a traced run, describing that run only
+   and not a complete lineage of the final value.
 5. When editing an existing transformation, follow the safe edit protocol in
    `docs/editing.md`: read it with `goltmap -explain -text` and `-graph mermaid`
    when relations are unclear, edit the table (not a table-generated spec), diff
-   with `goltmap -before old.json -after table.json`, replay fixtures with
-   `-fixtures`, use `-witness` to fill coverage gaps, then lint, trace and report
-   the business rule changes and coverage gaps. Optional top-level `title`,
-   `description` and `intent` members document a table for readers and never
-   change compilation.
+   with `goltmap -before old.json -after table.json`, check the behaviour
+   change with `goltverify -before old.json -after table.json -fixtures
+   fixtures/` (verified on those fixtures, not an equivalence proof), replay
+   fixtures with `-fixtures`, use `-witness` to fill coverage gaps, then lint,
+   trace and report the business rule changes and coverage gaps. For a hand-written
+   chainr spec, `goltverify -optimize -spec spec.json -fixtures fixtures/ -out
+   candidate.json` proposes conservative rewrites (empty identity steps, adjacent literal
+   `remove`/`default` steps, repeated stock lookup dispatch) and verifies the candidate
+   strictly on those fixtures; review every pass result, adopt only a verified candidate
+   and report it as verified on those fixtures (never equivalent), and never adopt on
+   byte savings alone. `-out` writes neither an optimized nor a lifted candidate unless
+   the verification gate is `verified`. When a legacy hand-written chainr spec uses only
+   the shapes a mapping table compiles to (a spec generated from a table is the canonical
+   case), `goltverify -lift -spec spec.json -fixtures fixtures/ -out table.json` proposes
+   the equivalent mapping table; lifting is a strict subset with no partial lift and no
+   raw pass-through, so a rejections list means the spec stays a chainr spec, and a lifted
+   candidate is adopted only after the strict verification passes on non-empty fixtures.
+   Optional
+   top-level `title`, `description` and `intent` members document a table for
+   readers and never change compilation.
 
 ## Documentation map
 
@@ -108,8 +156,13 @@ copy, refresh the three copies, and CI checks that they match:
 - `docs/semantics.md`: JOLT compatibility contract
 - `docs/mapping.md`: mapping table syntax, compiler refusals, structured errors, provenance, composition, rule-level diff, coverage witnesses, fixture replay and impact, rule relation graph, metadata, generated chain
 - `docs/editing.md`: safe edit protocol for agents and reviewers changing mapping tables
-- `docs/trace.md`: trace report schema, provenance/table coverage, CLI
-- `docs/lint.md`: lint findings, duplicate kinds, intentional markers and CLI
+- `docs/trace.md`: trace report schema, path observations, spec witnesses, provenance/table coverage, CLI
+- `docs/verify.md`: strict behaviour diff, gates, report schema and `goltverify` CLI
+- `docs/optimize.md`: conservative spec rewrite passes, conditions, report schema,
+  adoption gate and `goltverify -optimize`
+- `docs/lift.md`: strict lift of legacy chainr specs to mapping tables, support and
+  rejection matrix, report schema, adoption gate and `goltverify -lift`
+- `docs/lint.md`: lint findings, suggestion kinds, applying suggestions on the original text, duplicate kinds, intentional markers and CLI
 - `docs/status.md`: implementation status and stock functions
 - `docs/runner.md`: corpus runner
 - `docs/performance.md`: measured performance notes
