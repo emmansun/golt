@@ -4,7 +4,7 @@
 // playground in web/, compiled to WebAssembly so that a spec and a document
 // never leave the page.
 //
-// It exports fourteen globals and nothing else:
+// It exports fifteen globals and nothing else:
 //
 //	goltCompile(spec)                       -> {"ok":true} | {"ok":false,"error":"..."}
 //	goltRun(spec, input)                    -> {"ok":true,"out":...} | {"ok":false,"error":"..."}
@@ -16,6 +16,7 @@
 //	goltAffectedFixtures(before, after, input) -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltExplain(table)                      -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltGraph(table)                        -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltDiff(before, after)                 -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltFixtureRun(spec, fixtures)          -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltFixtureWitnesses(table, fixtures)   -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltFixtureAffected(before, after, fixtures) -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
@@ -41,6 +42,9 @@
 // generates and the raw text of every value it carries. goltGraph carries the
 // relation graph together with the Mermaid and DOT text renderings, so the
 // page draws the diagram and offers the text forms from the same graph.
+// goltDiff compares the pinned before table with the current table and renders
+// every changed value as text for the same reason, alongside the library's
+// diff summary.
 //
 // Every answer is a string, and every argument is a string: the page hands over
 // the raw text it displays and gets raw text back. Parsing in JavaScript first
@@ -482,6 +486,200 @@ func graph(tableJSON string) string {
 	})
 }
 
+// diffFieldChangeView is one changed field of a rule, lookup or template with
+// both sides rendered as JSON text, so number literals survive the page's
+// parse. The rest of the diff views follow the same rule for every value the
+// library reports.
+type diffFieldChangeView struct {
+	Field  string `json:"field"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+type diffRuleView struct {
+	Status        string                `json:"status"`
+	BeforeIndex   *int                  `json:"beforeIndex,omitempty"`
+	AfterIndex    *int                  `json:"afterIndex,omitempty"`
+	BeforeKind    string                `json:"beforeKind,omitempty"`
+	AfterKind     string                `json:"afterKind,omitempty"`
+	BeforeSummary string                `json:"beforeSummary,omitempty"`
+	AfterSummary  string                `json:"afterSummary,omitempty"`
+	Changes       []diffFieldChangeView `json:"changes,omitempty"`
+}
+
+type diffLookupEntryView struct {
+	Status string `json:"status"`
+	Key    string `json:"key"`
+	NewKey string `json:"newKey,omitempty"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+type diffLookupView struct {
+	Name         string                `json:"name"`
+	Status       string                `json:"status"`
+	Changes      []diffFieldChangeView `json:"changes,omitempty"`
+	OrderChanged bool                  `json:"orderChanged,omitempty"`
+	Entries      []diffLookupEntryView `json:"entries,omitempty"`
+}
+
+type diffTemplateView struct {
+	Name       string                `json:"name"`
+	Status     string                `json:"status"`
+	Changes    []diffFieldChangeView `json:"changes,omitempty"`
+	BeforeText string                `json:"beforeText,omitempty"`
+	AfterText  string                `json:"afterText,omitempty"`
+}
+
+type diffView struct {
+	Equal          bool                 `json:"equal"`
+	OptionsChanged bool                 `json:"optionsChanged"`
+	BeforeOptions  mapping.TableOptions `json:"beforeOptions"`
+	AfterOptions   mapping.TableOptions `json:"afterOptions"`
+	Rules          []diffRuleView       `json:"rules"`
+	Lookups        []diffLookupView     `json:"lookups"`
+	Templates      []diffTemplateView   `json:"templates"`
+	Chain          mapping.ChainDiff    `json:"chain"`
+	Text           string               `json:"text"`
+}
+
+func diffValueText(value any) string {
+	if value == nil {
+		return "null"
+	}
+	if encoded, err := json.Marshal(value); err == nil {
+		return string(encoded)
+	}
+	return fmt.Sprintf("%v", value)
+}
+
+// diffRuleSummary mirrors the rule wording of mapping.TableDiff.Text so the page
+// can show a rule without re-formatting values in JavaScript.
+func diffRuleSummary(info mapping.RuleInfo) string {
+	var summary string
+	switch info.Kind {
+	case mapping.RuleCopy:
+		summary = fmt.Sprintf("copy %s -> %s", info.From, info.To)
+	case mapping.RuleFunction:
+		if len(info.Args) > 0 {
+			parts := make([]string, 0, len(info.Args))
+			for _, arg := range info.Args {
+				if arg.From != "" {
+					parts = append(parts, arg.From)
+				} else if arg.Null {
+					parts = append(parts, "null")
+				} else {
+					parts = append(parts, diffValueText(arg.Value))
+				}
+			}
+			summary = fmt.Sprintf("function %s = %s(%s)", info.To, info.Fn, strings.Join(parts, ", "))
+		} else {
+			summary = fmt.Sprintf("function %s = %s(%s)", info.To, info.Fn, info.From)
+		}
+	case mapping.RuleDefault:
+		summary = fmt.Sprintf("default %s = %s", info.To, diffValueText(info.Default))
+	case mapping.RuleDrop:
+		summary = fmt.Sprintf("drop %s", info.From)
+	case mapping.RuleLookup:
+		summary = fmt.Sprintf("lookup %s -> %s via %q (unknown %s)", info.From, info.To, info.Lookup, info.Unknown)
+		if info.Unknown == "default" {
+			summary += " default " + diffValueText(info.Default)
+		}
+	}
+	if info.Template != "" {
+		summary += fmt.Sprintf(" [template %q", info.Template)
+		if len(info.With) > 0 {
+			summary += " with " + diffValueText(info.With)
+		}
+		summary += "]"
+	}
+	return summary
+}
+
+func diffFieldChanges(changes []mapping.FieldChange) []diffFieldChangeView {
+	views := make([]diffFieldChangeView, 0, len(changes))
+	for _, change := range changes {
+		views = append(views, diffFieldChangeView{
+			Field:  change.Field,
+			Before: diffValueText(change.Before),
+			After:  diffValueText(change.After),
+		})
+	}
+	return views
+}
+
+// diff compares two mapping tables at the rule level and returns a view whose
+// scalar values are already rendered as text, alongside the library's text
+// summary, so the page never has to round a number literal to display it.
+func diff(beforeJSON, afterJSON string) string {
+	report, err := mapping.DiffJSON([]byte(beforeJSON), []byte(afterJSON))
+	if err != nil {
+		return refused(err)
+	}
+	view := diffView{
+		Equal:          report.Equal,
+		OptionsChanged: report.OptionsChanged,
+		BeforeOptions:  report.BeforeOptions,
+		AfterOptions:   report.AfterOptions,
+		Rules:          make([]diffRuleView, 0, len(report.Rules)),
+		Lookups:        make([]diffLookupView, 0, len(report.Lookups)),
+		Templates:      make([]diffTemplateView, 0, len(report.Templates)),
+		Chain:          report.Chain,
+		Text:           report.Text(),
+	}
+	for _, rule := range report.Rules {
+		ruleView := diffRuleView{
+			Status:      rule.Status,
+			BeforeIndex: rule.BeforeIndex,
+			AfterIndex:  rule.AfterIndex,
+			Changes:     diffFieldChanges(rule.Changes),
+		}
+		if rule.Before != nil {
+			ruleView.BeforeKind = string(rule.Before.Kind)
+			ruleView.BeforeSummary = diffRuleSummary(*rule.Before)
+		}
+		if rule.After != nil {
+			ruleView.AfterKind = string(rule.After.Kind)
+			ruleView.AfterSummary = diffRuleSummary(*rule.After)
+		}
+		view.Rules = append(view.Rules, ruleView)
+	}
+	for _, lookup := range report.Lookups {
+		lookupView := diffLookupView{
+			Name:         lookup.Name,
+			Status:       lookup.Status,
+			Changes:      diffFieldChanges(lookup.Changes),
+			OrderChanged: lookup.OrderChanged,
+			Entries:      make([]diffLookupEntryView, 0, len(lookup.Entries)),
+		}
+		for _, entry := range lookup.Entries {
+			lookupView.Entries = append(lookupView.Entries, diffLookupEntryView{
+				Status: entry.Status,
+				Key:    entry.Key,
+				NewKey: entry.NewKey,
+				Before: diffValueText(entry.Before),
+				After:  diffValueText(entry.After),
+			})
+		}
+		view.Lookups = append(view.Lookups, lookupView)
+	}
+	for _, template := range report.Templates {
+		templateView := diffTemplateView{
+			Name:    template.Name,
+			Status:  template.Status,
+			Changes: diffFieldChanges(template.Changes),
+		}
+		if template.Before != nil {
+			templateView.BeforeText = explainPrettyText(*template.Before)
+		}
+		if template.After != nil {
+			templateView.AfterText = explainPrettyText(*template.After)
+		}
+		view.Templates = append(view.Templates, templateView)
+	}
+	return encodeOut(view)
+}
+
 // fixtureRun replays each fixture through the compiled chain and answers per
 // fixture, so one malformed fixture never hides the results of the others.
 // The names and the shape of the list are checked once; each input is decoded
@@ -624,6 +822,13 @@ func main() {
 			return encode(reply{Error: "goltGraph needs (table)"})
 		}
 		return graph(args[0].String())
+	})
+
+	register("goltDiff", func(args []js.Value) any {
+		if len(args) != 2 {
+			return encode(reply{Error: "goltDiff needs (before, after)"})
+		}
+		return diff(args[0].String(), args[1].String())
 	})
 
 	register("goltFixtureRun", func(args []js.Value) any {

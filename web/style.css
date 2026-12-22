@@ -300,9 +300,9 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 /* — trace view — */
 
-.trace, .review, .fixtures, .explain, .graph { display: flex; flex-direction: column; gap: 10px; }
+.trace, .review, .fixtures, .explain, .graph, .diff { display: flex; flex-direction: column; gap: 10px; }
 
-.trace h3, .review h3, .fixtures h3, .explain h3 {
+.trace h3, .review h3, .fixtures h3, .explain h3, .diff h3 {
 	margin: 6px 0 0;
 	font-size: 11px;
 	letter-spacing: 0.06em;
@@ -384,7 +384,7 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 /* — review view — */
 
-.review .line, .fixtures .line, .explain .line { flex-wrap: wrap; align-items: center; }
+.review .line, .fixtures .line, .explain .line, .diff .line { flex-wrap: wrap; align-items: center; }
 
 .review ul { margin: 0 0 4px; padding-left: 20px; }
 
@@ -402,7 +402,7 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 .fixture, .lookup, .template { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
 
-.baseline pre, .fixtures pre, .explain pre, .graph pre {
+.baseline pre, .fixtures pre, .explain pre, .graph pre, .diff pre {
 	margin: 4px 0 2px;
 	max-height: 12rem;
 	overflow: auto;
@@ -431,6 +431,8 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 .kind.added { color: var(--ok); }
 .kind.removed { color: var(--error); }
 .kind.changed { color: var(--warn); }
+.kind.moved { color: var(--accent); }
+.kind.renamed { color: var(--accent); }
 
 .delta { color: var(--muted); word-break: break-word; }
 
@@ -532,6 +534,8 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 .graph { min-width: 0; max-width: 100%; }
 .graph .line { flex-wrap: wrap; align-items: center; }
+
+.diff { min-width: 0; max-width: 100%; }
 
 /* — footer — */
 

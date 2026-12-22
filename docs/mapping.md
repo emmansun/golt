@@ -30,9 +30,11 @@ the browser: switch the rules select to **Mapping table**, open **Compiled
 spec** to read the chainr the table expands to, **Explain** to see every
 business rule with the spec rules it generates, **Graph** to draw the
 relations between input paths, rules, lookups, templates and outputs (with
-kind filters, neighbour highlighting and Mermaid or DOT text), and **Trace** or
-**Review** to see the run, lint findings, witnesses and affected fixtures. In
-**Review**,
+kind filters, neighbour highlighting and Mermaid or DOT text), **Diff** to
+compare the pinned baseline with the current table by rule, lookup, template,
+option and compiled chain together with the affected fixtures, and **Trace**
+or **Review** to see the run, lint findings, witnesses and affected fixtures.
+In **Review**,
 **Witness candidates** lists a minimal input for each reachable rule or lookup
 entry the Input pane and fixtures miss: **use as input** loads it into the Input
 pane and reruns, **save as fixture** keeps it in the fixture list, and a target
@@ -861,7 +863,11 @@ fmt.Print(diff.Text())
 ```
 
 The same comparison is available from the command line with `-before` and
-`-after`; see [editing.md](editing.md) for how it fits into a safe edit loop.
+`-after`, and in the playground **Diff** tab: pin the current table as the
+baseline, edit the table, and the tab lists changed rules with their before and
+after text, lookup, template and option changes, the compiled chain, and the
+fixtures the change affects. The report's copy button returns the JSON view.
+See [editing.md](editing.md) for how it fits into a safe edit loop.
 
 ## Replaying fixtures against a change
 

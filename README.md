@@ -30,9 +30,11 @@ as a fixture) and compare affected fixtures, Fixtures to keep a local list of in
 replay them in one run,
 Explain to read every business rule with the spec rules it generates, Graph to draw the
 relations between input paths, rules, lookups, templates and outputs as a diagram with kind
-filters and neighbour highlighting (or switch to Mermaid or DOT text), or show the spec a
-table compiles to. The pane headers also format or compact JSON without changing member
-order or number literals, copy the exact text of the current view, share the whole
+filters and neighbour highlighting (or switch to Mermaid or DOT text), Diff to compare the
+pinned baseline with the current table by rule, lookup, template, option and compiled chain
+alongside the affected fixtures, or show the spec a table compiles to. The pane
+headers also format or compact JSON without changing member order or number
+literals, copy the exact text of the current view, share the whole
 workspace (rules, input, mode, fixtures and pinned baseline) as a link, and export or
 import it as a `golt-workspace.json` file.
 

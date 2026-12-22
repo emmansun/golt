@@ -2,13 +2,14 @@
 // wasm module, so a broken example fails the deploy instead of greeting a
 // visitor. Mapping-table examples go through goltCompileTable first, then the
 // compiled spec is run and traced like any other, and the review exports
-// (lint, witnesses, affected fixtures, explain, graph) are exercised on the same
-// text. A table of the check's own covers the review and fixture paths the
-// examples never reach: a lint finding, witness coverage, all three
+// (lint, witnesses, affected fixtures, explain, graph, diff) are exercised on
+// the same text. A table of the check's own covers the review and fixture
+// paths the examples never reach: a lint finding, witness coverage, all three
 // affected-fixture statuses, batch fixture runs, fixture name checks, the
 // explanation of rules, lookups and templates, the relation graph with its
-// Mermaid and DOT text and the raw text of values beyond JavaScript's safe
-// number range. It is a build step, not a test of the library: the corpus in
+// Mermaid and DOT text, rule-level table diffs and their text reports, and the
+// raw text of values beyond JavaScript's safe number range. It is a build
+// step, not a test of the library: the corpus in
 // testdata/ is what holds the transform behaviour.
 //
 // Usage: node tools/checkplayground/check-examples.js web/golt.wasm
@@ -181,6 +182,161 @@ globalThis.goltReady = () => markReady();
 		reviewFail("refuse a graph for a malformed table", "goltGraph returned a graph for a malformed table");
 	}
 
+	const diffBefore = JSON.stringify({
+		mode: "stock",
+		templates: {
+			row: { params: ["src", "dst"], rules: [{ from: "{src}", to: "{dst}" }] },
+			shape: { params: ["a", "b"], rules: [{ from: "{a}", to: "{b}" }] },
+			oldTpl: { rules: [{ from: "oldIn", to: "oldOut" }] }
+		},
+		lookups: {
+			country: { entries: { US: "United States", FR: "France", DE: "Germany" } }
+		},
+		rules: [
+			{ from: "order.id", to: "orderId" },
+			{ from: "legacy", to: "removedOut" },
+			{ to: "currency", default: "USD" },
+			{ from: "country", to: "region", lookup: "country", unknown: "drop" },
+			{ from: "old", drop: true },
+			{ expand: "row", with: { src: "a", dst: "b" } },
+			{ expand: "shape", with: { a: "s", b: "t" } },
+			{ expand: "oldTpl" }
+		]
+	});
+	const diffAfter = JSON.stringify({
+		mode: "stock",
+		dedupe: true,
+		templates: {
+			row: { params: ["src", "dst"], rules: [{ from: "{src}", to: "{dst}" }] },
+			shape: { params: ["b", "a"], rules: [{ from: "{a}", to: "{b}" }] },
+			newTpl: { rules: [{ from: "newIn", to: "newOut" }] }
+		},
+		lookups: {
+			country: { entries: { US: "USA", FRA: "France", JP: "Japan" } }
+		},
+		rules: [
+			{ from: "order.id", to: "orderId" },
+			{ to: "currency", default: "EUR" },
+			{ from: "newField", to: "addedOut" },
+			{ from: "country", to: "region", lookup: "country", unknown: "drop" },
+			{ from: "old", drop: true },
+			{ expand: "row", with: { src: "a", dst: "b" } },
+			{ expand: "shape", with: { a: "s", b: "t" } },
+			{ expand: "newTpl" }
+		]
+	});
+	const diffReply = JSON.parse(globalThis.goltDiff(diffBefore, diffAfter));
+	const tableDiff = diffReply.ok ? JSON.parse(diffReply.out) : null;
+	const diffRules = tableDiff ? tableDiff.rules || [] : [];
+	const removedRule = diffRules.find((rule) => rule.status === "removed" && rule.beforeSummary === "copy legacy -> removedOut");
+	const changedRule = diffRules.find((rule) => rule.status === "changed" && rule.beforeSummary === 'default currency = "USD"');
+	const addedRule = diffRules.find((rule) => rule.status === "added" && rule.afterSummary === "copy newField -> addedOut");
+	const changedExpanded = diffRules.find((rule) => rule.status === "changed" && (rule.beforeSummary || "").startsWith("copy oldIn -> oldOut") && (rule.afterSummary || "").startsWith("copy newIn -> newOut"));
+	const changedDefault = changedRule && (changedRule.changes || []).find((change) => change.field === "default");
+	const diffLookup = tableDiff && (tableDiff.lookups || [])[0];
+	const lookupEntries = diffLookup ? diffLookup.entries || [] : [];
+	const lookupEntry = (status, key) => lookupEntries.find((entry) => entry.status === status && entry.key === key);
+	const removedEntry = lookupEntry("removed", "DE");
+	const addedEntry = lookupEntry("added", "JP");
+	const renamedEntry = lookupEntry("renamed", "FR");
+	const changedEntry = lookupEntry("changed", "US");
+	const diffTemplates = tableDiff ? tableDiff.templates || [] : [];
+	const templateByStatus = (status, name) => diffTemplates.find((template) => template.status === status && template.name === name);
+	const changedTemplate = templateByStatus("changed", "shape");
+	const removedTemplate = templateByStatus("removed", "oldTpl");
+	const addedTemplate = templateByStatus("added", "newTpl");
+	const diffChain = tableDiff ? tableDiff.chain || {} : {};
+	const diffText = tableDiff ? tableDiff.text || "" : "";
+	const diffMatch = tableDiff
+		&& !tableDiff.equal
+		&& tableDiff.optionsChanged
+		&& tableDiff.beforeOptions.mode === "stock" && tableDiff.afterOptions.mode === "stock"
+		&& !tableDiff.beforeOptions.dedupe && tableDiff.afterOptions.dedupe
+		&& diffRules.length === 4
+		&& removedRule && removedRule.beforeIndex === 1 && !removedRule.afterSummary
+		&& changedRule && changedRule.beforeIndex === 2 && changedRule.afterIndex === 1 && changedRule.beforeSummary === 'default currency = "USD"' && changedRule.afterSummary === 'default currency = "EUR"' && changedDefault && changedDefault.before === '"USD"' && changedDefault.after === '"EUR"'
+		&& addedRule && addedRule.afterIndex === 2 && !addedRule.beforeSummary
+		&& changedExpanded && changedExpanded.beforeIndex === 7 && changedExpanded.afterIndex === 7
+		&& diffLookup && diffLookup.name === "country" && diffLookup.status === "changed"
+		&& changedEntry && changedEntry.before === '"United States"' && changedEntry.after === '"USA"'
+		&& removedEntry && removedEntry.before === '"Germany"'
+		&& addedEntry && addedEntry.after === '"Japan"'
+		&& renamedEntry && renamedEntry.newKey === "FRA" && renamedEntry.after === '"France"'
+		&& changedTemplate && (changedTemplate.changes || []).some((change) => change.field === "params" && change.before === '[\"a\",\"b\"]' && change.after === '[\"b\",\"a\"]') && changedTemplate.beforeText && changedTemplate.afterText
+		&& removedTemplate && removedTemplate.beforeText.includes('"rules"') && !removedTemplate.afterText
+		&& addedTemplate && addedTemplate.afterText.includes('"rules"') && !addedTemplate.beforeText
+		&& diffChain.specChanged && !diffChain.generatedOnly && diffChain.beforeHash && diffChain.afterHash && diffChain.beforeHash !== diffChain.afterHash
+		&& Array.isArray(diffChain.beforeSteps) && Array.isArray(diffChain.afterSteps) && diffChain.beforeSteps.length > 0 && diffChain.afterSteps.length > 0
+		&& diffText.includes("rules: 4 change(s)")
+		&& diffText.includes('~ rule 2 -> 1: default "USD" -> "EUR"')
+		&& diffText.includes('~ rule 7 -> 7: from "oldIn" -> "newIn", to "oldOut" -> "newOut"')
+		&& diffText.includes('+ entry "JP" = "Japan"')
+		&& diffText.includes('~ entry "FR" -> "FRA" = "France"')
+		&& diffText.includes('~ template "shape"')
+		&& diffText.includes('options: mode "stock" -> "stock", dedupe false -> true')
+		&& diffText.includes("chain: spec changed (business changes)");
+	if (!diffMatch) {
+		reviewFail(
+			"compare two tables at the rule, lookup, template, option and chain level",
+			diffReply.ok ? `got rules ${diffRules.map((rule) => rule.status).join(",")}, entries ${lookupEntries.map((entry) => entry.status + ":" + entry.key).join(",")}` : diffReply.error
+		);
+	}
+
+	const normalizeBefore = JSON.stringify({ mode: "runtime", lookups: { t: { entries: { a: "A" } } }, rules: [{ from: "a", to: "b", lookup: "t", unknown: "drop" }] });
+	const normalizeAfter = JSON.stringify({ mode: "runtime", lookups: { t: { entries: { a: "A" }, normalize: ["trim"] } }, rules: [{ from: "a", to: "b", lookup: "t", unknown: "drop" }] });
+	const normalizeReply = JSON.parse(globalThis.goltDiff(normalizeBefore, normalizeAfter));
+	const normalizeDiff = normalizeReply.ok ? JSON.parse(normalizeReply.out) : null;
+	const normalizeChange = normalizeDiff && normalizeDiff.lookups && normalizeDiff.lookups[0] && (normalizeDiff.lookups[0].changes || []).find((change) => change.field === "normalize");
+	if (!normalizeDiff || !normalizeDiff.lookups || normalizeDiff.lookups.length !== 1 || (normalizeDiff.lookups[0].entries || []).length !== 0 || !normalizeChange || normalizeChange.before !== "null" || normalizeChange.after !== '[\"trim\"]') {
+		reviewFail("report a lookup definition change as a text diff", normalizeReply.ok ? `got ${JSON.stringify(normalizeDiff && normalizeDiff.lookups)}` : normalizeReply.error);
+	}
+
+	const modeBefore = JSON.stringify({ rules: [{ from: "a", to: "b" }] });
+	const modeAfter = JSON.stringify({ mode: "stock", rules: [{ from: "a", to: "b" }] });
+	const modeReply = JSON.parse(globalThis.goltDiff(modeBefore, modeAfter));
+	const modeDiff = modeReply.ok ? JSON.parse(modeReply.out) : null;
+	if (!modeDiff || modeDiff.equal || !modeDiff.optionsChanged || modeDiff.beforeOptions.mode !== "runtime" || modeDiff.afterOptions.mode !== "stock" || modeDiff.rules.length !== 0 || !modeDiff.text.includes('options: mode "runtime" -> "stock", dedupe false -> false')) {
+		reviewFail("report an option-only change without inventing rule changes", modeReply.ok ? `got ${JSON.stringify(modeDiff)}` : modeReply.error);
+	}
+
+	const movedBefore = JSON.stringify({ rules: [{ from: "a", to: "x" }, { from: "b", to: "y" }] });
+	const movedAfter = JSON.stringify({ rules: [{ from: "b", to: "y" }, { from: "a", to: "x" }] });
+	const movedReply = JSON.parse(globalThis.goltDiff(movedBefore, movedAfter));
+	const movedDiff = movedReply.ok ? JSON.parse(movedReply.out) : null;
+	const movedRules = movedDiff ? movedDiff.rules || [] : [];
+	if (!movedDiff || movedRules.length !== 1 || movedRules[0].status !== "moved" || movedRules[0].beforeIndex !== 1 || movedRules[0].afterIndex !== 0 || movedRules[0].afterSummary !== "copy b -> y" || !movedDiff.text.includes("> rule 1 -> 0: copy b -> y")) {
+		reviewFail("report rules that only moved as moved", movedReply.ok ? `got ${JSON.stringify(movedRules)}` : movedReply.error);
+	}
+
+	const equalDiffReply = JSON.parse(globalThis.goltDiff(beforeTable, beforeTable));
+	const equalDiff = equalDiffReply.ok ? JSON.parse(equalDiffReply.out) : null;
+	if (!equalDiff || !equalDiff.equal || equalDiff.optionsChanged || equalDiff.chain.specChanged || equalDiff.rules.length !== 0 || equalDiff.lookups.length !== 0 || equalDiff.templates.length !== 0 || equalDiff.text !== "no differences\n") {
+		reviewFail("call identical tables equal in a table diff", equalDiffReply.ok ? `got ${JSON.stringify(equalDiff)}` : equalDiffReply.error);
+	}
+
+	const bigBefore = '{"rules":[{"from":"a","to":"b"},{"to":"v","default":9007199254740993}]}';
+	const bigAfter = '{"rules":[{"from":"a","to":"b"},{"to":"v","default":9007199254740995}]}';
+	const bigDiffReply = JSON.parse(globalThis.goltDiff(bigBefore, bigAfter));
+	const bigDiff = bigDiffReply.ok ? JSON.parse(bigDiffReply.out) : null;
+	const bigRule = bigDiff && bigDiff.rules && bigDiff.rules[0];
+	const bigChange = bigRule && bigRule.changes && bigRule.changes[0];
+	const bigText = bigDiff ? bigDiff.text || "" : "";
+	if (!bigDiff || !bigRule || bigRule.status !== "changed" || bigRule.beforeSummary !== "default v = 9007199254740993" || bigRule.afterSummary !== "default v = 9007199254740995" || !bigChange || bigChange.field !== "default" || bigChange.before !== "9007199254740993" || bigChange.after !== "9007199254740995" || !bigText.includes("9007199254740993") || !bigText.includes("9007199254740995")) {
+		reviewFail("keep number literals beyond JavaScript's safe range in a table diff", bigDiffReply.ok ? `got ${JSON.stringify(bigDiff && bigDiff.rules)}` : bigDiffReply.error);
+	}
+
+	const brokenDiffs = [
+		["{", "{}"],
+		["{}", beforeTable],
+		[beforeTable, "{"]
+	];
+	for (const [before, after] of brokenDiffs) {
+		const brokenDiff = JSON.parse(globalThis.goltDiff(before, after));
+		if (brokenDiff.ok || !brokenDiff.error) {
+			reviewFail("refuse a table diff for a malformed table", "goltDiff returned a report for a malformed table");
+		}
+	}
+
 	const fixtureList = JSON.stringify([
 		{ name: "a", input: '{"country":"US"}' },
 		{ name: "b", input: '{"country":"FR"}' },
@@ -299,19 +455,22 @@ globalThis.goltReady = () => markReady();
 			const witnesses = JSON.parse(globalThis.goltWitnesses(example.spec, example.input));
 			const affected = JSON.parse(globalThis.goltAffectedFixtures(example.spec, example.spec, example.input));
 			const graphing = JSON.parse(globalThis.goltGraph(example.spec));
-			if (!explained.ok || !witnesses.ok || !affected.ok || !graphing.ok) {
+			const diffing = JSON.parse(globalThis.goltDiff(example.spec, example.spec));
+			if (!explained.ok || !witnesses.ok || !affected.ok || !graphing.ok || !diffing.ok) {
 				failedExamples++;
 				console.log(`FAIL  ${label}`);
-				console.log(`      review: ${explained.error || witnesses.error || affected.error || graphing.error}`);
+				console.log(`      review: ${explained.error || witnesses.error || affected.error || graphing.error || diffing.error}`);
 				continue;
 			}
 			const explanationReport = JSON.parse(explained.out);
 			const witnessReport = JSON.parse(witnesses.out);
 			const fixtureReport = JSON.parse(affected.out);
 			const graphingReport = JSON.parse(graphing.out);
+			const diffingReport = JSON.parse(diffing.out);
 			const unaffected = Array.isArray(fixtureReport.fixtures) && fixtureReport.fixtures.length === 1 && fixtureReport.fixtures[0].status === "unaffected";
 			const graphValid = Array.isArray(graphingReport.nodes) && Array.isArray(graphingReport.edges) && graphingReport.nodes.length > 0 && graphingReport.mermaid.startsWith("flowchart LR\n") && graphingReport.dot.startsWith("digraph mapping {\n");
-			if (!Array.isArray(explanationReport.rules) || !Array.isArray(witnessReport.witnesses) || !fixtureReport.equal || !unaffected || !graphValid) {
+			const diffValid = Array.isArray(diffingReport.rules) && Array.isArray(diffingReport.lookups) && Array.isArray(diffingReport.templates) && diffingReport.equal && diffingReport.text === "no differences\n";
+			if (!Array.isArray(explanationReport.rules) || !Array.isArray(witnessReport.witnesses) || !fixtureReport.equal || !unaffected || !graphValid || !diffValid) {
 				failedExamples++;
 				console.log(`FAIL  ${label}`);
 				console.log("      the review exports disagree with the example");

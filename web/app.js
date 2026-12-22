@@ -36,6 +36,7 @@
 		tabFixtures: document.getElementById("tabFixtures"),
 		tabExplain: document.getElementById("tabExplain"),
 		tabGraph: document.getElementById("tabGraph"),
+		tabDiff: document.getElementById("tabDiff"),
 		tabSpec: document.getElementById("tabSpec"),
 		version: document.getElementById("version")
 	};
@@ -60,6 +61,8 @@
 		report: null,
 		traceRaw: "",
 		explainRaw: "",
+		diffRaw: "",
+		diffStale: false,
 		graphReport: null,
 		graphFormat: "diagram",
 		graphKinds: { input: true, rule: true, lookup: true, template: true, output: true },
@@ -118,6 +121,7 @@
 			affectedFixtures: globalThis.goltAffectedFixtures,
 			explain: globalThis.goltExplain,
 			graph: globalThis.goltGraph,
+			diff: globalThis.goltDiff,
 			fixtureRun: globalThis.goltFixtureRun,
 			fixtureWitnesses: globalThis.goltFixtureWitnesses,
 			fixtureAffected: globalThis.goltFixtureAffected
@@ -142,7 +146,8 @@
 		els.tabSpec.hidden = !mapping;
 		els.tabExplain.hidden = !mapping;
 		els.tabGraph.hidden = !mapping;
-		if (!mapping && (state.tab === "spec" || state.tab === "explain" || state.tab === "graph")) {
+		els.tabDiff.hidden = !mapping;
+		if (!mapping && (state.tab === "spec" || state.tab === "explain" || state.tab === "graph" || state.tab === "diff")) {
 			state.tab = "output";
 		}
 		renderTabs();
@@ -162,6 +167,8 @@
 
 	function runNow() {
 		if (!state.engine) return;
+		clearTimeout(state.gate);
+		state.diffStale = false;
 		const started = performance.now();
 		let specText = els.spec.value;
 		const table = mode() === "mapping";
@@ -283,13 +290,22 @@
 
 	function validateSoon() {
 		clearTimeout(state.gate);
+		// The debounce keeps heavy review work off every keystroke, but a stale
+		// diff must not stay on screen or in the copy buffer while the spec or
+		// input has already changed. Replace it with a pending note until validate runs.
+		if (state.tab === "diff" && state.baseline !== "") {
+			state.diffStale = true;
+			state.diffRaw = "";
+			render();
+		}
 		state.gate = setTimeout(validate, 400);
 	}
 
 	function validate() {
 		if (!state.engine) return;
+		state.diffStale = false;
 		const table = mode() === "mapping";
-		const full = state.tab === "review" || state.tab === "fixtures";
+		const full = state.tab === "review" || state.tab === "fixtures" || state.tab === "diff";
 		// The explain and graph views read the current table on every render, so a
 		// table edit while either is open needs a render just like review and
 		// fixtures.
@@ -334,6 +350,7 @@
 		els.tabFixtures.setAttribute("aria-pressed", String(state.tab === "fixtures"));
 		els.tabExplain.setAttribute("aria-pressed", String(state.tab === "explain"));
 		els.tabGraph.setAttribute("aria-pressed", String(state.tab === "graph"));
+		els.tabDiff.setAttribute("aria-pressed", String(state.tab === "diff"));
 		els.tabSpec.setAttribute("aria-pressed", String(state.tab === "spec"));
 		els.view.hidden = state.tab !== "output";
 		els.view.textContent = state.view === "tree" ? "show raw" : "show tree";
@@ -361,6 +378,10 @@
 		}
 		if (state.tab === "graph") {
 			renderGraph();
+			return;
+		}
+		if (state.tab === "diff") {
+			renderDiff();
 			return;
 		}
 		if (state.tab === "spec") {
@@ -749,7 +770,10 @@
 			actionButton("Clear baseline", clearBaseline)
 		);
 		wrap.append(actions);
-		const reply = review.affected;
+		appendAffectedList(wrap, review.affected);
+	}
+
+	function appendAffectedList(wrap, reply) {
 		if (!reply) {
 			wrap.append(gapLine("No comparison yet.", ""));
 			return;
@@ -780,6 +804,231 @@
 			line.append(chip("delta", reasons.length > 0 ? reasons.join(", ") : untouched));
 			wrap.append(line);
 		}
+	}
+
+	// — diff view —
+
+	function diffStatusChip(status) {
+		return chip("kind " + status, status);
+	}
+
+	function diffChangeLine(change) {
+		const line = document.createElement("div");
+		line.className = "line";
+		line.append(chip("count", change.field), chip("delta", change.before + " → " + change.after));
+		return line;
+	}
+
+	function appendDiffOptions(wrap, report) {
+		if (!report.optionsChanged) return;
+		wrap.append(heading("Options"));
+		const before = report.beforeOptions || {};
+		const after = report.afterOptions || {};
+		if (before.mode !== after.mode) {
+			wrap.append(explainedLine("mode", '"' + before.mode + '" → "' + after.mode + '"'));
+		}
+		if (Boolean(before.dedupe) !== Boolean(after.dedupe)) {
+			wrap.append(explainedLine("dedupe", String(Boolean(before.dedupe)) + " → " + String(Boolean(after.dedupe))));
+		}
+	}
+
+	function appendDiffRules(wrap, rules) {
+		if (rules.length === 0) return;
+		wrap.append(heading("Rules"));
+		for (const rule of rules) {
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(diffStatusChip(rule.status));
+			if (rule.status === "added") {
+				line.append(chip("count", "rule " + rule.afterIndex));
+			} else if (rule.status === "removed") {
+				line.append(chip("count", "rule " + rule.beforeIndex));
+			} else {
+				line.append(chip("count", "rule " + rule.beforeIndex + " → " + rule.afterIndex));
+			}
+			const summary = rule.status === "removed" ? rule.beforeSummary : rule.afterSummary;
+			if (summary) line.append(chip("delta", summary));
+			wrap.append(line);
+			for (const change of rule.changes || []) {
+				wrap.append(diffChangeLine(change));
+			}
+		}
+	}
+
+	function appendDiffLookups(wrap, lookups) {
+		if (lookups.length === 0) return;
+		wrap.append(heading("Lookups"));
+		for (const lookup of lookups) {
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(diffStatusChip(lookup.status), chip("path", lookup.name));
+			if (lookup.orderChanged) line.append(chip("count", "entry order changed"));
+			wrap.append(line);
+			for (const change of lookup.changes || []) {
+				wrap.append(diffChangeLine(change));
+			}
+			for (const entry of lookup.entries || []) {
+				const row = document.createElement("div");
+				row.className = "line";
+				row.append(diffStatusChip(entry.status));
+				if (entry.status === "added") {
+					row.append(chip("path", entry.key), chip("delta", "= " + entry.after));
+				} else if (entry.status === "removed") {
+					row.append(chip("path", entry.key), chip("delta", "= " + entry.before));
+				} else if (entry.status === "renamed") {
+					row.append(chip("path", entry.key + " → " + entry.newKey), chip("delta", "= " + entry.after));
+				} else {
+					row.append(chip("path", entry.key), chip("delta", entry.before + " → " + entry.after));
+				}
+				wrap.append(row);
+			}
+		}
+	}
+
+	function appendDiffTemplates(wrap, templates) {
+		if (templates.length === 0) return;
+		wrap.append(heading("Templates"));
+		for (const template of templates) {
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(diffStatusChip(template.status), chip("path", template.name));
+			wrap.append(line);
+			for (const change of template.changes || []) {
+				if (change.field === "rules") continue;
+				wrap.append(diffChangeLine(change));
+			}
+			const before = template.beforeText || "";
+			const after = template.afterText || "";
+			if (before === "" && after === "") continue;
+			const details = document.createElement("details");
+			details.className = "template";
+			const summary = document.createElement("summary");
+			summary.append(chip("count", before !== "" && after !== "" ? "before and after" : before !== "" ? "before" : "after"));
+			details.append(summary);
+			if (before !== "") details.append(textBlock("before", before));
+			if (after !== "") details.append(textBlock("after", after));
+			wrap.append(details);
+		}
+	}
+
+	function appendDiffChain(wrap, chain) {
+		wrap.append(heading("Compiled chain"));
+		const beforeSteps = chain.beforeSteps || [];
+		const afterSteps = chain.afterSteps || [];
+		if (!chain.specChanged) {
+			wrap.append(gapLine("The compiled spec is unchanged (" + afterSteps.length + (afterSteps.length === 1 ? " step" : " steps") + ", hash " + (chain.afterHash || "") + ").", ""));
+			return;
+		}
+		wrap.append(statRow(
+			chip("stat warn", "spec changed"),
+			chip("stat warn", chain.generatedOnly ? "generated only" : "business changes"),
+			chip("stat", beforeSteps.length + " → " + afterSteps.length + " steps")
+		));
+		wrap.append(explainedLine("before", beforeSteps.join(" → ")));
+		wrap.append(explainedLine("after", afterSteps.join(" → ")));
+		wrap.append(explainedLine("hash", (chain.beforeHash || "") + " → " + (chain.afterHash || "")));
+	}
+
+	function renderDiff() {
+		const wrap = document.createElement("div");
+		wrap.className = "diff";
+		if (mode() !== "mapping") {
+			state.diffRaw = "";
+			els.outputNote.textContent = "The Diff view needs a mapping table.";
+			wrap.append(gapLine("Switch Rules to Mapping table to compare it with a pinned baseline.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		if (!state.engine || typeof state.engine.diff !== "function") {
+			state.diffRaw = "";
+			els.outputNote.textContent = "This engine build has no diff export.";
+			wrap.append(gapLine("No table diff is available from this engine build.", "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		els.outputNote.textContent = "Compare the pinned baseline with the current table by rule, lookup, template, option and compiled chain. Rule numbers match Explain and Review.";
+		if (state.diffStale) {
+			state.diffRaw = "";
+			els.outputNote.textContent = "The spec or input changed. The diff refreshes once typing pauses.";
+			wrap.append(gapLine("Waiting for the edits to settle before comparing the table with the pinned baseline.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		if (state.baseline === "") {
+			state.diffRaw = "";
+			wrap.append(gapLine("Pin the current table as the baseline, then edit the table to see what changed and which fixtures are affected.", ""));
+			if (state.review.tableError !== "") {
+				wrap.append(gapLine("The table does not compile yet, so it cannot be pinned.", "warn"));
+				els.output.append(wrap);
+				return;
+			}
+			const actions = document.createElement("div");
+			actions.className = "line actions";
+			actions.append(actionButton("Pin current table as baseline", pinBaseline));
+			wrap.append(actions);
+			els.output.append(wrap);
+			return;
+		}
+		const preview = document.createElement("details");
+		preview.className = "baseline";
+		const summary = document.createElement("summary");
+		summary.append(chip("count", "baseline pinned"), chip("count", state.baseline.length + " characters"));
+		preview.append(summary);
+		const pre = document.createElement("pre");
+		pre.textContent = state.baseline;
+		preview.append(pre);
+		wrap.append(preview);
+		const actions = document.createElement("div");
+		actions.className = "line actions";
+		if (state.review.tableError !== "") {
+			actions.append(actionButton("Clear baseline", clearBaseline));
+			wrap.append(actions);
+			state.diffRaw = "";
+			wrap.append(gapLine("The table does not compile yet, so it cannot be compared with the baseline.", "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		actions.append(actionButton("Re-pin to current table", pinBaseline), actionButton("Clear baseline", clearBaseline));
+		wrap.append(actions);
+		const reply = engineReport(state.engine.diff(state.baseline, els.spec.value));
+		state.diffRaw = reply.ok ? reply.out : "";
+		if (!reply.ok) {
+			wrap.append(gapLine(reply.error, "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		const report = reply.report;
+		const rules = report.rules || [];
+		const lookups = report.lookups || [];
+		const templates = report.templates || [];
+		const chain = report.chain || {};
+		const stats = [chip(report.equal ? "stat ok" : "stat warn", report.equal ? "tables equal" : "tables differ")];
+		stats.push(chip(rules.length > 0 ? "stat warn" : "stat", rules.length + (rules.length === 1 ? " rule change" : " rule changes")));
+		stats.push(chip(lookups.length > 0 ? "stat warn" : "stat", lookups.length + (lookups.length === 1 ? " lookup change" : " lookup changes")));
+		stats.push(chip(templates.length > 0 ? "stat warn" : "stat", templates.length + (templates.length === 1 ? " template change" : " template changes")));
+		if (report.optionsChanged) stats.push(chip("stat warn", "options changed"));
+		if (chain.specChanged) stats.push(chip("stat warn", chain.generatedOnly ? "chain changed (generated only)" : "chain changed"));
+		wrap.append(statRow(...stats));
+		if (report.equal) {
+			wrap.append(gapLine("No differences — the current table matches the pinned baseline.", "ok"));
+		}
+		appendDiffOptions(wrap, report);
+		appendDiffRules(wrap, rules);
+		appendDiffLookups(wrap, lookups);
+		appendDiffTemplates(wrap, templates);
+		appendDiffChain(wrap, chain);
+		wrap.append(heading("Affected fixtures"));
+		appendAffectedList(wrap, state.review.affected);
+		const details = document.createElement("details");
+		details.className = "baseline";
+		const detailsSummary = document.createElement("summary");
+		detailsSummary.append(chip("count", "text report"));
+		details.append(detailsSummary);
+		const text = document.createElement("pre");
+		text.textContent = report.text || "";
+		details.append(text);
+		wrap.append(details);
+		els.output.append(wrap);
 	}
 
 	// — fixture workbench —
@@ -1963,6 +2212,11 @@
 		applyMode();
 		fillExamples();
 		els.example.value = "";
+		// The imported workspace replaces the old shared state, so drop its hash;
+		// otherwise a reload would restore the stale share over the import.
+		if (/^#p=/.test(location.hash)) {
+			history.replaceState(null, "", location.pathname + location.search);
+		}
 		save();
 		if (state.engine) {
 			validate();
@@ -2065,6 +2319,7 @@
 		if (state.tab === "spec") return state.spec;
 		if (state.tab === "trace") return state.traceRaw;
 		if (state.tab === "explain") return state.explainRaw;
+		if (state.tab === "diff") return state.diffRaw;
 		if (state.tab === "graph" && state.graphReport) {
 			if (state.graphFormat === "mermaid") return state.graphReport.mermaid || "";
 			if (state.graphFormat === "dot") return state.graphReport.dot || "";
@@ -2076,6 +2331,7 @@
 		if (state.tab === "spec") return "compiled spec";
 		if (state.tab === "trace") return "trace report";
 		if (state.tab === "explain") return "explain report";
+		if (state.tab === "diff") return "table diff report";
 		if (state.tab === "graph") return state.graphFormat === "dot" ? "DOT graph" : "Mermaid graph";
 		return "output";
 	}
@@ -2131,7 +2387,7 @@
 		state.baseline = "";
 		writeBaseline("");
 		state.review.affected = null;
-		if (state.tab === "review" || state.tab === "fixtures") render();
+		if (state.tab === "review" || state.tab === "fixtures" || state.tab === "diff") render();
 		setStatus("Baseline cleared.", "ok");
 	}
 
@@ -2174,7 +2430,7 @@
 
 	function selectTab(tab) {
 		state.tab = tab;
-		if ((tab === "review" || tab === "fixtures") && state.engine) {
+		if ((tab === "review" || tab === "fixtures" || tab === "diff") && state.engine) {
 			runNow();
 			return;
 		}
@@ -2195,6 +2451,7 @@
 		els.tabFixtures.addEventListener("click", () => selectTab("fixtures"));
 		els.tabExplain.addEventListener("click", () => selectTab("explain"));
 		els.tabGraph.addEventListener("click", () => selectTab("graph"));
+		els.tabDiff.addEventListener("click", () => selectTab("diff"));
 		els.tabSpec.addEventListener("click", () => selectTab("spec"));
 		els.example.addEventListener("change", () => {
 			if (els.example.value === "") return;
@@ -2237,10 +2494,10 @@
 		});
 		els.input.addEventListener("input", () => {
 			save();
-			// The Review and Fixtures tabs replay the input pane, so editing the
-			// input must refresh witnesses, affected fixtures and run status like
+			// The Review, Fixtures and Diff tabs replay the input pane, so editing
+			// the input must refresh witnesses, affected fixtures and run status like
 			// editing the spec does.
-			if (state.tab === "review" || state.tab === "fixtures") validateSoon();
+			if (state.tab === "review" || state.tab === "fixtures" || state.tab === "diff") validateSoon();
 		});
 	}
 
