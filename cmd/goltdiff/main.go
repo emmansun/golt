@@ -5,7 +5,8 @@
 // goes to stderr, so the report can be piped somewhere without it in the way.
 //
 // Exit status is 0 when nothing mismatched, 1 when something did, and 2 when the
-// corpus could not be read or the report could not be written. Unimplemented
+// arguments are wrong, the corpus could not be read or the report could not be
+// written. Unimplemented
 // records are not failures: not having built an operation yet is not the same as
 // getting it wrong. They are counted, and they keep the numbers honest.
 package main
@@ -30,6 +31,10 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if buildinfo.Requested(args, "golden", "out", "maxdiffs") {
+		fmt.Fprintf(stdout, "goltdiff %s\n", buildinfo.String())
+		return 0
+	}
 	flags := flag.NewFlagSet("goltdiff", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	goldenPath := flags.String("golden", "testdata/golden.jsonl", "the corpus to run")
@@ -46,6 +51,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *version {
 		fmt.Fprintf(stdout, "goltdiff %s\n", buildinfo.String())
 		return 0
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintf(stderr, "goltdiff: unexpected argument %q\n", flags.Arg(0))
+		return 2
 	}
 
 	records, err := golden.Load(*goldenPath)

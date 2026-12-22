@@ -1,10 +1,13 @@
 package mapping
 
 import (
-	"fmt"
-
 	"github.com/emmansun/golt"
 )
+
+// SchemaVersion is the version of the JSON report structures this package
+// returns. Every report carries it as "schemaVersion" so a consumer can tell
+// which report shape it is reading.
+const SchemaVersion = 1
 
 // Compile turns a mapping table into the chainr spec it stands for.
 //
@@ -36,7 +39,7 @@ func Compile(table any) (*golt.Array, error) {
 func CompileJSON(data []byte) (*golt.Array, error) {
 	table, err := golt.Decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding table: %v", err)
 	}
 	return Compile(table)
 }
@@ -54,7 +57,7 @@ func Chain(table any) (*golt.Chainr, error) {
 func ChainJSON(data []byte) (*golt.Chainr, error) {
 	table, err := golt.Decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding table: %v", err)
 	}
 	return Chain(table)
 }

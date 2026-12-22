@@ -29,12 +29,12 @@ func parseTemplates(table *doc.Object) (map[string]*mappingTemplate, []string, e
 	}
 	object, ok := raw.(*doc.Object)
 	if !ok {
-		return nil, nil, fmt.Errorf("mapping table \"templates\" must be an object, got %s", describeValue(raw))
+		return nil, nil, newError(CodeInvalidTable, "mapping table \"templates\" must be an object, got %s", describeValue(raw)).atPath("$.templates")
 	}
 	order := make([]string, 0, object.Len())
 	for _, name := range object.Keys() {
 		if !validFunctionName(name) {
-			return nil, nil, fmt.Errorf("template name %q is not a valid identifier", name)
+			return nil, nil, newError(CodeInvalidTemplate, "template name %q is not a valid identifier", name).atTemplate(name).atPath(jsonPathMember("$.templates", name))
 		}
 		rawDefinition, _ := object.Get(name)
 		template, err := parseTemplate(name, rawDefinition)
@@ -51,60 +51,77 @@ func parseTemplates(table *doc.Object) (map[string]*mappingTemplate, []string, e
 // rule objects. The rules keep their original strings; placeholders are
 // replaced when the template is expanded.
 func parseTemplate(name string, rawDefinition any) (*mappingTemplate, error) {
+	basePath := jsonPathMember("$.templates", name)
+	failAt := func(path, format string, args ...any) (*mappingTemplate, error) {
+		return nil, newError(CodeInvalidTemplate, "template %q: %s", name, fmt.Sprintf(format, args...)).atTemplate(name).atPath(path)
+	}
 	fail := func(format string, args ...any) (*mappingTemplate, error) {
-		return nil, fmt.Errorf("template %q: %s", name, fmt.Sprintf(format, args...))
+		return failAt(basePath, format, args...)
 	}
 	object, ok := rawDefinition.(*doc.Object)
 	if !ok {
 		return fail("expected an object, got %s", describeValue(rawDefinition))
 	}
-	if err := checkKeys(object, "params", "rules"); err != nil {
-		return fail("%v", err)
+	if err := checkKeysAt(object, basePath, "params", "rules"); err != nil {
+		wrapped := enrich(CodeInvalidTemplate, err, "template %q: %v", name, err)
+		wrapped = fillPath(wrapped, basePath)
+		if wrapped.Template == "" {
+			wrapped.atTemplate(name)
+		}
+		return nil, wrapped
 	}
 	template := &mappingTemplate{name: name}
 	declared := make(map[string]bool)
 	if rawParams, present := object.Get("params"); present {
+		paramsPath := jsonPathMember(basePath, "params")
 		array, ok := rawParams.(*doc.Array)
 		if !ok {
-			return fail("\"params\" must be an array, got %s", describeValue(rawParams))
+			return failAt(paramsPath, "\"params\" must be an array, got %s", describeValue(rawParams))
 		}
 		for index, item := range array.Items() {
+			paramPath := jsonPathIndex(paramsPath, index)
 			param, ok := item.(string)
 			if !ok {
-				return fail("parameter %d must be a string, got %s", index, describeValue(item))
+				return failAt(paramPath, "parameter %d must be a string, got %s", index, describeValue(item))
 			}
 			if !validFunctionName(param) {
-				return fail("parameter %q is not a valid identifier", param)
+				return failAt(paramPath, "parameter %q is not a valid identifier", param)
 			}
 			if declared[param] {
-				return fail("parameter %q is declared twice", param)
+				return failAt(paramPath, "parameter %q is declared twice", param)
 			}
 			declared[param] = true
 			template.params = append(template.params, param)
 		}
 	}
+	rulesPath := jsonPathMember(basePath, "rules")
 	rawRules, present := object.Get("rules")
 	if !present {
-		return fail("needs a \"rules\" array")
+		return failAt(rulesPath, "needs a \"rules\" array")
 	}
 	rulesArray, ok := rawRules.(*doc.Array)
 	if !ok {
-		return fail("\"rules\" must be an array, got %s", describeValue(rawRules))
+		return failAt(rulesPath, "\"rules\" must be an array, got %s", describeValue(rawRules))
 	}
 	if rulesArray.Len() == 0 {
-		return fail("\"rules\" must not be empty")
+		return failAt(rulesPath, "\"rules\" must not be empty")
 	}
 	used := make(map[string]bool)
 	for index, item := range rulesArray.Items() {
+		rulePath := jsonPathIndex(rulesPath, index)
 		ruleObject, ok := item.(*doc.Object)
 		if !ok {
-			return fail("rule %d: expected an object, got %s", index, describeValue(item))
+			return failAt(rulePath, "rule %d: expected an object, got %s", index, describeValue(item))
 		}
 		if _, hasExpand := ruleObject.Get("expand"); hasExpand {
-			return fail("rule %d: a template rule cannot use \"expand\"", index)
+			return failAt(rulePath, "rule %d: a template rule cannot use \"expand\"", index)
 		}
-		if err := validateTemplateValue(ruleObject, declared, used); err != nil {
-			return fail("rule %d: %v", index, err)
+		if err := validateTemplateValue(ruleObject, declared, used, rulePath); err != nil {
+			wrapped := enrich(CodeInvalidTemplate, err, "template %q: rule %d: %v", name, index, err)
+			if wrapped.Template == "" {
+				wrapped.atTemplate(name)
+			}
+			return nil, wrapped
 		}
 		template.rules = append(template.rules, ruleObject)
 	}
@@ -119,20 +136,22 @@ func parseTemplate(name string, rawDefinition any) (*mappingTemplate, error) {
 // validateTemplateValue checks the placeholders in every string value of a
 // template rule. Object keys are the rule's structural field names and are not
 // scanned.
-func validateTemplateValue(value any, declared, used map[string]bool) error {
+func validateTemplateValue(value any, declared, used map[string]bool, path string) error {
 	switch typed := value.(type) {
 	case string:
-		return validateTemplateString(typed, declared, used)
+		if err := validateTemplateString(typed, declared, used); err != nil {
+			return &Error{Message: err.Error(), Path: path}
+		}
 	case *doc.Array:
-		for _, item := range typed.Items() {
-			if err := validateTemplateValue(item, declared, used); err != nil {
+		for index, item := range typed.Items() {
+			if err := validateTemplateValue(item, declared, used, jsonPathIndex(path, index)); err != nil {
 				return err
 			}
 		}
 	case *doc.Object:
 		for _, key := range typed.Keys() {
 			member, _ := typed.Get(key)
-			if err := validateTemplateValue(member, declared, used); err != nil {
+			if err := validateTemplateValue(member, declared, used, jsonPathMember(path, key)); err != nil {
 				return err
 			}
 		}
@@ -168,21 +187,29 @@ func validateTemplateString(text string, declared, used map[string]bool) error {
 // returns new rule objects with the parameters substituted. A rule may only
 // expand a template that is defined, must supply every declared parameter and
 // may not supply an undeclared one; values are strings.
-func expandTemplateRule(index int, object *doc.Object, templates map[string]*mappingTemplate) ([]*doc.Object, error) {
-	fail := func(format string, args ...any) ([]*doc.Object, error) {
-		return nil, fmt.Errorf("rule %d: %s", index, fmt.Sprintf(format, args...))
+func expandTemplateRule(index int, sourcePath string, object *doc.Object, templates map[string]*mappingTemplate) ([]*doc.Object, error) {
+	failAt := func(path, format string, args ...any) *Error {
+		e := newError(CodeInvalidTemplate, "rule %d: %s", index, fmt.Sprintf(format, args...))
+		return e.atRule(index).atPath(path)
 	}
-	if err := checkKeys(object, "expand", "with"); err != nil {
-		return fail("%v", err)
+	fail := func(format string, args ...any) *Error {
+		return failAt(sourcePath, format, args...)
 	}
+	if err := checkKeysAt(object, sourcePath, "expand", "with"); err != nil {
+		wrapped := enrich(CodeInvalidTemplate, err, "rule %d: %v", index, err)
+		wrapped = fillRule(wrapped, index)
+		wrapped = fillPath(wrapped, sourcePath)
+		return nil, wrapped
+	}
+	expandPath := jsonPathMember(sourcePath, "expand")
 	rawExpand, _ := object.Get("expand")
 	name, ok := rawExpand.(string)
 	if !ok || name == "" {
-		return fail("\"expand\" must be a non-empty template name")
+		return nil, failAt(expandPath, "\"expand\" must be a non-empty template name")
 	}
 	template, exists := templates[name]
 	if !exists {
-		return fail("unknown template %q", name)
+		return nil, failAt(expandPath, "unknown template %q", name).atTemplate(name)
 	}
 	declared := make(map[string]bool, len(template.params))
 	for _, param := range template.params {
@@ -190,25 +217,27 @@ func expandTemplateRule(index int, object *doc.Object, templates map[string]*map
 	}
 	args := make(map[string]string, len(template.params))
 	if rawWith, hasWith := object.Get("with"); hasWith {
+		withPath := jsonPathMember(sourcePath, "with")
 		withObject, ok := rawWith.(*doc.Object)
 		if !ok {
-			return fail("expand %q: \"with\" must be an object, got %s", name, describeValue(rawWith))
+			return nil, failAt(withPath, "expand %q: \"with\" must be an object, got %s", name, describeValue(rawWith)).atTemplate(name)
 		}
 		for _, key := range withObject.Keys() {
+			keyPath := jsonPathMember(withPath, key)
 			if !declared[key] {
-				return fail("expand %q: template has no parameter %q", name, key)
+				return nil, failAt(keyPath, "expand %q: template has no parameter %q", name, key).atTemplate(name)
 			}
 			rawValue, _ := withObject.Get(key)
 			text, ok := rawValue.(string)
 			if !ok {
-				return fail("expand %q: parameter %q must be a string, got %s", name, key, describeValue(rawValue))
+				return nil, failAt(keyPath, "expand %q: parameter %q must be a string, got %s", name, key, describeValue(rawValue)).atTemplate(name)
 			}
 			args[key] = text
 		}
 	}
 	for _, param := range template.params {
 		if _, present := args[param]; !present {
-			return fail("expand %q: missing parameter %q", name, param)
+			return nil, fail("expand %q: missing parameter %q", name, param).atTemplate(name)
 		}
 	}
 	expanded := make([]*doc.Object, 0, len(template.rules))

@@ -17,12 +17,13 @@ import (
 // matched rules and lookup entries used by a document are runtime facts and
 // belong to [golt.Chainr.Trace], not here.
 type TableExplanation struct {
-	Metadata  *TableMetadata      `json:"metadata,omitempty"`
-	Options   TableOptions        `json:"options"`
-	Chain     ExplainChain        `json:"chain"`
-	Rules     []ExplainedRule     `json:"rules"`
-	Lookups   []ExplainedLookup   `json:"lookups"`
-	Templates []ExplainedTemplate `json:"templates"`
+	SchemaVersion int                 `json:"schemaVersion"`
+	Metadata      *TableMetadata      `json:"metadata,omitempty"`
+	Options       TableOptions        `json:"options"`
+	Chain         ExplainChain        `json:"chain"`
+	Rules         []ExplainedRule     `json:"rules"`
+	Lookups       []ExplainedLookup   `json:"lookups"`
+	Templates     []ExplainedTemplate `json:"templates"`
 }
 
 // TableMetadata is the optional reader-facing metadata of a table. It is not
@@ -116,15 +117,16 @@ func Explain(table any) (*TableExplanation, error) {
 	}
 	hash, err := golt.CanonicalHash(spec)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: hashing spec: %w", err)
+		return nil, enrich(CodeInternal, err, "mapping: hashing spec: %v", err)
 	}
 	explanation := &TableExplanation{
-		Metadata:  metadataView(parsed.metadata),
-		Options:   tableOptions(parsed),
-		Chain:     ExplainChain{Hash: hash, Steps: stepOperations(spec)},
-		Rules:     make([]ExplainedRule, 0, len(parsed.rules)),
-		Lookups:   make([]ExplainedLookup, 0, len(parsed.order)),
-		Templates: make([]ExplainedTemplate, 0, len(parsed.templateOrder)),
+		SchemaVersion: SchemaVersion,
+		Metadata:      metadataView(parsed.metadata),
+		Options:       tableOptions(parsed),
+		Chain:         ExplainChain{Hash: hash, Steps: stepOperations(spec)},
+		Rules:         make([]ExplainedRule, 0, len(parsed.rules)),
+		Lookups:       make([]ExplainedLookup, 0, len(parsed.order)),
+		Templates:     make([]ExplainedTemplate, 0, len(parsed.templateOrder)),
 	}
 	infos := ruleInfos(parsed.rules)
 
@@ -246,7 +248,7 @@ func Explain(table any) (*TableExplanation, error) {
 func ExplainJSON(data []byte) (*TableExplanation, error) {
 	table, err := golt.Decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding table: %v", err)
 	}
 	return Explain(table)
 }

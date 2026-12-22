@@ -1,7 +1,6 @@
 package mapping
 
 import (
-	"fmt"
 	"strconv"
 
 	"github.com/emmansun/golt"
@@ -25,7 +24,7 @@ import (
 // the new name.
 func Compose(fragments ...any) (*golt.Array, *golt.Chainr, error) {
 	if len(fragments) == 0 {
-		return nil, nil, fmt.Errorf("mapping: compose needs at least one fragment")
+		return nil, nil, newError(CodeInvalidFragments, "mapping: compose needs at least one fragment")
 	}
 	steps := golt.NewArray()
 	provenance := &golt.Provenance{Rules: make([]golt.RuleOrigin, 0)}
@@ -34,13 +33,14 @@ func Compose(fragments ...any) (*golt.Array, *golt.Chainr, error) {
 	stepCount := 0
 
 	for index, fragment := range fragments {
+		fragmentPath := jsonPathIndex("$", index)
 		switch typed := fragment.(type) {
 		case *golt.Array:
 			if typed.Len() == 0 {
-				return nil, nil, fmt.Errorf("mapping: fragment %d: chainr spec must not be empty", index)
+				return nil, nil, newError(CodeInvalidFragments, "mapping: fragment %d: chainr spec must not be empty", index).atPath(fragmentPath)
 			}
 			if _, err := golt.Chain(typed); err != nil {
-				return nil, nil, fmt.Errorf("mapping: fragment %d: %w", index, err)
+				return nil, nil, enrich(CodeInvalidFragments, err, "mapping: fragment %d: %v", index, err).atPath(fragmentPath)
 			}
 			for _, item := range typed.Items() {
 				steps.Append(doc.Clone(item))
@@ -49,7 +49,8 @@ func Compose(fragments ...any) (*golt.Array, *golt.Chainr, error) {
 		case *golt.Object:
 			fragmentSteps, chain, err := build(typed)
 			if err != nil {
-				return nil, nil, fmt.Errorf("mapping: fragment %d: %w", index, err)
+				wrapped := enrich(CodeInvalidFragments, err, "mapping: fragment %d: %v", index, err)
+				return nil, nil, nestPath(wrapped, fragmentPath)
 			}
 			fragmentProvenance := chain.Provenance()
 			renames := make(map[string]string)
@@ -96,13 +97,13 @@ func Compose(fragments ...any) (*golt.Array, *golt.Chainr, error) {
 			}
 			stepCount += fragmentSteps.Len()
 		default:
-			return nil, nil, fmt.Errorf("mapping: fragment %d: expected a mapping table object or a chainr spec array, got %s", index, describeValue(fragment))
+			return nil, nil, newError(CodeInvalidFragments, "mapping: fragment %d: expected a mapping table object or a chainr spec array, got %s", index, describeValue(fragment)).atPath(fragmentPath)
 		}
 	}
 
 	chain, err := golt.Chain(steps)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mapping: composed spec could not be compiled: %w", err)
+		return nil, nil, enrich(CodeInternal, err, "mapping: composed spec could not be compiled: %v", err)
 	}
 	if len(observers) > 0 {
 		provenance.ObserveLookup = func(call golt.LookupCall) (golt.TableEntryRef, bool) {
@@ -122,11 +123,11 @@ func Compose(fragments ...any) (*golt.Array, *golt.Chainr, error) {
 func ComposeJSON(data []byte) (*golt.Array, *golt.Chainr, error) {
 	value, err := golt.Decode(data)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mapping: decoding fragments: %w", err)
+		return nil, nil, enrich(CodeDecode, err, "mapping: decoding fragments: %v", err)
 	}
 	fragments, ok := value.(*golt.Array)
 	if !ok {
-		return nil, nil, fmt.Errorf("mapping: fragments must be a JSON array, got %s", describeValue(value))
+		return nil, nil, newError(CodeInvalidFragments, "mapping: fragments must be a JSON array, got %s", describeValue(value)).atPath("$")
 	}
 	return Compose(fragments.Items()...)
 }

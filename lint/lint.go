@@ -24,6 +24,11 @@ import (
 	_ "github.com/emmansun/golt/mapping"
 )
 
+// SchemaVersion is the version of the JSON report [Report] encodes to. Every
+// report carries it as "schemaVersion" so a consumer can tell which report
+// shape it is reading.
+const SchemaVersion = 1
+
 // Finding and duplicate codes a Report can contain.
 const (
 	CodeInvalidSpec      = "invalid-spec"
@@ -162,9 +167,10 @@ type SizeEntry struct {
 // Report is the result of a check. The slices are never nil, so encoding a
 // report to JSON writes empty arrays rather than null.
 type Report struct {
-	Findings   []Finding   `json:"findings"`
-	Duplicates []Duplicate `json:"duplicates"`
-	Largest    []SizeEntry `json:"largest"`
+	SchemaVersion int         `json:"schemaVersion"`
+	Findings      []Finding   `json:"findings"`
+	Duplicates    []Duplicate `json:"duplicates"`
+	Largest       []SizeEntry `json:"largest"`
 }
 
 // HasErrors reports whether the report holds an error finding or a duplicate
@@ -258,9 +264,10 @@ func newLinter(opts Options) *linter {
 	}
 	return &linter{
 		report: Report{
-			Findings:   []Finding{},
-			Duplicates: []Duplicate{},
-			Largest:    []SizeEntry{},
+			SchemaVersion: SchemaVersion,
+			Findings:      []Finding{},
+			Duplicates:    []Duplicate{},
+			Largest:       []SizeEntry{},
 		},
 		minDuplicateBytes: minDuplicateBytes,
 		topSizes:          topSizes,

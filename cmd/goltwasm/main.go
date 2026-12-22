@@ -247,35 +247,15 @@ func affectedFixtures(beforeJSON, afterJSON, inputJSON string) string {
 	return encodeOut(report)
 }
 
-// fixtureInput is one fixture handed over by the page: the name the list
-// shows and the raw JSON text the editor holds for it.
-type fixtureInput struct {
-	Name  string `json:"name"`
-	Input string `json:"input"`
-}
-
-// fixtureResult is the result of replaying one fixture through a chain. Out is
-// the encoded output text on success; Error says why the fixture was refused.
-type fixtureResult struct {
-	Name  string `json:"name"`
-	OK    bool   `json:"ok"`
-	Out   string `json:"out,omitempty"`
-	Error string `json:"error,omitempty"`
-}
-
-type fixtureRunReport struct {
-	Results []fixtureResult `json:"results"`
-}
-
 // fixtureItemsFromJSON reads the fixture list and checks the names once, so
 // every fixture call accepts the same names mapping accepts: non-empty and
 // unique. The page names the Input pane fixture "input", so that name has to
 // stay usable here.
-func fixtureItemsFromJSON(fixturesJSON string) ([]fixtureInput, error) {
+func fixtureItemsFromJSON(fixturesJSON string) ([]mapping.FixtureInput, error) {
 	if strings.TrimSpace(fixturesJSON) == "" {
 		return nil, nil
 	}
-	var items []fixtureInput
+	var items []mapping.FixtureInput
 	if err := json.Unmarshal([]byte(fixturesJSON), &items); err != nil {
 		return nil, fmt.Errorf("fixtures are not a JSON array of {name, input}: %w", err)
 	}
@@ -294,7 +274,7 @@ func fixtureItemsFromJSON(fixturesJSON string) ([]fixtureInput, error) {
 
 // decodeFixtureInput decodes one fixture's text with golt.Decode, so the
 // fixture keeps the member order and the number literals it was written with.
-func decodeFixtureInput(item fixtureInput) (any, error) {
+func decodeFixtureInput(item mapping.FixtureInput) (any, error) {
 	if strings.TrimSpace(item.Input) == "" {
 		return nil, fmt.Errorf("fixture %q has no input", item.Name)
 	}
@@ -357,12 +337,13 @@ type explainTemplateView struct {
 }
 
 type explainView struct {
-	Metadata  *mapping.TableMetadata `json:"metadata,omitempty"`
-	Options   mapping.TableOptions   `json:"options"`
-	Chain     mapping.ExplainChain   `json:"chain"`
-	Rules     []explainRuleView      `json:"rules"`
-	Lookups   []explainLookupView    `json:"lookups"`
-	Templates []explainTemplateView  `json:"templates"`
+	SchemaVersion int                    `json:"schemaVersion"`
+	Metadata      *mapping.TableMetadata `json:"metadata,omitempty"`
+	Options       mapping.TableOptions   `json:"options"`
+	Chain         mapping.ExplainChain   `json:"chain"`
+	Rules         []explainRuleView      `json:"rules"`
+	Lookups       []explainLookupView    `json:"lookups"`
+	Templates     []explainTemplateView  `json:"templates"`
 }
 
 // explainValueText is the JSON text of a decoded value. json.Number encodes as
@@ -412,12 +393,13 @@ func explain(tableJSON string) string {
 		return refused(err)
 	}
 	view := explainView{
-		Metadata:  explanation.Metadata,
-		Options:   explanation.Options,
-		Chain:     explanation.Chain,
-		Rules:     make([]explainRuleView, 0, len(explanation.Rules)),
-		Lookups:   make([]explainLookupView, 0, len(explanation.Lookups)),
-		Templates: make([]explainTemplateView, 0, len(explanation.Templates)),
+		SchemaVersion: explanation.SchemaVersion,
+		Metadata:      explanation.Metadata,
+		Options:       explanation.Options,
+		Chain:         explanation.Chain,
+		Rules:         make([]explainRuleView, 0, len(explanation.Rules)),
+		Lookups:       make([]explainLookupView, 0, len(explanation.Lookups)),
+		Templates:     make([]explainTemplateView, 0, len(explanation.Templates)),
 	}
 	for _, rule := range explanation.Rules {
 		ruleView := explainRuleView{
@@ -464,10 +446,11 @@ func explain(tableJSON string) string {
 }
 
 type graphView struct {
-	Nodes   []mapping.GraphNode `json:"nodes"`
-	Edges   []mapping.GraphEdge `json:"edges"`
-	Mermaid string              `json:"mermaid"`
-	DOT     string              `json:"dot"`
+	SchemaVersion int                 `json:"schemaVersion"`
+	Nodes         []mapping.GraphNode `json:"nodes"`
+	Edges         []mapping.GraphEdge `json:"edges"`
+	Mermaid       string              `json:"mermaid"`
+	DOT           string              `json:"dot"`
 }
 
 // graph returns the relation graph of a mapping table with the Mermaid and
@@ -479,10 +462,11 @@ func graph(tableJSON string) string {
 		return refused(err)
 	}
 	return encodeOut(graphView{
-		Nodes:   graph.Nodes,
-		Edges:   graph.Edges,
-		Mermaid: graph.Mermaid(),
-		DOT:     graph.DOT(),
+		SchemaVersion: graph.SchemaVersion,
+		Nodes:         graph.Nodes,
+		Edges:         graph.Edges,
+		Mermaid:       graph.Mermaid(),
+		DOT:           graph.DOT(),
 	})
 }
 
@@ -532,6 +516,7 @@ type diffTemplateView struct {
 }
 
 type diffView struct {
+	SchemaVersion  int                  `json:"schemaVersion"`
 	Equal          bool                 `json:"equal"`
 	OptionsChanged bool                 `json:"optionsChanged"`
 	BeforeOptions  mapping.TableOptions `json:"beforeOptions"`
@@ -617,6 +602,7 @@ func diff(beforeJSON, afterJSON string) string {
 		return refused(err)
 	}
 	view := diffView{
+		SchemaVersion:  report.SchemaVersion,
 		Equal:          report.Equal,
 		OptionsChanged: report.OptionsChanged,
 		BeforeOptions:  report.BeforeOptions,
@@ -693,32 +679,7 @@ func fixtureRun(specJSON, fixturesJSON string) string {
 	if err != nil {
 		return refused(err)
 	}
-	report := fixtureRunReport{Results: make([]fixtureResult, 0, len(items))}
-	for _, item := range items {
-		result := fixtureResult{Name: item.Name}
-		input, err := decodeFixtureInput(item)
-		if err != nil {
-			result.Error = err.Error()
-			report.Results = append(report.Results, result)
-			continue
-		}
-		out, err := chain.Transform(input, nil)
-		if err != nil {
-			result.Error = err.Error()
-			report.Results = append(report.Results, result)
-			continue
-		}
-		encoded, err := json.Marshal(out)
-		if err != nil {
-			result.Error = err.Error()
-			report.Results = append(report.Results, result)
-			continue
-		}
-		result.OK = true
-		result.Out = string(encoded)
-		report.Results = append(report.Results, result)
-	}
-	return encodeOut(report)
+	return encodeOut(mapping.RunChainFixtureInputs(chain, items))
 }
 
 // fixtureWitnesses reports minimal inputs for the rules and lookup entries the

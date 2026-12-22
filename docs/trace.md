@@ -40,6 +40,7 @@ goroutines may trace different documents on one chain.
 
 ```json
 {
+  "schemaVersion": 1,
   "input": {
     "order": {"id": "A1", "secret": "hidden", "note": "keep?"},
     "items": [{"sku": "X", "qty": "2", "unit": "kg"}]
@@ -80,7 +81,9 @@ goroutines may trace different documents on one chain.
 The example is a [`golttrace -table`](#command-line) run of the mapping table in
 [mapping.md](mapping.md), abbreviated. The shift step also adds the temporary
 `_golt_mapping` member that holds the function arguments, and a later remove
-step deletes it.
+step deletes it. The report carries `"schemaVersion": 1`
+(`golt.TraceSchemaVersion`) so a consumer can tell which report shape it is
+reading.
 
 | Type | Field | Meaning |
 | --- | --- | --- |
@@ -283,6 +286,7 @@ go run ./cmd/golttrace -spec chainr.json -input in.json          # trace a spec
 go run ./cmd/golttrace -table mapping.json -input in.json        # compile a table first
 go run ./cmd/golttrace -spec chainr.json -input in.json -out report.json
 go run ./cmd/golttrace -spec chainr.json -input in.json -strict
+go run ./cmd/golttrace -table mapping.json -input in.json -error-format json
 ```
 
 | flag | meaning |
@@ -292,6 +296,7 @@ go run ./cmd/golttrace -spec chainr.json -input in.json -strict
 | `-input` | the document to transform (required) |
 | `-out` | write the JSON report to this file instead of stdout |
 | `-strict` | exit 1 when the report has unmatched input or unused rules |
+| `-error-format` | write failures to stderr as `text` (the default) or as one JSON object with a stable code and location; see [mapping.md](mapping.md#structured-errors) |
 | `-version` | print the command version and exit |
 
 The JSON report goes to stdout, or to `-out`. A human summary always goes to
@@ -317,6 +322,12 @@ tables:
 ```
 
 A hand written spec prints no `tables` section.
+
+With `-error-format json` a failure is written to stderr as one compact JSON
+object instead of the text line, with the same exit status; the codes, location
+fields and fallback codes are listed in
+[mapping.md](mapping.md#structured-errors). A flag parse error in text mode
+keeps the standard flag error and usage output (exit 2).
 
 | exit | meaning |
 |---|---|

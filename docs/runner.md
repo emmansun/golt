@@ -28,7 +28,7 @@ stderr, so the report can be piped somewhere without it in the way.
 |---|---|
 | 0 | nothing mismatched (`-h` and `-version` included) |
 | 1 | at least one record mismatched |
-| 2 | the corpus could not be read, or the report could not be written |
+| 2 | the arguments are wrong (including an unexpected positional argument), the corpus could not be read, or the report could not be written |
 
 An **unimplemented** record does not fail the run. Not having built an operation
 yet is not the same as getting it wrong; the count is reported instead, so the

@@ -40,36 +40,36 @@ type shiftNode struct {
 func (n *shiftNode) isLeaf() bool { return len(n.writers) > 0 || n.dropped || n.stock != nil }
 
 // addStock records that a stock lookup rule maps the value matched at from.
-func (t *shiftNode) addStock(from mappingPath, rule int) (*shiftNode, error) {
+func (t *shiftNode) addStock(from mappingPath, rule mappingRule) (*shiftNode, error) {
 	node, err := t.locate(from, rule)
 	if err != nil {
 		return nil, err
 	}
 	if node.dropped {
-		return nil, fmt.Errorf("rule %d: source %q is dropped by rule %d", rule, from.raw, node.dropRule)
+		return nil, conflictError(rule, "rule %d: source %q is dropped by rule %d", rule.index, from.raw, node.dropRule)
 	}
 	if len(node.keys) > 0 {
 		path, existingRule, _ := node.findLeaf()
-		return nil, fmt.Errorf("rule %d: source %q is a prefix of rule %d's source %q", rule, from.raw, existingRule, path)
+		return nil, conflictError(rule, "rule %d: source %q is a prefix of rule %d's source %q", rule.index, from.raw, existingRule, path)
 	}
 	if node.stock == nil {
-		node.stock = newStockExpansion(from.raw)
+		node.stock = newStockExpansion(from.raw, rule)
 	}
 	if node.leafPath == "" {
 		node.leafPath = from.raw
-		node.leafRule = rule
+		node.leafRule = rule.index
 	}
 	return node, nil
 }
 
 // locate walks to the node of from, creating nodes on the way. A source path
 // that would have to descend through an existing leaf is a conflict.
-func (n *shiftNode) locate(from mappingPath, rule int) (*shiftNode, error) {
+func (n *shiftNode) locate(from mappingPath, rule mappingRule) (*shiftNode, error) {
 	node := n
 	for _, seg := range from.segments {
 		if node.isLeaf() {
-			return nil, fmt.Errorf("rule %d: source %q is under rule %d's source %q; one source path cannot be both a value and an object",
-				rule, from.raw, node.leafRule, node.leafPath)
+			return nil, conflictError(rule, "rule %d: source %q is under rule %d's source %q; one source path cannot be both a value and an object",
+				rule.index, from.raw, node.leafRule, node.leafPath)
 		}
 		key := seg.key
 		if seg.wildcard {
@@ -101,48 +101,48 @@ func (n *shiftNode) findLeaf() (string, int, bool) {
 
 // addWriter records that the value matched at from is also written to writer.
 // table is the lookup table the rule reads, or empty when it reads none.
-func (t *shiftNode) addWriter(from mappingPath, rule int, table, writer string) error {
+func (t *shiftNode) addWriter(from mappingPath, rule mappingRule, table, writer string) error {
 	node, err := t.locate(from, rule)
 	if err != nil {
 		return err
 	}
 	if node.dropped {
-		return fmt.Errorf("rule %d: source %q is dropped by rule %d", rule, from.raw, node.dropRule)
+		return conflictError(rule, "rule %d: source %q is dropped by rule %d", rule.index, from.raw, node.dropRule)
 	}
 	if len(node.keys) > 0 {
 		path, existingRule, _ := node.findLeaf()
-		return fmt.Errorf("rule %d: source %q is a prefix of rule %d's source %q", rule, from.raw, existingRule, path)
+		return conflictError(rule, "rule %d: source %q is a prefix of rule %d's source %q", rule.index, from.raw, existingRule, path)
 	}
 	if len(node.writers) == 0 && node.stock == nil {
 		node.leafPath = from.raw
-		node.leafRule = rule
+		node.leafRule = rule.index
 	}
 	node.writers = append(node.writers, writer)
-	node.writerRules = append(node.writerRules, rule)
+	node.writerRules = append(node.writerRules, rule.index)
 	node.writerTables = append(node.writerTables, table)
 	return nil
 }
 
 // addDrop records that the value matched at from is claimed and discarded.
-func (t *shiftNode) addDrop(from mappingPath, rule int) error {
+func (t *shiftNode) addDrop(from mappingPath, rule mappingRule) error {
 	node, err := t.locate(from, rule)
 	if err != nil {
 		return err
 	}
 	if node.dropped {
-		return fmt.Errorf("rule %d: source %q is already dropped by rule %d", rule, from.raw, node.dropRule)
+		return conflictError(rule, "rule %d: source %q is already dropped by rule %d", rule.index, from.raw, node.dropRule)
 	}
 	if len(node.writers) > 0 || node.stock != nil {
-		return fmt.Errorf("rule %d: cannot drop source %q: rule %d maps it", rule, from.raw, node.leafRule)
+		return conflictError(rule, "rule %d: cannot drop source %q: rule %d maps it", rule.index, from.raw, node.leafRule)
 	}
 	if len(node.keys) > 0 {
 		path, existingRule, _ := node.findLeaf()
-		return fmt.Errorf("rule %d: source %q is a prefix of rule %d's source %q", rule, from.raw, existingRule, path)
+		return conflictError(rule, "rule %d: source %q is a prefix of rule %d's source %q", rule.index, from.raw, existingRule, path)
 	}
 	node.dropped = true
-	node.dropRule = rule
+	node.dropRule = rule.index
 	node.leafPath = from.raw
-	node.leafRule = rule
+	node.leafRule = rule.index
 	return nil
 }
 
@@ -212,6 +212,7 @@ type stockPlaceholder struct {
 // the source node, and a placeholder write is one level below it.
 type stockExpansion struct {
 	source       string
+	origin       mappingRule
 	entryKeys    []string
 	entries      map[string]*stockValueWriters
 	fallback     bool
@@ -227,9 +228,10 @@ type stockExpansion struct {
 	defaultMeta map[string]*originBuilder
 }
 
-func newStockExpansion(source string) *stockExpansion {
+func newStockExpansion(source string, rule mappingRule) *stockExpansion {
 	return &stockExpansion{
 		source:      source,
+		origin:      rule,
 		entries:     make(map[string]*stockValueWriters),
 		defaults:    newStockValueWriters(),
 		entryMeta:   make(map[string]map[string]*originBuilder),
@@ -375,12 +377,12 @@ func (s *stockExpansion) finalize(hasOrdinary bool) error {
 			s.ordinaryKey = "@(0)"
 			used["@(0,)"] = "the ordinary writer"
 		default:
-			return fmt.Errorf("stock lookup at source %q cannot copy the source value beside entry keys \"@\" and \"@(0,)\"; use \"mode\": \"runtime\"", s.source)
+			return conflictError(s.origin, "stock lookup at source %q cannot copy the source value beside entry keys \"@\" and \"@(0,)\"; use \"mode\": \"runtime\"", s.source)
 		}
 	}
 	if s.fallback {
 		if name, exists := used["*"]; exists {
-			return fmt.Errorf("stock lookup at source %q cannot use %s beside the unknown fallback; use \"mode\": \"runtime\"", s.source, name)
+			return conflictError(s.origin, "stock lookup at source %q cannot use %s beside the unknown fallback; use \"mode\": \"runtime\"", s.source, name)
 		}
 		used["*"] = "the unknown fallback"
 	}
@@ -456,16 +458,16 @@ func (n *targetNode) findLeaf() (string, int, bool) {
 }
 
 // addProduce records that rule writes the target path to.
-func (n *targetNode) addProduce(to mappingPath, rule int) error {
+func (n *targetNode) addProduce(to mappingPath, rule mappingRule) error {
 	node := n
 	for _, seg := range to.segments {
 		if existingPath, existingRule := node.leafPathRule(); existingPath != "" {
-			return fmt.Errorf("rule %d: target %q is under rule %d's target %q; a target cannot be both a value and an object",
-				rule, to.raw, existingRule, existingPath)
+			return conflictError(rule, "rule %d: target %q is under rule %d's target %q; a target cannot be both a value and an object",
+				rule.index, to.raw, existingRule, existingPath)
 		}
 		if seg.wildcard {
 			if len(node.keys) > 0 {
-				return fmt.Errorf("rule %d: target %q uses [] where another rule targets object member %q", rule, to.raw, node.keys[0])
+				return conflictError(rule, "rule %d: target %q uses [] where another rule targets object member %q", rule.index, to.raw, node.keys[0])
 			}
 			if node.wildcard == nil {
 				node.wildcard = &targetNode{children: make(map[string]*targetNode)}
@@ -474,7 +476,7 @@ func (n *targetNode) addProduce(to mappingPath, rule int) error {
 			continue
 		}
 		if node.wildcard != nil {
-			return fmt.Errorf("rule %d: target %q uses object member %q where another rule targets []", rule, to.raw, seg.key)
+			return conflictError(rule, "rule %d: target %q uses object member %q where another rule targets []", rule.index, to.raw, seg.key)
 		}
 		child := node.children[seg.key]
 		if child == nil {
@@ -485,14 +487,14 @@ func (n *targetNode) addProduce(to mappingPath, rule int) error {
 		node = child
 	}
 	if node.produce {
-		return fmt.Errorf("rule %d: target %q is already written by rule %d", rule, to.raw, node.produceRule)
+		return conflictError(rule, "rule %d: target %q is already written by rule %d", rule.index, to.raw, node.produceRule)
 	}
 	if len(node.keys) > 0 || node.wildcard != nil {
 		existingPath, existingRule, _ := node.findLeaf()
-		return fmt.Errorf("rule %d: target %q is a prefix of rule %d's target %q", rule, to.raw, existingRule, existingPath)
+		return conflictError(rule, "rule %d: target %q is a prefix of rule %d's target %q", rule.index, to.raw, existingRule, existingPath)
 	}
 	node.produce = true
-	node.produceRule = rule
+	node.produceRule = rule.index
 	node.producePath = to.raw
 	return nil
 }
@@ -501,15 +503,15 @@ func (n *targetNode) addProduce(to mappingPath, rule int) error {
 // missing. A default may share a leaf with a producing rule, because it then
 // fills in a leaf that was not produced, but it may not collide with any other
 // shape.
-func (n *targetNode) addDefault(to mappingPath, rule int, value any) error {
+func (n *targetNode) addDefault(to mappingPath, rule mappingRule, value any) error {
 	node := n
 	for _, seg := range to.segments {
 		if existingPath, existingRule := node.leafPathRule(); existingPath != "" {
-			return fmt.Errorf("rule %d: target %q is under rule %d's target %q; a target cannot be both a value and an object",
-				rule, to.raw, existingRule, existingPath)
+			return conflictError(rule, "rule %d: target %q is under rule %d's target %q; a target cannot be both a value and an object",
+				rule.index, to.raw, existingRule, existingPath)
 		}
 		if node.wildcard != nil {
-			return fmt.Errorf("rule %d: target %q uses object member %q where another rule targets []", rule, to.raw, seg.key)
+			return conflictError(rule, "rule %d: target %q uses object member %q where another rule targets []", rule.index, to.raw, seg.key)
 		}
 		child := node.children[seg.key]
 		if child == nil {
@@ -520,14 +522,14 @@ func (n *targetNode) addDefault(to mappingPath, rule int, value any) error {
 		node = child
 	}
 	if node.hasDefault {
-		return fmt.Errorf("rule %d: target %q already has a default from rule %d", rule, to.raw, node.defaultRule)
+		return conflictError(rule, "rule %d: target %q already has a default from rule %d", rule.index, to.raw, node.defaultRule)
 	}
 	if len(node.keys) > 0 || node.wildcard != nil {
 		existingPath, existingRule, _ := node.findLeaf()
-		return fmt.Errorf("rule %d: target %q is a prefix of rule %d's target %q", rule, to.raw, existingRule, existingPath)
+		return conflictError(rule, "rule %d: target %q is a prefix of rule %d's target %q", rule.index, to.raw, existingRule, existingPath)
 	}
 	node.hasDefault = true
-	node.defaultRule = rule
+	node.defaultRule = rule.index
 	node.defaultPath = to.raw
 	node.defaultValue = value
 	return nil
@@ -890,9 +892,9 @@ func (c *compiler) buildFunction(rule mappingRule) (string, error) {
 		// source value the shift step placed at the target.
 		writer, err := formatProducerRHS(rule.to, rule.from, c.writerOffset(rule.from))
 		if err != nil {
-			return "", fmt.Errorf("rule %d: %v", rule.index, err)
+			return "", ruleFailure(CodeInvalidRule, rule, err, "rule %d: %v", rule.index, err)
 		}
-		if err := c.shift.addWriter(rule.from, rule.index, "", writer); err != nil {
+		if err := c.shift.addWriter(rule.from, rule, "", writer); err != nil {
 			return "", err
 		}
 		return "=" + rule.fn, nil
@@ -900,17 +902,18 @@ func (c *compiler) buildFunction(rule mappingRule) (string, error) {
 	texts := make([]string, 0, len(rule.args))
 	placeholder := false
 	for argIndex, arg := range rule.args {
+		argPath := jsonPathIndex(jsonPathMember(rule.sourcePath, "args"), argIndex)
 		if !arg.isSource {
 			text, err := formatConstant(arg.value)
 			if err != nil {
-				return "", fmt.Errorf("rule %d: argument %d: %v", rule.index, argIndex, err)
+				return "", ruleFailure(CodeInvalidRule, rule, err, "rule %d: argument %d: %v", rule.index, argIndex, err).atPath(jsonPathMember(argPath, "value"))
 			}
 			texts = append(texts, text)
 			continue
 		}
 		c.usedTemp = true
 		stash := tempStashPath(c.tempKey, rule.index, argIndex, arg.from, arg.class, c.writerOffset(arg.from))
-		if err := c.shift.addWriter(arg.from, rule.index, "", stash); err != nil {
+		if err := c.shift.addWriter(arg.from, rule, "", stash); err != nil {
 			return "", err
 		}
 		// The target is created by the shift step from one of the source
@@ -920,9 +923,9 @@ func (c *compiler) buildFunction(rule mappingRule) (string, error) {
 		if !placeholder && (rule.to.wildcards == 0 || arg.class == aligned) {
 			writer, err := formatProducerRHS(rule.to, arg.from, c.writerOffset(arg.from))
 			if err != nil {
-				return "", fmt.Errorf("rule %d: %v", rule.index, err)
+				return "", ruleFailure(CodeInvalidRule, rule, err, "rule %d: %v", rule.index, err).atPath(jsonPathMember(argPath, "from"))
 			}
-			if err := c.shift.addWriter(arg.from, rule.index, "", writer); err != nil {
+			if err := c.shift.addWriter(arg.from, rule, "", writer); err != nil {
 				return "", err
 			}
 			placeholder = true
@@ -938,13 +941,13 @@ func (c *compiler) buildFunction(rule mappingRule) (string, error) {
 // below the source node, the placeholder child creates the target's ancestors,
 // and the unknown policy adds a wildcard child after the literals.
 func (c *compiler) expandStockLookup(rule mappingRule) error {
-	node, err := c.shift.addStock(rule.from, rule.index)
+	node, err := c.shift.addStock(rule.from, rule)
 	if err != nil {
 		return err
 	}
 	writer, err := formatProducerRHS(rule.to, rule.from, 2)
 	if err != nil {
-		return fmt.Errorf("rule %d: %v", rule.index, err)
+		return ruleFailure(CodeInvalidRule, rule, err, "rule %d: %v", rule.index, err)
 	}
 	for _, key := range rule.lookup.order {
 		node.stock.addEntry(key, rule.lookup.entries[key].(string), writer, rule.index, rule.lookupName)
@@ -952,7 +955,7 @@ func (c *compiler) expandStockLookup(rule mappingRule) error {
 	c.usedTemp = true
 	placeholder, removal, err := c.placeholderPathAt(rule, 1)
 	if err != nil {
-		return fmt.Errorf("rule %d: %v", rule.index, err)
+		return ruleFailure(CodeInvalidRule, rule, err, "rule %d: %v", rule.index, err)
 	}
 	node.stock.placeholders = append(node.stock.placeholders, stockPlaceholder{rule: rule.index, table: rule.lookupName, writer: placeholder})
 	if len(removal) > 0 {
@@ -972,14 +975,14 @@ func (c *compiler) expandStockLookup(rule mappingRule) error {
 // the main shift still creates the target containers when the source member is
 // present, while the mapped value itself is written by the scatter rule.
 func (c *compiler) expandDedupePlaceholder(rule mappingRule) error {
-	node, err := c.shift.addStock(rule.from, rule.index)
+	node, err := c.shift.addStock(rule.from, rule)
 	if err != nil {
 		return err
 	}
 	c.usedTemp = true
 	placeholder, removal, err := c.placeholderPathAt(rule, 1)
 	if err != nil {
-		return fmt.Errorf("rule %d: %v", rule.index, err)
+		return ruleFailure(CodeInvalidRule, rule, err, "rule %d: %v", rule.index, err)
 	}
 	node.stock.placeholders = append(node.stock.placeholders, stockPlaceholder{rule: rule.index, table: rule.lookupName, writer: placeholder})
 	if len(removal) > 0 {
@@ -1000,7 +1003,7 @@ func chainEntry(operation string, spec any) *doc.Object {
 func build(table any) (*golt.Array, *golt.Chainr, error) {
 	parsed, err := parseTable(table)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mapping: %w", err)
+		return nil, nil, enrich(CodeInvalidTable, err, "mapping: %v", err)
 	}
 	rules := parsed.rules
 
@@ -1024,7 +1027,7 @@ func build(table any) (*golt.Array, *golt.Chainr, error) {
 		}
 	}
 	if producing == 0 {
-		return nil, nil, fmt.Errorf("mapping: the table needs at least one rule that maps the input to an output: a copy, a lookup, a function with \"from\", or a function with a source argument")
+		return nil, nil, newError(CodeInvalidTable, "mapping: the table needs at least one rule that maps the input to an output: a copy, a lookup, a function with \"from\", or a function with a source argument").atPath("$.rules")
 	}
 
 	tempKey := "_golt_mapping"
@@ -1058,33 +1061,33 @@ func build(table any) (*golt.Array, *golt.Chainr, error) {
 	for _, rule := range rules {
 		switch rule.kind {
 		case ruleDrop:
-			if err := c.shift.addDrop(rule.from, rule.index); err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+			if err := c.shift.addDrop(rule.from, rule); err != nil {
+				return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 			}
 		case ruleDefault:
-			if err := c.target.addDefault(rule.to, rule.index, rule.defaultValue); err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+			if err := c.target.addDefault(rule.to, rule, rule.defaultValue); err != nil {
+				return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 			}
 			c.defaults.add(rule.to, rule.defaultValue)
 			hasDefaults = true
 		case ruleCopy:
-			if err := c.target.addProduce(rule.to, rule.index); err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+			if err := c.target.addProduce(rule.to, rule); err != nil {
+				return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 			}
 			writer, err := formatProducerRHS(rule.to, rule.from, c.writerOffset(rule.from))
 			if err != nil {
-				return nil, nil, fmt.Errorf("mapping: rule %d: %v", rule.index, err)
+				return nil, nil, ruleFailure(CodeInvalidRule, rule, err, "mapping: rule %d: %v", rule.index, err)
 			}
-			if err := c.shift.addWriter(rule.from, rule.index, "", writer); err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+			if err := c.shift.addWriter(rule.from, rule, "", writer); err != nil {
+				return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 			}
 		case ruleFunction:
-			if err := c.target.addProduce(rule.to, rule.index); err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+			if err := c.target.addProduce(rule.to, rule); err != nil {
+				return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 			}
 			expression, err := c.buildFunction(rule)
 			if err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+				return nil, nil, enrich(CodeInvalidRule, err, "mapping: %v", err)
 			}
 			c.modify.addFunction(rule, expression, rule.needsCheck)
 			hasFunctions = true
@@ -1092,34 +1095,34 @@ func build(table any) (*golt.Array, *golt.Chainr, error) {
 				needsObject = true
 			}
 		case ruleLookup:
-			if err := c.target.addProduce(rule.to, rule.index); err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+			if err := c.target.addProduce(rule.to, rule); err != nil {
+				return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 			}
 			if parsed.mode == modeStock {
 				if plan.active {
 					if _, shared := plan.ruleGroup[rule.index]; shared {
 						if err := c.expandDedupePlaceholder(rule); err != nil {
-							return nil, nil, fmt.Errorf("mapping: %w", err)
+							return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 						}
 						break
 					}
 				}
 				if err := c.expandStockLookup(rule); err != nil {
-					return nil, nil, fmt.Errorf("mapping: %w", err)
+					return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 				}
 				break
 			}
 			c.usedTemp = true
 			stash := tempStashPath(c.tempKey, rule.index, 0, rule.from, aligned, 0)
-			if err := c.shift.addWriter(rule.from, rule.index, rule.lookupName, stash); err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+			if err := c.shift.addWriter(rule.from, rule, rule.lookupName, stash); err != nil {
+				return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 			}
 			placeholder, removal, err := c.placeholderPathAt(rule, 0)
 			if err != nil {
-				return nil, nil, fmt.Errorf("mapping: rule %d: %v", rule.index, err)
+				return nil, nil, ruleFailure(CodeInvalidRule, rule, err, "mapping: rule %d: %v", rule.index, err)
 			}
-			if err := c.shift.addWriter(rule.from, rule.index, rule.lookupName, placeholder); err != nil {
-				return nil, nil, fmt.Errorf("mapping: %w", err)
+			if err := c.shift.addWriter(rule.from, rule, rule.lookupName, placeholder); err != nil {
+				return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 			}
 			lookupTargets[mappingPathCanonical(rule.to.segments)] = rule.lookupName
 			if len(removal) > 0 {
@@ -1134,7 +1137,7 @@ func build(table any) (*golt.Array, *golt.Chainr, error) {
 	}
 
 	if err := c.shift.finalizeStock(); err != nil {
-		return nil, nil, fmt.Errorf("mapping: %w", err)
+		return nil, nil, enrich(CodeRuleConflict, err, "mapping: %v", err)
 	}
 	if c.usedTemp {
 		c.removals.add([]string{tempKey})
@@ -1192,7 +1195,7 @@ func build(table any) (*golt.Array, *golt.Chainr, error) {
 
 	chain, err := golt.Chain(steps)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mapping: generated spec could not be compiled: %w", err)
+		return nil, nil, enrich(CodeInternal, err, "mapping: generated spec could not be compiled: %v", err)
 	}
 	layout := provenanceLayout{
 		mainShiftStep: mainShiftStep,

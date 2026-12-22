@@ -46,6 +46,10 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if buildinfo.Requested(args, "spec", "table", "json", "intentional", "out", "min-duplicate-bytes") {
+		fmt.Fprintf(stdout, "goltlint %s\n", buildinfo.String())
+		return 0
+	}
 	flags := flag.NewFlagSet("goltlint", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var specPaths, tablePaths, jsonPaths, intentional stringList

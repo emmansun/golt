@@ -47,7 +47,9 @@ identities and escaped JSON strings are checked.
 | `TopSizes` | how many entries `Largest` holds; zero or less uses `DefaultTopSizes` (10) |
 
 `Report.HasErrors` is true when the report holds an error finding or a duplicate
-that is not marked intentional. Warnings alone do not fail it.
+that is not marked intentional. Warnings alone do not fail it. When encoded to
+JSON, `Report` carries `"schemaVersion": 1` (`lint.SchemaVersion`) so a
+consumer can tell which report shape it is reading.
 
 ## Findings
 

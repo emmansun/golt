@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/diff"
+	"github.com/emmansun/golt/internal/errorreport"
+	"github.com/emmansun/golt/mapping"
 )
 
 func writeFile(t *testing.T, dir, name, content string) string {
@@ -274,18 +277,197 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+// TestErrorFormat: -error-format json writes one compact JSON object to
+// stderr with a stable code and, for a mapping table, the location of the
+// problem, while the text format keeps the "golttrace: message" line and
+// success output is unchanged.
+func TestErrorFormat(t *testing.T) {
+	dir := t.TempDir()
+	unknownFn := writeFile(t, dir, "unknown-fn.json", `{"rules": [{"to": "b", "fn": "nope", "from": "a"}]}`)
+	badTable := writeFile(t, dir, "broken-table.json", `{`)
+	goodSpec := writeFile(t, dir, "spec.json", `[{"operation": "shift", "spec": {"a": "b"}}]`)
+	badSpec := writeFile(t, dir, "broken-spec.json", `[`)
+	unknownOp := writeFile(t, dir, "unknown-op.json", `[{"operation": "nope"}]`)
+	defaultSpec := writeFile(t, dir, "default-spec.json", `[{"operation": "default", "spec": {"y": "fallback"}}]`)
+	arrayInput := writeFile(t, dir, "array.json", `[1, 2]`)
+	brokenInput := writeFile(t, dir, "broken-input.json", `{`)
+	input := writeFile(t, dir, "input.json", `{"a": 1}`)
+	missing := filepath.Join(dir, "absent.json")
+
+	decodeError := func(t *testing.T, raw string) errorreport.Detail {
+		t.Helper()
+		if got := strings.Count(raw, "\n"); got != 1 {
+			t.Errorf("stderr is %q, want one line of JSON", raw)
+		}
+		var payload struct {
+			Error errorreport.Detail `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+			t.Fatalf("decoding stderr %q: %v", raw, err)
+		}
+		return payload.Error
+	}
+
+	t.Run("mapping error carries rule and path", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", unknownFn, "-input", input, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != mapping.CodeInvalidRule || detail.Rule == nil || *detail.Rule != 0 || detail.Path != "$.rules[0].fn" {
+			t.Errorf("detail is %+v, want invalid-rule rule 0 at $.rules[0].fn", detail)
+		}
+	})
+
+	t.Run("malformed table is a decode error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", badTable, "-input", input, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != mapping.CodeDecode || detail.Path != "" {
+			t.Errorf("detail is %+v, want decode-error", detail)
+		}
+	})
+
+	t.Run("malformed spec is a decode error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", badSpec, "-input", input, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeDecode {
+			t.Errorf("detail is %+v, want decode-error", detail)
+		}
+	})
+
+	t.Run("unknown operation is an invalid spec", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", unknownOp, "-input", input, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeInvalidSpec || detail.Message == "" {
+			t.Errorf("detail is %+v, want invalid-spec", detail)
+		}
+	})
+
+	t.Run("malformed input is a decode error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", goodSpec, "-input", brokenInput, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeDecode {
+			t.Errorf("detail is %+v, want decode-error", detail)
+		}
+	})
+
+	t.Run("transform failure falls back", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", defaultSpec, "-input", arrayInput, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeTransform || detail.Message == "" {
+			t.Errorf("detail is %+v, want transform-error", detail)
+		}
+	})
+
+	t.Run("io error falls back", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", goodSpec, "-input", missing, "-error-format", "json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeIO || detail.Message == "" {
+			t.Errorf("detail is %+v, want io-error", detail)
+		}
+	})
+
+	t.Run("usage error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-input", input, "-error-format", "json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeUsage || !strings.Contains(detail.Message, "give exactly one of -spec and -table") {
+			t.Errorf("detail is %+v, want usage error", detail)
+		}
+	})
+
+	t.Run("unknown flag in json mode", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-bogus", "-error-format", "json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeUsage || !strings.Contains(detail.Message, "-bogus") {
+			t.Errorf("detail is %+v, want usage error naming -bogus", detail)
+		}
+	})
+
+	t.Run("unknown flag in text mode keeps the usage output", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-bogus"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "flag provided but not defined: -bogus") ||
+			!strings.Contains(stderr.String(), "Usage of golttrace:") {
+			t.Errorf("stderr is %q, want the flag error and usage", stderr.String())
+		}
+	})
+
+	t.Run("invalid format is a usage error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", goodSpec, "-input", input, "-error-format", "xml"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if got, want := stderr.String(), "golttrace: -error-format must be text or json\n"; got != want {
+			t.Errorf("stderr is %q, want %q", got, want)
+		}
+	})
+
+	t.Run("text output is unchanged", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", unknownFn, "-input", input, "-error-format", "text"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		if got, want := stderr.String(), "golttrace: mapping: rule 0: unknown function \"nope\"\n"; got != want {
+			t.Errorf("stderr is %q, want %q", got, want)
+		}
+	})
+
+	t.Run("json format does not change success", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", goodSpec, "-input", input, "-error-format", "json"}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		checkDocument(t, `{"b": 1}`, field(t, decodeDocument(t, stdout.Bytes()), "output"))
+		if !strings.Contains(stderr.String(), "steps: 1") {
+			t.Errorf("stderr is %q, want the summary", stderr.String())
+		}
+	})
+}
+
 // TestVersionFlag: -version answers without a spec or input and prints the
-// command name and build version to stdout.
+// command name and build version to stdout, even when another argument would
+// fail flag parsing.
 func TestVersionFlag(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"-version"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
-	}
-	want := "golttrace " + buildinfo.String() + "\n"
-	if stdout.String() != want {
-		t.Errorf("stdout is %q, want %q", stdout.String(), want)
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr is %q, want empty", stderr.String())
+	for _, args := range [][]string{{"-version"}, {"--version"}, {"-bogus", "-version"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%q exit is %d, want 0: %s", args, code, stderr.String())
+		}
+		want := "golttrace " + buildinfo.String() + "\n"
+		if stdout.String() != want {
+			t.Errorf("%q stdout is %q, want %q", args, stdout.String(), want)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%q stderr is %q, want empty", args, stderr.String())
+		}
 	}
 }

@@ -183,6 +183,7 @@ a refused table has no views either.
 goltmap -table mapping.json -explain -text               # rules, lookups, templates and generated spec rules
 goltmap -table mapping.json -graph mermaid               # rule relation graph (also json or dot)
 goltmap -before old.json -after mapping.json -text       # rule-level diff
+goltmap -table mapping.json -fixtures fixtures/ -text                 # every fixture through the table
 goltmap -before old.json -after mapping.json -fixtures fixtures/ -text  # fixture impact
 goltmap -table mapping.json -witness -fixtures fixtures/ -text         # inputs for uncovered targets
 ```
@@ -193,10 +194,14 @@ goltmap -table mapping.json -witness -fixtures fixtures/ -text         # inputs 
   `reads`, `writes`, `lookup`, `reverseOf`, `expands` and `fills` edges.
 - `-before`/`-after` compares business rules, lookups and templates after template
   expansion and reports option, template and generated-spec changes separately.
-- `-fixtures` replays fixtures through both tables and marks each `changed`, `candidate`
-  or `unaffected`.
+- `-fixtures` with `-before`/`-after` replays fixtures through both tables and marks each
+  `changed`, `candidate` or `unaffected`; with `-table` alone it runs every fixture through
+  the table, reports one result per fixture and exits 1 when any fixture fails.
 - `-witness` proposes a traced input for each rule or lookup entry the fixtures missed and
   lists unreachable targets as gaps.
+- `goltmap` and `golttrace` accept `-error-format json` to write a failure as one JSON object
+  with a stable code and the rule index or path involved, and every JSON review report
+  carries `"schemaVersion": 1` for consumers.
 
 Optional top-level `title`, `description` and `intent` strings document a table for readers;
 compilation ignores them, and they never change the spec, hash or diff. The full edit
@@ -323,7 +328,8 @@ accept a spec that JOLT would reject.
 ## Documentation
 
 - [docs/mapping.md](docs/mapping.md) — mapping table syntax, lookups, templates, compiler
-  refusals, explain, diff, witnesses, fixture impact, relation graph and metadata
+  refusals, structured errors, explain, diff, witnesses, fixture replay and impact, relation
+  graph and metadata
 - [schema/mapping-table.schema.json](schema/mapping-table.schema.json) — JSON Schema
   (draft-07) for mapping table files, for editor completion and structural validation
 - [docs/editing.md](docs/editing.md) — safe edit protocol for changing a mapping table
@@ -362,21 +368,23 @@ moves — in any release, since a difference is a bug rather than a promise.
 - The exported names of the root package — `Decode`, `DecodeReader`, `NewObject`, `NewArray`,
   `Object`, `Array`, `Transform`, `Contextual`, `Context`, `SpecError`, `Factory`, `Registry`,
   `NewRegistry`, `StandardRegistry`, `Chain`, `Chainr`, `ErrUnknownOp`, `ChainrOp`,
-  `RegisterFunction`, `Function`, `Trace`, `StepTrace`, `ChangeKind`, `ChangeAdded`,
-  `ChangeRemoved`, `ChangeChanged`, `Change`, `TraceWrite`, `UnresolvedWrite`, `Coverage`,
-  `RuleCoverage`, `TableCoverage`, `CanonicalJSON`, `CanonicalHash`, `Provenance`,
+  `RegisterFunction`, `Function`, `Trace`, `TraceSchemaVersion`, `StepTrace`, `ChangeKind`,
+  `ChangeAdded`, `ChangeRemoved`, `ChangeChanged`, `Change`, `TraceWrite`, `UnresolvedWrite`,
+  `Coverage`, `RuleCoverage`, `TableCoverage`, `CanonicalJSON`, `CanonicalHash`, `Provenance`,
   `RuleOrigin`, `TableOrigin`, `Origin`, `OriginKind`, `OriginRule`, `OriginTableEntry`,
   `OriginTableFallback`, `OriginGenerated`, `TableEntryRef` and `LookupCall` — do not change
   within `0.x`. One may be added in a minor release; one may be removed or renamed only by
   raising the minor version.
 - `mapping` carries the same promise for its entry points: `Compile`, `CompileJSON`, `Chain`,
   `ChainJSON`, `Compose`, `ComposeJSON`, `Explain`, `ExplainJSON`, `Diff`, `DiffJSON`,
-  `Witnesses`, `WitnessesJSON`, `AffectedFixtures`, `AffectedFixturesJSON`, `Graph`,
-  `GraphJSON` and `LookupFunctionName`, and for their result types and status constants.
+  `Witnesses`, `WitnessesJSON`, `AffectedFixtures`, `AffectedFixturesJSON`, `RunFixtures`,
+  `RunFixturesJSON`, `RunChainFixtureInputs`, `Graph`, `GraphJSON`, `Error`, `AsError` and
+  `LookupFunctionName`, and for their result types, `SchemaVersion` and the error code and
+  status constants.
 - `lint` carries the same promise for `Check`, `CheckSpec`, `CheckTable`, `CheckDocument`,
   `Options`, `Spec`, `Table`, `Document`, `Report`, `Finding`, `Suggestion`, `Duplicate`,
-  `SizeEntry`, `Location`, the finding, suggestion and duplicate code constants and the
-  severity constants.
+  `SizeEntry`, `Location`, `SchemaVersion`, the finding, suggestion and duplicate code
+  constants and the severity constants.
 - `internal/` carries no promise, and neither does the shape of the report `cmd/goltdiff`
   writes.
 - `utils` carries the same promise, and its names froze with `v0.2.0`: `Navigate`,

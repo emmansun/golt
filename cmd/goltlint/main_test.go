@@ -194,17 +194,20 @@ func TestExitCodes(t *testing.T) {
 }
 
 // TestVersionFlag: -version answers without any input file and prints the
-// command name and build version to stdout.
+// command name and build version to stdout, even when another argument would
+// fail flag parsing.
 func TestVersionFlag(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"-version"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
-	}
-	want := "goltlint " + buildinfo.String() + "\n"
-	if stdout.String() != want {
-		t.Errorf("stdout is %q, want %q", stdout.String(), want)
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr is %q, want empty", stderr.String())
+	for _, args := range [][]string{{"-version"}, {"--version"}, {"-bogus", "-version"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%q exit is %d, want 0: %s", args, code, stderr.String())
+		}
+		want := "goltlint " + buildinfo.String() + "\n"
+		if stdout.String() != want {
+			t.Errorf("%q stdout is %q, want %q", args, stdout.String(), want)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%q stderr is %q, want empty", args, stderr.String())
+		}
 	}
 }

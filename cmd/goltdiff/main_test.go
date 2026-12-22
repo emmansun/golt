@@ -9,18 +9,36 @@ import (
 )
 
 // TestVersionFlag: -version answers without reading a corpus and prints the
-// command name and build version to stdout.
+// command name and build version to stdout, even when another argument would
+// fail flag parsing.
 func TestVersionFlag(t *testing.T) {
+	for _, args := range [][]string{{"-version"}, {"--version"}, {"-bogus", "-version"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%q exit is %d, want 0: %s", args, code, stderr.String())
+		}
+		want := "goltdiff " + buildinfo.String() + "\n"
+		if stdout.String() != want {
+			t.Errorf("%q stdout is %q, want %q", args, stdout.String(), want)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%q stderr is %q, want empty", args, stderr.String())
+		}
+	}
+}
+
+// TestUnexpectedArgumentExitsTwo: positional arguments are rejected as a usage
+// error rather than silently ignored.
+func TestUnexpectedArgumentExitsTwo(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"-version"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+	if code := run([]string{"extra"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("exit is %d, want 2", code)
 	}
-	want := "goltdiff " + buildinfo.String() + "\n"
-	if stdout.String() != want {
-		t.Errorf("stdout is %q, want %q", stdout.String(), want)
+	if stdout.Len() != 0 {
+		t.Errorf("stdout is %q, want empty", stdout.String())
 	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr is %q, want empty", stderr.String())
+	if !strings.Contains(stderr.String(), `goltdiff: unexpected argument "extra"`) {
+		t.Errorf("stderr is %q, want the unexpected argument message", stderr.String())
 	}
 }
 

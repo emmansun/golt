@@ -70,8 +70,9 @@ type GraphEdge struct {
 // by their endpoints' node order and kind. Both lists are deterministic and
 // the graph derives from the table only; the table is not modified.
 type RuleGraph struct {
-	Nodes []GraphNode `json:"nodes"`
-	Edges []GraphEdge `json:"edges"`
+	SchemaVersion int         `json:"schemaVersion"`
+	Nodes         []GraphNode `json:"nodes"`
+	Edges         []GraphEdge `json:"edges"`
 }
 
 // Graph builds the relation graph of a mapping table. The table is validated
@@ -92,7 +93,7 @@ func Graph(table any) (*RuleGraph, error) {
 func GraphJSON(data []byte) (*RuleGraph, error) {
 	table, err := golt.Decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding table: %v", err)
 	}
 	return Graph(table)
 }
@@ -110,8 +111,9 @@ func buildGraph(parsed *mappingTable) *RuleGraph {
 	}
 
 	graph := &RuleGraph{
-		Nodes: make([]GraphNode, 0),
-		Edges: make([]GraphEdge, 0),
+		SchemaVersion: SchemaVersion,
+		Nodes:         make([]GraphNode, 0),
+		Edges:         make([]GraphEdge, 0),
 	}
 	for _, path := range sortedKeys(inputPaths) {
 		graph.Nodes = append(graph.Nodes, GraphNode{

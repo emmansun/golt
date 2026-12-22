@@ -14,12 +14,15 @@ Key entry points:
 - Root package `golt`: `Decode`, `Chain`, `Chainr`, `Chainr.Trace`, `Registry`,
   `CanonicalJSON`, `CanonicalHash`, `Provenance`
 - `mapping`: mapping table compiler (`Compile`, `CompileJSON`, `Chain`,
-  `ChainJSON`), fragment composition (`Compose`, `ComposeJSON`) and review views
-  (`Explain`, `Diff`, `Witnesses`, `AffectedFixtures`, `Graph`)
+  `ChainJSON`), fragment composition (`Compose`, `ComposeJSON`), review views
+  (`Explain`, `Diff`, `Witnesses`, `AffectedFixtures`, `Graph`), fixture replay
+  (`RunFixtures`, `RunFixturesJSON`, `RunChainFixtureInputs`) and structured
+  errors (`Error`, `AsError`)
 - `lint`: spec and document checks (`Check`, `CheckSpec`, `CheckTable`,
   `CheckDocument`) with structured replace suggestions
 - `cmd/goltmap`: compile a mapping table, compose fragments, run over a document,
-  or review a table (`-explain`, `-graph`, `-before`/`-after`, `-witness`)
+  or review or replay a table (`-explain`, `-graph`, `-before`/`-after`,
+  `-witness`, `-fixtures`)
 - `cmd/golttrace`: run a chain or table and write the trace/coverage report
 - `cmd/goltlint`: check specs, tables and documents and write the lint report
 - `cmd/goltdiff`: differential corpus runner over `testdata/`
@@ -103,7 +106,7 @@ copy, refresh the three copies, and CI checks that they match:
 
 - `README.md`: overview, usage, milestone checklist, versioning promise
 - `docs/semantics.md`: JOLT compatibility contract
-- `docs/mapping.md`: mapping table syntax, compiler refusals, provenance, composition, rule-level diff, coverage witnesses, fixture impact, rule relation graph, metadata, generated chain
+- `docs/mapping.md`: mapping table syntax, compiler refusals, structured errors, provenance, composition, rule-level diff, coverage witnesses, fixture replay and impact, rule relation graph, metadata, generated chain
 - `docs/editing.md`: safe edit protocol for agents and reviewers changing mapping tables
 - `docs/trace.md`: trace report schema, provenance/table coverage, CLI
 - `docs/lint.md`: lint findings, duplicate kinds, intentional markers and CLI

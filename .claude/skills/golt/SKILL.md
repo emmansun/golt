@@ -137,11 +137,13 @@ source of truth and follow the protocol in `docs/editing.md`:
    than editing it blindly.
 4. Run the same lint, trace and coverage loop as below for every affected
    fixture, update fixtures whose output changed on purpose, and report the
-   business changes and any remaining coverage gaps. Where a rule or lookup
-   entry has no fixture, `goltmap -table mapping.json -witness` with
-   `-fixtures fixtures/` and `-text` proposes a verified input; a target no
-   input can reach appears under `gaps` with the reason. Keep a witness only
-   after checking its output is the intended one.
+   business changes and any remaining coverage gaps. `goltmap -table
+   mapping.json -fixtures fixtures/ -text` runs every fixture through the
+   table and reports one result per fixture, exiting 1 when one fails. Where a
+   rule or lookup entry has no fixture, `goltmap -table mapping.json -witness`
+   with `-fixtures fixtures/` and `-text` proposes a verified input; a target
+   no input can reach appears under `gaps` with the reason. Keep a witness
+   only after checking its output is the intended one.
 
 ## Workflow
 
@@ -263,9 +265,13 @@ Inside a golt checkout without the commands installed, use
   `-fail-on-diff` exits 1 on a difference after writing the report.
   `goltmap -table mapping.json -explain` writes the static rule, lookup,
   template and generated-spec view, and `-graph json`, `-graph mermaid` or
-  `-graph dot` writes the rule relation graph. With `-fixtures`, `-before` and
-  `-after` replay fixtures through both tables, and `-witness` narrows its
-  witness report to the gaps the fixtures left.
+  `-graph dot` writes the rule relation graph. `goltmap -table mapping.json
+  -fixtures fixtures/` runs every fixture through the table and exits 1 when
+  one fails. With `-fixtures`, `-before` and `-after` replay fixtures through
+  both tables, and `-witness` narrows its witness report to the gaps the
+  fixtures left. `-error-format json` on `goltmap` and `golttrace` writes
+  failures as one JSON object with a stable code and location, and JSON
+  reports carry `"schemaVersion": 1`.
 
 ## References
 

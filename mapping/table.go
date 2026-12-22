@@ -119,6 +119,11 @@ type mappingRule struct {
 	index int
 	kind  ruleKind
 
+	// sourcePath is the JSON path of the table entry the rule was written at,
+	// such as $.rules[2]. It stays the expand rule's path for rules produced
+	// by a template.
+	sourcePath string
+
 	from mappingPath
 	to   mappingPath
 
@@ -191,10 +196,10 @@ type tableMetadata struct {
 func parseTable(table any) (*mappingTable, error) {
 	object, ok := table.(*doc.Object)
 	if !ok {
-		return nil, fmt.Errorf("mapping table must be a JSON object with a \"rules\" array, got %s", describeValue(table))
+		return nil, newError(CodeInvalidTable, "mapping table must be a JSON object with a \"rules\" array, got %s", describeValue(table)).atPath("$")
 	}
-	if err := checkKeys(object, "rules", "lookups", "mode", "dedupe", "templates", "title", "description", "intent"); err != nil {
-		return nil, fmt.Errorf("mapping table: %v", err)
+	if err := checkKeysAt(object, "$", "rules", "lookups", "mode", "dedupe", "templates", "title", "description", "intent"); err != nil {
+		return nil, enrich(CodeInvalidTable, err, "mapping table: %v", err)
 	}
 	metadata, err := parseTableMetadata(object)
 	if err != nil {
@@ -204,23 +209,23 @@ func parseTable(table any) (*mappingTable, error) {
 	if rawMode, present := object.Get("mode"); present {
 		text, ok := rawMode.(string)
 		if !ok {
-			return nil, fmt.Errorf("mapping table \"mode\" must be a string, got %s", describeValue(rawMode))
+			return nil, newError(CodeInvalidTable, "mapping table \"mode\" must be a string, got %s", describeValue(rawMode)).atPath("$.mode")
 		}
 		switch text {
 		case modeRuntime, modeStock:
 			mode = text
 		default:
-			return nil, fmt.Errorf("mapping table \"mode\" must be \"runtime\" or \"stock\", got %q", text)
+			return nil, newError(CodeInvalidTable, "mapping table \"mode\" must be \"runtime\" or \"stock\", got %q", text).atPath("$.mode")
 		}
 	}
 	dedupe := false
 	if rawDedupe, present := object.Get("dedupe"); present {
 		value, ok := rawDedupe.(bool)
 		if !ok {
-			return nil, fmt.Errorf("mapping table \"dedupe\" must be true or false, got %s", describeValue(rawDedupe))
+			return nil, newError(CodeInvalidTable, "mapping table \"dedupe\" must be true or false, got %s", describeValue(rawDedupe)).atPath("$.dedupe")
 		}
 		if mode != modeStock {
-			return nil, fmt.Errorf("mapping table \"dedupe\" is only allowed with \"mode\": \"stock\"")
+			return nil, newError(CodeInvalidTable, "mapping table \"dedupe\" is only allowed with \"mode\": \"stock\"").atPath("$.dedupe")
 		}
 		dedupe = value
 	}
@@ -234,14 +239,14 @@ func parseTable(table any) (*mappingTable, error) {
 	}
 	rawRules, present := object.Get("rules")
 	if !present {
-		return nil, fmt.Errorf("mapping table needs a \"rules\" member")
+		return nil, newError(CodeInvalidTable, "mapping table needs a \"rules\" member").atPath("$.rules")
 	}
 	rulesArray, ok := rawRules.(*doc.Array)
 	if !ok {
-		return nil, fmt.Errorf("mapping table \"rules\" must be an array, got %s", describeValue(rawRules))
+		return nil, newError(CodeInvalidTable, "mapping table \"rules\" must be an array, got %s", describeValue(rawRules)).atPath("$.rules")
 	}
 	if rulesArray.Len() == 0 {
-		return nil, fmt.Errorf("mapping table \"rules\" must not be empty")
+		return nil, newError(CodeInvalidTable, "mapping table \"rules\" must not be empty").atPath("$.rules")
 	}
 	rules := make([]mappingRule, 0, rulesArray.Len())
 	used := make(map[string]bool, len(lookups))
@@ -263,14 +268,15 @@ func parseTable(table any) (*mappingTable, error) {
 		rules = append(rules, rule)
 		return nil
 	}
-	for _, item := range rulesArray.Items() {
+	for rawIndex, item := range rulesArray.Items() {
+		sourcePath := jsonPathIndex("$.rules", rawIndex)
 		object, ok := item.(*doc.Object)
 		if !ok {
-			return nil, fmt.Errorf("rule %d: expected an object, got %s", len(rules), describeValue(item))
+			return nil, newError(CodeInvalidRule, "rule %d: expected an object, got %s", len(rules), describeValue(item)).atRule(len(rules)).atPath(sourcePath)
 		}
 		if _, hasExpand := object.Get("expand"); hasExpand {
 			rawExpand, _ := object.Get("expand")
-			expanded, err := expandTemplateRule(len(rules), object, templates)
+			expanded, err := expandTemplateRule(len(rules), sourcePath, object, templates)
 			if err != nil {
 				return nil, err
 			}
@@ -278,8 +284,11 @@ func parseTable(table any) (*mappingTable, error) {
 			usedTemplates[templateName] = true
 			with := templateArguments(object)
 			for _, expandedObject := range expanded {
-				rule, err := parseRule(len(rules), expandedObject, lookups)
+				rule, err := parseRule(len(rules), sourcePath, expandedObject, lookups)
 				if err != nil {
+					if structured, ok := AsError(err); ok && structured.Template == "" {
+						err = structured.atTemplate(templateName)
+					}
 					return nil, err
 				}
 				rule.template = templateName
@@ -290,7 +299,7 @@ func parseTable(table any) (*mappingTable, error) {
 			}
 			continue
 		}
-		rule, err := parseRule(len(rules), object, lookups)
+		rule, err := parseRule(len(rules), sourcePath, object, lookups)
 		if err != nil {
 			return nil, err
 		}
@@ -300,12 +309,12 @@ func parseTable(table any) (*mappingTable, error) {
 	}
 	for _, name := range templateOrder {
 		if !usedTemplates[name] {
-			return nil, fmt.Errorf("template %q is not used by any expand rule", name)
+			return nil, newError(CodeInvalidTemplate, "template %q is not used by any expand rule", name).atTemplate(name).atPath(jsonPathMember("$.templates", name))
 		}
 	}
 	for _, name := range order {
 		if !used[name] {
-			return nil, fmt.Errorf("lookup %q is not used by any rule or reverseOf", name)
+			return nil, newError(CodeInvalidLookup, "lookup %q is not used by any rule or reverseOf", name).atLookup(name).atPath(jsonPathMember("$.lookups", name))
 		}
 	}
 	return &mappingTable{
@@ -340,7 +349,7 @@ func parseTableMetadata(object *doc.Object) (tableMetadata, error) {
 		}
 		text, ok := raw.(string)
 		if !ok {
-			return tableMetadata{}, fmt.Errorf("mapping table %q must be a string, got %s", field.key, describeValue(raw))
+			return tableMetadata{}, newError(CodeInvalidTable, "mapping table %q must be a string, got %s", field.key, describeValue(raw)).atPath(jsonPathMember("$", field.key))
 		}
 		*field.target = text
 	}
@@ -373,32 +382,39 @@ func templateArguments(object *doc.Object) map[string]string {
 // alternative that supports the feature.
 func validateStockLookupRule(rule mappingRule) error {
 	table := rule.lookup
+	fail := func(format string, args ...any) error {
+		e := newError(CodeInvalidRule, format, args...).atRule(rule.index).atPath(rule.sourcePath).atLookup(rule.lookupName)
+		if rule.template != "" {
+			e.atTemplate(rule.template)
+		}
+		return e
+	}
 	if len(table.normalize) > 0 {
-		return fmt.Errorf("rule %d: stock lookup %q cannot normalize the input; use \"mode\": \"runtime\"", rule.index, rule.lookupName)
+		return fail("rule %d: stock lookup %q cannot normalize the input; use \"mode\": \"runtime\"", rule.index, rule.lookupName)
 	}
 	for _, key := range table.order {
 		if strings.ContainsRune(key, '|') {
-			return fmt.Errorf("rule %d: stock lookup %q entry key %q cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName, key)
+			return fail("rule %d: stock lookup %q entry key %q cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName, key)
 		}
 		if key == "*" && rule.unknown != "drop" {
-			return fmt.Errorf("rule %d: stock lookup %q entry key \"*\" conflicts with its \"unknown\": %q fallback; use \"mode\": \"runtime\"", rule.index, rule.lookupName, rule.unknown)
+			return fail("rule %d: stock lookup %q entry key \"*\" conflicts with its \"unknown\": %q fallback; use \"mode\": \"runtime\"", rule.index, rule.lookupName, rule.unknown)
 		}
 		value := table.entries[key]
 		text, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("rule %d: stock lookup %q entry %q value must be a string; use \"mode\": \"runtime\" for number and boolean values", rule.index, rule.lookupName, key)
+			return fail("rule %d: stock lookup %q entry %q value must be a string; use \"mode\": \"runtime\" for number and boolean values", rule.index, rule.lookupName, key)
 		}
 		if strings.ContainsRune(text, '|') {
-			return fmt.Errorf("rule %d: stock lookup %q entry %q value cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName, key)
+			return fail("rule %d: stock lookup %q entry %q value cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName, key)
 		}
 	}
 	if rule.unknown == "default" {
 		text, ok := rule.lookupDefault.(string)
 		if !ok {
-			return fmt.Errorf("rule %d: stock lookup %q default must be a string; use \"mode\": \"runtime\" for number and boolean defaults", rule.index, rule.lookupName)
+			return fail("rule %d: stock lookup %q default must be a string; use \"mode\": \"runtime\" for number and boolean defaults", rule.index, rule.lookupName)
 		}
 		if strings.ContainsRune(text, '|') {
-			return fmt.Errorf("rule %d: stock lookup %q default cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName)
+			return fail("rule %d: stock lookup %q default cannot contain \"|\"; use \"mode\": \"runtime\"", rule.index, rule.lookupName)
 		}
 	}
 	return nil
@@ -414,17 +430,18 @@ func parseLookups(table *doc.Object) (map[string]*lookupTable, []string, error) 
 	}
 	object, ok := raw.(*doc.Object)
 	if !ok {
-		return nil, nil, fmt.Errorf("mapping table \"lookups\" must be an object, got %s", describeValue(raw))
+		return nil, nil, newError(CodeInvalidTable, "mapping table \"lookups\" must be an object, got %s", describeValue(raw)).atPath("$.lookups")
 	}
 	order := make([]string, 0, object.Len())
 	for _, name := range object.Keys() {
+		path := jsonPathMember("$.lookups", name)
 		if !validFunctionName(name) {
-			return nil, nil, fmt.Errorf("lookup name %q is not a valid identifier", name)
+			return nil, nil, newError(CodeInvalidLookup, "lookup name %q is not a valid identifier", name).atLookup(name).atPath(path)
 		}
 		rawDefinition, _ := object.Get(name)
 		definitionObject, ok := rawDefinition.(*doc.Object)
 		if !ok {
-			return nil, nil, fmt.Errorf("lookup %q: expected an object, got %s", name, describeValue(rawDefinition))
+			return nil, nil, newError(CodeInvalidLookup, "lookup %q: expected an object, got %s", name, describeValue(rawDefinition)).atLookup(name).atPath(path)
 		}
 		definition, err := parseLookupDefinition(name, definitionObject)
 		if err != nil {
@@ -448,11 +465,23 @@ func parseLookups(table *doc.Object) (map[string]*lookupTable, []string, error) 
 // parseLookupDefinition validates one lookup table definition: either entries,
 // or a reverseOf reference to a forward table.
 func parseLookupDefinition(name string, object *doc.Object) (*lookupTable, error) {
-	fail := func(format string, args ...any) (*lookupTable, error) {
-		return nil, fmt.Errorf("lookup %q: %s", name, fmt.Sprintf(format, args...))
+	basePath := jsonPathMember("$.lookups", name)
+	entriesPath := jsonPathMember(basePath, "entries")
+	failAt := func(path, format string, args ...any) (*lookupTable, error) {
+		return nil, newError(CodeInvalidLookup, "lookup %q: %s", name, fmt.Sprintf(format, args...)).atLookup(name).atPath(path)
 	}
-	if err := checkKeys(object, "entries", "reverseOf", "normalize"); err != nil {
-		return fail("%v", err)
+	fail := func(format string, args ...any) (*lookupTable, error) {
+		return failAt(basePath, format, args...)
+	}
+	if err := checkKeysAt(object, basePath, "entries", "reverseOf", "normalize"); err != nil {
+		wrapped := enrich(CodeInvalidLookup, err, "lookup %q: %v", name, err)
+		if wrapped.Lookup == "" {
+			wrapped.atLookup(name)
+		}
+		if wrapped.Path == "" {
+			wrapped.atPath(basePath)
+		}
+		return nil, wrapped
 	}
 	rawEntries, hasEntries := object.Get("entries")
 	rawReverse, hasReverse := object.Get("reverseOf")
@@ -463,45 +492,47 @@ func parseLookupDefinition(name string, object *doc.Object) (*lookupTable, error
 	if hasReverse {
 		text, ok := rawReverse.(string)
 		if !ok || text == "" {
-			return fail("\"reverseOf\" must be a non-empty string")
+			return failAt(jsonPathMember(basePath, "reverseOf"), "\"reverseOf\" must be a non-empty string")
 		}
 		definition.reverseOf = text
 	} else {
 		entriesObject, ok := rawEntries.(*doc.Object)
 		if !ok {
-			return fail("\"entries\" must be an object, got %s", describeValue(rawEntries))
+			return failAt(entriesPath, "\"entries\" must be an object, got %s", describeValue(rawEntries))
 		}
 		if entriesObject.Len() == 0 {
-			return fail("\"entries\" must not be empty")
+			return failAt(entriesPath, "\"entries\" must not be empty")
 		}
 		definition.entries = make(map[string]any, entriesObject.Len())
 		for _, key := range entriesObject.Keys() {
 			if key == "" {
-				return fail("entry key must not be empty")
+				return failAt(entriesPath, "entry key must not be empty")
 			}
 			value, _ := entriesObject.Get(key)
 			if err := validateLookupEntryValue(value); err != nil {
-				return fail("entry %q: %v", key, err)
+				return failAt(jsonPathMember(entriesPath, key), "entry %q: %v", key, err)
 			}
 			definition.entries[key] = value
 			definition.order = append(definition.order, key)
 		}
 	}
 	if rawNormalize, present := object.Get("normalize"); present {
+		normalizePath := jsonPathMember(basePath, "normalize")
 		array, ok := rawNormalize.(*doc.Array)
 		if !ok {
-			return fail("\"normalize\" must be an array, got %s", describeValue(rawNormalize))
+			return failAt(normalizePath, "\"normalize\" must be an array, got %s", describeValue(rawNormalize))
 		}
 		for index, item := range array.Items() {
+			stepPath := jsonPathIndex(normalizePath, index)
 			step, ok := item.(string)
 			if !ok {
-				return fail("normalize step %d must be a string, got %s", index, describeValue(item))
+				return failAt(stepPath, "normalize step %d must be a string, got %s", index, describeValue(item))
 			}
 			switch step {
 			case "trim", "lower", "upper":
 				definition.normalize = append(definition.normalize, step)
 			default:
-				return fail("normalize step %d is %q, want \"trim\", \"lower\" or \"upper\"", index, step)
+				return failAt(stepPath, "normalize step %d is %q, want \"trim\", \"lower\" or \"upper\"", index, step)
 			}
 		}
 	}
@@ -515,18 +546,23 @@ func parseLookupDefinition(name string, object *doc.Object) (*lookupTable, error
 // table's normalize steps do not change its values. Normalized keys must stay
 // non-empty and unique.
 func resolveReverse(name string, definition *lookupTable, lookups map[string]*lookupTable) error {
+	basePath := jsonPathMember("$.lookups", name)
+	reversePath := jsonPathMember(basePath, "reverseOf")
+	failAt := func(path, format string, args ...any) error {
+		return newError(CodeInvalidLookup, "lookup %q: %s", name, fmt.Sprintf(format, args...)).atLookup(name).atPath(path)
+	}
 	fail := func(format string, args ...any) error {
-		return fmt.Errorf("lookup %q: %s", name, fmt.Sprintf(format, args...))
+		return failAt(basePath, format, args...)
 	}
 	if definition.reverseOf == name {
-		return fail("\"reverseOf\" cannot name itself")
+		return failAt(reversePath, "\"reverseOf\" cannot name itself")
 	}
 	source, ok := lookups[definition.reverseOf]
 	if !ok {
-		return fail("\"reverseOf\" names unknown lookup table %q", definition.reverseOf)
+		return failAt(reversePath, "\"reverseOf\" names unknown lookup table %q", definition.reverseOf)
 	}
 	if source.reverseOf != "" {
-		return fail("\"reverseOf\" must name a forward lookup table, but %q is itself reverseOf", definition.reverseOf)
+		return failAt(reversePath, "\"reverseOf\" must name a forward lookup table, but %q is itself reverseOf", definition.reverseOf)
 	}
 	definition.entries = make(map[string]any, len(source.order))
 	seen := make(map[string]string, len(source.order))
@@ -571,13 +607,21 @@ func validateLookupEntryValue(value any) error {
 }
 
 // parseRule validates one rule object and the shape of its paths.
-func parseRule(index int, object *doc.Object, lookups map[string]*lookupTable) (mappingRule, error) {
+func parseRule(index int, sourcePath string, object *doc.Object, lookups map[string]*lookupTable) (mappingRule, error) {
 	if _, hasLookup := object.Get("lookup"); hasLookup {
-		return parseLookupRule(index, object, lookups)
+		return parseLookupRule(index, sourcePath, object, lookups)
 	}
-	rule := mappingRule{index: index}
+	rule := mappingRule{index: index, sourcePath: sourcePath}
+	failAt := func(path, format string, args ...any) (mappingRule, error) {
+		e := newError(CodeInvalidRule, "rule %d: %s", index, fmt.Sprintf(format, args...))
+		e.atRule(index).atPath(path)
+		return mappingRule{}, e
+	}
 	fail := func(format string, args ...any) (mappingRule, error) {
-		return mappingRule{}, fmt.Errorf("rule %d: %s", index, fmt.Sprintf(format, args...))
+		return failAt(sourcePath, format, args...)
+	}
+	wrap := func(err error) (mappingRule, error) {
+		return mappingRule{}, ruleFailure(CodeInvalidRule, rule, err, "rule %d: %v", index, err)
 	}
 
 	_, hasDrop := object.Get("drop")
@@ -589,44 +633,44 @@ func parseRule(index int, object *doc.Object, lookups map[string]*lookupTable) (
 
 	switch {
 	case hasDrop:
-		if err := checkKeys(object, "from", "drop"); err != nil {
-			return fail("%v", err)
+		if err := checkKeysAt(object, sourcePath, "from", "drop"); err != nil {
+			return wrap(err)
 		}
 		if !hasFrom {
 			return fail("a drop rule needs \"from\"")
 		}
 		rawFrom, _ := object.Get("from")
-		from, err := parsePath(rawFrom, "from")
+		from, err := parsePath(rawFrom, "from", jsonPathMember(sourcePath, "from"))
 		if err != nil {
-			return fail("%v", err)
+			return wrap(err)
 		}
 		rawDrop, _ := object.Get("drop")
 		dropped, ok := rawDrop.(bool)
 		if !ok || !dropped {
-			return fail("\"drop\" must be true")
+			return failAt(jsonPathMember(sourcePath, "drop"), "\"drop\" must be true")
 		}
 		rule.kind = ruleDrop
 		rule.from = from
 		return rule, nil
 
 	case hasDefault:
-		if err := checkKeys(object, "to", "default"); err != nil {
-			return fail("%v", err)
+		if err := checkKeysAt(object, sourcePath, "to", "default"); err != nil {
+			return wrap(err)
 		}
 		if !hasTo {
 			return fail("a default rule needs \"to\"")
 		}
 		rawTo, _ := object.Get("to")
-		to, err := parsePath(rawTo, "to")
+		to, err := parsePath(rawTo, "to", jsonPathMember(sourcePath, "to"))
 		if err != nil {
-			return fail("%v", err)
+			return wrap(err)
 		}
 		if to.wildcards > 0 {
-			return fail("default target %q may not contain []", to.raw)
+			return failAt(jsonPathMember(sourcePath, "to"), "default target %q may not contain []", to.raw)
 		}
 		rawDefault, _ := object.Get("default")
 		if err := validateDefaultValue(rawDefault); err != nil {
-			return fail("%v", err)
+			return failAt(jsonPathMember(sourcePath, "default"), "%v", err)
 		}
 		rule.kind = ruleDefault
 		rule.to = to
@@ -634,27 +678,27 @@ func parseRule(index int, object *doc.Object, lookups map[string]*lookupTable) (
 		return rule, nil
 
 	case hasFn:
-		if err := checkKeys(object, "to", "fn", "from", "args"); err != nil {
-			return fail("%v", err)
+		if err := checkKeysAt(object, sourcePath, "to", "fn", "from", "args"); err != nil {
+			return wrap(err)
 		}
 		if !hasTo {
 			return fail("a function rule needs \"to\"")
 		}
 		rawTo, _ := object.Get("to")
-		to, err := parsePath(rawTo, "to")
+		to, err := parsePath(rawTo, "to", jsonPathMember(sourcePath, "to"))
 		if err != nil {
-			return fail("%v", err)
+			return wrap(err)
 		}
 		rawFn, _ := object.Get("fn")
 		name, ok := rawFn.(string)
 		if !ok {
-			return fail("\"fn\" must be a string")
+			return failAt(jsonPathMember(sourcePath, "fn"), "\"fn\" must be a string")
 		}
 		if !validFunctionName(name) {
-			return fail("%q is not a valid function name", name)
+			return failAt(jsonPathMember(sourcePath, "fn"), "%q is not a valid function name", name)
 		}
 		if !modifier.HasFunction(name) {
-			return fail("unknown function %q", name)
+			return failAt(jsonPathMember(sourcePath, "fn"), "unknown function %q", name)
 		}
 		if hasFrom == hasArgs {
 			return fail("a function rule needs exactly one of \"from\" and \"args\"")
@@ -665,9 +709,9 @@ func parseRule(index int, object *doc.Object, lookups map[string]*lookupTable) (
 
 		if hasFrom {
 			rawFrom, _ := object.Get("from")
-			from, err := parsePath(rawFrom, "from")
+			from, err := parsePath(rawFrom, "from", jsonPathMember(sourcePath, "from"))
 			if err != nil {
-				return fail("%v", err)
+				return wrap(err)
 			}
 			if to.wildcards != 0 && to.wildcards != from.wildcards {
 				return fail("target %q has %d [] but source %q has %d; a copy needs none or the same number",
@@ -681,17 +725,18 @@ func parseRule(index int, object *doc.Object, lookups map[string]*lookupTable) (
 		rawArgs, _ := object.Get("args")
 		argsArray, ok := rawArgs.(*doc.Array)
 		if !ok {
-			return fail("\"args\" must be an array")
+			return failAt(jsonPathMember(sourcePath, "args"), "\"args\" must be an array")
 		}
 		if argsArray.Len() == 0 {
-			return fail("\"args\" must not be empty")
+			return failAt(jsonPathMember(sourcePath, "args"), "\"args\" must not be empty")
 		}
 		rule.hasArgs = true
 		alignedSource := false
+		argsPath := jsonPathMember(sourcePath, "args")
 		for argIndex, item := range argsArray.Items() {
-			arg, err := parseFunctionArg(argIndex, item, to)
+			arg, err := parseFunctionArg(argIndex, jsonPathIndex(argsPath, argIndex), item, to)
 			if err != nil {
-				return fail("%v", err)
+				return wrap(err)
 			}
 			if arg.isSource {
 				rule.needsCheck = true
@@ -707,18 +752,18 @@ func parseRule(index int, object *doc.Object, lookups map[string]*lookupTable) (
 		return rule, nil
 
 	case hasFrom && hasTo:
-		if err := checkKeys(object, "from", "to"); err != nil {
-			return fail("%v", err)
+		if err := checkKeysAt(object, sourcePath, "from", "to"); err != nil {
+			return wrap(err)
 		}
 		rawFrom, _ := object.Get("from")
-		from, err := parsePath(rawFrom, "from")
+		from, err := parsePath(rawFrom, "from", jsonPathMember(sourcePath, "from"))
 		if err != nil {
-			return fail("%v", err)
+			return wrap(err)
 		}
 		rawTo, _ := object.Get("to")
-		to, err := parsePath(rawTo, "to")
+		to, err := parsePath(rawTo, "to", jsonPathMember(sourcePath, "to"))
 		if err != nil {
-			return fail("%v", err)
+			return wrap(err)
 		}
 		if to.wildcards != 0 && to.wildcards != from.wildcards {
 			return fail("target %q has %d [] but source %q has %d; a copy needs none or the same number",
@@ -736,68 +781,80 @@ func parseRule(index int, object *doc.Object, lookups map[string]*lookupTable) (
 // parseLookupRule validates one {"from", "to", "lookup", "unknown"} rule. The
 // target must have the same array wildcards as the source and end in a literal
 // member, because the value is written in place by the modify step.
-func parseLookupRule(index int, object *doc.Object, lookups map[string]*lookupTable) (mappingRule, error) {
-	fail := func(format string, args ...any) (mappingRule, error) {
-		return mappingRule{}, fmt.Errorf("rule %d: %s", index, fmt.Sprintf(format, args...))
+func parseLookupRule(index int, sourcePath string, object *doc.Object, lookups map[string]*lookupTable) (mappingRule, error) {
+	rule := mappingRule{index: index, sourcePath: sourcePath}
+	failAt := func(path, format string, args ...any) (mappingRule, error) {
+		e := newError(CodeInvalidRule, "rule %d: %s", index, fmt.Sprintf(format, args...))
+		e.atRule(index).atPath(path)
+		return mappingRule{}, e
 	}
-	if err := checkKeys(object, "from", "to", "lookup", "unknown", "default"); err != nil {
-		return fail("%v", err)
+	fail := func(format string, args ...any) (mappingRule, error) {
+		return failAt(sourcePath, format, args...)
+	}
+	wrap := func(err error) (mappingRule, error) {
+		return mappingRule{}, ruleFailure(CodeInvalidRule, rule, err, "rule %d: %v", index, err)
+	}
+	if err := checkKeysAt(object, sourcePath, "from", "to", "lookup", "unknown", "default"); err != nil {
+		return wrap(err)
 	}
 	rawFrom, hasFrom := object.Get("from")
 	rawTo, hasTo := object.Get("to")
 	if !hasFrom || !hasTo {
 		return fail("a lookup rule needs \"from\" and \"to\"")
 	}
-	from, err := parsePath(rawFrom, "from")
+	from, err := parsePath(rawFrom, "from", jsonPathMember(sourcePath, "from"))
 	if err != nil {
-		return fail("%v", err)
+		return wrap(err)
 	}
-	to, err := parsePath(rawTo, "to")
+	to, err := parsePath(rawTo, "to", jsonPathMember(sourcePath, "to"))
 	if err != nil {
-		return fail("%v", err)
+		return wrap(err)
 	}
 	if to.wildcards != from.wildcards {
 		return fail("target %q has %d [] but source %q has %d; a lookup needs the same number",
 			to.raw, to.wildcards, from.raw, from.wildcards)
 	}
 	if to.segments[len(to.segments)-1].wildcard {
-		return fail("a lookup target must end in a literal key: %q", to.raw)
+		return failAt(jsonPathMember(sourcePath, "to"), "a lookup target must end in a literal key: %q", to.raw)
 	}
 	rawLookup, _ := object.Get("lookup")
 	lookupName, ok := rawLookup.(string)
 	if !ok {
-		return fail("\"lookup\" must be a string")
+		return failAt(jsonPathMember(sourcePath, "lookup"), "\"lookup\" must be a string")
 	}
 	table, exists := lookups[lookupName]
 	if !exists {
-		return fail("unknown lookup table %q", lookupName)
+		e := newError(CodeInvalidRule, "rule %d: unknown lookup table %q", index, lookupName)
+		e.atRule(index).atPath(jsonPathMember(sourcePath, "lookup")).atLookup(lookupName)
+		return mappingRule{}, e
 	}
 	rawUnknown, hasUnknown := object.Get("unknown")
 	if !hasUnknown {
-		return fail("a lookup rule needs \"unknown\": \"keep\", \"drop\" or \"default\"")
+		return failAt(jsonPathMember(sourcePath, "unknown"), "a lookup rule needs \"unknown\": \"keep\", \"drop\" or \"default\"")
 	}
 	unknown, ok := rawUnknown.(string)
 	if !ok {
-		return fail("\"unknown\" must be a string")
+		return failAt(jsonPathMember(sourcePath, "unknown"), "\"unknown\" must be a string")
 	}
 	switch unknown {
 	case "keep", "drop", "default":
 	default:
-		return fail("\"unknown\" must be \"keep\", \"drop\" or \"default\", got %q", unknown)
+		return failAt(jsonPathMember(sourcePath, "unknown"), "\"unknown\" must be \"keep\", \"drop\" or \"default\", got %q", unknown)
 	}
 	rawDefault, hasDefault := object.Get("default")
 	if unknown == "default" {
 		if !hasDefault {
-			return fail("\"unknown\": \"default\" needs a \"default\" value")
+			return failAt(jsonPathMember(sourcePath, "default"), "\"unknown\": \"default\" needs a \"default\" value")
 		}
 		if err := validateDefaultValue(rawDefault); err != nil {
-			return fail("%v", err)
+			return failAt(jsonPathMember(sourcePath, "default"), "%v", err)
 		}
 	} else if hasDefault {
-		return fail("\"default\" is only allowed when \"unknown\" is \"default\"")
+		return failAt(jsonPathMember(sourcePath, "default"), "\"default\" is only allowed when \"unknown\" is \"default\"")
 	}
 	return mappingRule{
 		index:         index,
+		sourcePath:    sourcePath,
 		kind:          ruleLookup,
 		from:          from,
 		to:            to,
@@ -811,26 +868,37 @@ func parseLookupRule(index int, object *doc.Object, lookups map[string]*lookupTa
 
 // parseFunctionArg reads one {"from": path} or {"value": scalar} argument and
 // classifies its wildcards against the target.
-func parseFunctionArg(index int, item any, to mappingPath) (functionArg, error) {
+func parseFunctionArg(index int, path string, item any, to mappingPath) (functionArg, error) {
+	failAt := func(at, format string, args ...any) (functionArg, error) {
+		e := newError(CodeInvalidRule, "argument %d: %s", index, fmt.Sprintf(format, args...))
+		e.atPath(at)
+		return functionArg{}, e
+	}
+	fail := func(format string, args ...any) (functionArg, error) {
+		return failAt(path, format, args...)
+	}
+	wrap := func(err error) (functionArg, error) {
+		return functionArg{}, enrich(CodeInvalidRule, err, "argument %d: %v", index, err)
+	}
 	object, ok := item.(*doc.Object)
 	if !ok {
-		return functionArg{}, fmt.Errorf("argument %d: expected an object, got %s", index, describeValue(item))
+		return fail("expected an object, got %s", describeValue(item))
 	}
-	if err := checkKeys(object, "from", "value"); err != nil {
-		return functionArg{}, fmt.Errorf("argument %d: %v", index, err)
+	if err := checkKeysAt(object, path, "from", "value"); err != nil {
+		return wrap(err)
 	}
 	rawFrom, hasFrom := object.Get("from")
 	rawValue, hasValue := object.Get("value")
 	if hasFrom == hasValue {
-		return functionArg{}, fmt.Errorf("argument %d: needs exactly one of \"from\" and \"value\"", index)
+		return fail("needs exactly one of \"from\" and \"value\"")
 	}
 	if hasValue {
 		if err := validateArgValue(rawValue); err != nil {
-			return functionArg{}, fmt.Errorf("argument %d: %v", index, err)
+			return failAt(jsonPathMember(path, "value"), "%v", err)
 		}
 		return functionArg{isSource: false, value: rawValue}, nil
 	}
-	from, err := parsePath(rawFrom, "argument "+fmt.Sprint(index)+" from")
+	from, err := parsePath(rawFrom, "argument "+fmt.Sprint(index)+" from", jsonPathMember(path, "from"))
 	if err != nil {
 		return functionArg{}, err
 	}
@@ -843,27 +911,30 @@ func parseFunctionArg(index int, item any, to mappingPath) (functionArg, error) 
 	case from.wildcards > 0 && to.wildcards == 0:
 		arg.class = collect
 	default:
-		return functionArg{}, fmt.Errorf("argument %d: source %q has %d [] and target has %d; they must match, or one side must have none",
-			index, from.raw, from.wildcards, to.wildcards)
+		return fail("source %q has %d [] and target has %d; they must match, or one side must have none", from.raw, from.wildcards, to.wildcards)
 	}
 	return arg, nil
 }
 
 // parsePath parses one dot separated mapping path. Each literal key may end in
-// one or more "[]" suffixes, and every suffix walks an array level.
-func parsePath(value any, what string) (mappingPath, error) {
+// one or more "[]" suffixes, and every suffix walks an array level. path is
+// the JSON path of the value in the table for structured errors.
+func parsePath(value any, what, path string) (mappingPath, error) {
+	fail := func(format string, args ...any) (mappingPath, error) {
+		return mappingPath{}, newError(CodeInvalidPath, format, args...).atPath(path)
+	}
 	raw, ok := value.(string)
 	if !ok {
-		return mappingPath{}, fmt.Errorf("%s must be a string path, got %s", what, describeValue(value))
+		return fail("%s must be a string path, got %s", what, describeValue(value))
 	}
 	if raw == "" {
-		return mappingPath{}, fmt.Errorf("%s must not be empty", what)
+		return fail("%s must not be empty", what)
 	}
 	parts := strings.Split(raw, ".")
-	path := mappingPath{raw: raw, segments: make([]segment, 0, len(parts))}
+	result := mappingPath{raw: raw, segments: make([]segment, 0, len(parts))}
 	for _, part := range parts {
 		if part == "" {
-			return mappingPath{}, fmt.Errorf("%s %q has an empty segment", what, raw)
+			return fail("%s %q has an empty segment", what, raw)
 		}
 		key := part
 		wildcards := 0
@@ -872,33 +943,35 @@ func parsePath(value any, what string) (mappingPath, error) {
 			wildcards++
 		}
 		if key == "" {
-			return mappingPath{}, fmt.Errorf("%s %q must name a key before []", what, raw)
+			return fail("%s %q must name a key before []", what, raw)
 		}
 		if strings.ContainsAny(key, forbiddenPathChars) {
-			return mappingPath{}, fmt.Errorf("%s %q segment %q contains a reserved character", what, raw, key)
+			return fail("%s %q segment %q contains a reserved character", what, raw, key)
 		}
 		if strings.IndexFunc(key, unicode.IsSpace) >= 0 {
-			return mappingPath{}, fmt.Errorf("%s %q segment %q contains whitespace", what, raw, key)
+			return fail("%s %q segment %q contains whitespace", what, raw, key)
 		}
-		path.segments = append(path.segments, segment{key: key})
+		result.segments = append(result.segments, segment{key: key})
 		for count := 0; count < wildcards; count++ {
-			path.wildPositions = append(path.wildPositions, len(path.segments))
-			path.segments = append(path.segments, segment{wildcard: true})
-			path.wildcards++
+			result.wildPositions = append(result.wildPositions, len(result.segments))
+			result.segments = append(result.segments, segment{wildcard: true})
+			result.wildcards++
 		}
 	}
-	return path, nil
+	return result, nil
 }
 
-// checkKeys rejects any member of object that is not in allowed.
-func checkKeys(object *doc.Object, allowed ...string) error {
+// checkKeysAt rejects any member of object that is not in allowed, reporting
+// the JSON path of the offending member relative to parent. The error leaves
+// the code empty for the caller to fill in.
+func checkKeysAt(object *doc.Object, parent string, allowed ...string) error {
 	permitted := make(map[string]bool, len(allowed))
 	for _, key := range allowed {
 		permitted[key] = true
 	}
 	for _, key := range object.Keys() {
 		if !permitted[key] {
-			return fmt.Errorf("unexpected field %q", key)
+			return &Error{Message: fmt.Sprintf("unexpected field %q", key), Path: jsonPathMember(parent, key)}
 		}
 	}
 	return nil

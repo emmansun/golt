@@ -73,8 +73,9 @@ type CoverageGap struct {
 // followed by table and entry order. Both lists are deterministic and carry no
 // timestamps.
 type WitnessReport struct {
-	Witnesses []Witness     `json:"witnesses"`
-	Gaps      []CoverageGap `json:"gaps,omitempty"`
+	SchemaVersion int           `json:"schemaVersion"`
+	Witnesses     []Witness     `json:"witnesses"`
+	Gaps          []CoverageGap `json:"gaps,omitempty"`
 }
 
 // Fixture is one named input document. The name identifies the fixture in
@@ -107,8 +108,9 @@ type FixtureImpact struct {
 // FixtureReport is the result of [AffectedFixtures]. Equal repeats the table
 // level answer; Fixtures is sorted by fixture name.
 type FixtureReport struct {
-	Equal    bool            `json:"equal"`
-	Fixtures []FixtureImpact `json:"fixtures"`
+	SchemaVersion int             `json:"schemaVersion"`
+	Equal         bool            `json:"equal"`
+	Fixtures      []FixtureImpact `json:"fixtures"`
 }
 
 // Witnesses compiles a mapping table and returns minimal witness inputs for the
@@ -146,13 +148,13 @@ func Witnesses(table any, fixtures []Fixture) (*WitnessReport, error) {
 	for _, fixture := range sorted {
 		report, err := chain.Trace(fixture.Input, nil)
 		if err != nil {
-			return nil, fmt.Errorf("mapping: fixture %q: %w", fixture.Name, err)
+			return nil, enrich(CodeInvalidFixture, err, "mapping: fixture %q: %v", fixture.Name, err).atFixture(fixture.Name)
 		}
 		collectRuleExercise(report, exercised)
 		collectUsedEntries(report, usedEntries)
 	}
 
-	report := &WitnessReport{Witnesses: make([]Witness, 0), Gaps: make([]CoverageGap, 0)}
+	report := &WitnessReport{SchemaVersion: SchemaVersion, Witnesses: make([]Witness, 0), Gaps: make([]CoverageGap, 0)}
 	tableRules := lookupTableRules(parsed)
 	for _, rule := range parsed.rules {
 		if rule.kind == ruleDefault || exercised[rule.index] {
@@ -187,7 +189,7 @@ func Witnesses(table any, fixtures []Fixture) (*WitnessReport, error) {
 func WitnessesJSON(data []byte, fixtures []Fixture) (*WitnessReport, error) {
 	table, err := golt.Decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding table: %v", err)
 	}
 	return Witnesses(table, fixtures)
 }
@@ -217,30 +219,30 @@ func AffectedFixtures(before, after any, fixtures []Fixture) (*FixtureReport, er
 	}
 	_, beforeChain, err := build(before)
 	if err != nil {
-		return nil, fmt.Errorf("%w (in before table)", err)
+		return nil, enrich(CodeInvalidTable, err, "%v (in before table)", err)
 	}
 	_, afterChain, err := build(after)
 	if err != nil {
-		return nil, fmt.Errorf("%w (in after table)", err)
+		return nil, enrich(CodeInvalidTable, err, "%v (in after table)", err)
 	}
 	beforeParsed, err := parseTable(before)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: before table: %w", err)
+		return nil, enrich(CodeInvalidTable, err, "mapping: before table: %v", err)
 	}
 	afterParsed, err := parseTable(after)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: after table: %w", err)
+		return nil, enrich(CodeInvalidTable, err, "mapping: after table: %v", err)
 	}
 	impact := newLookupImpact(beforeParsed, afterParsed)
-	report := &FixtureReport{Equal: tableDiff.Equal, Fixtures: make([]FixtureImpact, 0, len(sorted))}
+	report := &FixtureReport{SchemaVersion: SchemaVersion, Equal: tableDiff.Equal, Fixtures: make([]FixtureImpact, 0, len(sorted))}
 	for _, fixture := range sorted {
 		beforeTrace, err := beforeChain.Trace(fixture.Input, nil)
 		if err != nil {
-			return nil, fmt.Errorf("mapping: fixture %q: before chain: %w", fixture.Name, err)
+			return nil, enrich(CodeInvalidFixture, err, "mapping: fixture %q: before chain: %v", fixture.Name, err).atFixture(fixture.Name)
 		}
 		afterTrace, err := afterChain.Trace(fixture.Input, nil)
 		if err != nil {
-			return nil, fmt.Errorf("mapping: fixture %q: after chain: %w", fixture.Name, err)
+			return nil, enrich(CodeInvalidFixture, err, "mapping: fixture %q: after chain: %v", fixture.Name, err).atFixture(fixture.Name)
 		}
 		matches := collectFixtureMatches(beforeTrace, afterTrace, tableDiff.Rules, impact)
 		status := FixtureUnaffected
@@ -262,11 +264,11 @@ func AffectedFixtures(before, after any, fixtures []Fixture) (*FixtureReport, er
 func AffectedFixturesJSON(before, after []byte, fixtures []Fixture) (*FixtureReport, error) {
 	beforeTable, err := golt.Decode(before)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding before table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding before table: %v", err)
 	}
 	afterTable, err := golt.Decode(after)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding after table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding after table: %v", err)
 	}
 	return AffectedFixtures(beforeTable, afterTable, fixtures)
 }
@@ -341,17 +343,10 @@ func fixtureMatchText(match FixtureMatch) string {
 }
 
 func sortedFixtures(fixtures []Fixture) ([]Fixture, error) {
-	sorted := append([]Fixture(nil), fixtures...)
-	seen := make(map[string]bool, len(sorted))
-	for _, fixture := range sorted {
-		if fixture.Name == "" {
-			return nil, fmt.Errorf("mapping: fixture name must not be empty")
-		}
-		if seen[fixture.Name] {
-			return nil, fmt.Errorf("mapping: duplicate fixture name %q", fixture.Name)
-		}
-		seen[fixture.Name] = true
+	if err := validateFixtureNames(fixtures); err != nil {
+		return nil, err
 	}
+	sorted := append([]Fixture(nil), fixtures...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	return sorted, nil
 }

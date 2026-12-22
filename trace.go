@@ -7,6 +7,11 @@ import (
 	"github.com/emmansun/golt/internal/trace"
 )
 
+// TraceSchemaVersion is the version of the JSON report [Trace] encodes to.
+// The report carries it as "schemaVersion" so a consumer can tell which
+// report shape it is reading.
+const TraceSchemaVersion = 1
+
 // Trace is what one traced run of a Chainr did: every step's input and output,
 // the places each step changed, and how often each rule of the steps that can
 // report rules matched and wrote.
@@ -15,6 +20,8 @@ import (
 // every snapshot are copies, so a caller may still read its own document after
 // the run.
 type Trace struct {
+	// SchemaVersion is the report shape version, [TraceSchemaVersion].
+	SchemaVersion int `json:"schemaVersion"`
 	// Input is the document the chain was given.
 	Input any `json:"input"`
 	// Output is the document the chain produced.
@@ -198,8 +205,9 @@ func (c *Chainr) Trace(input any, ctx Context) (*Trace, error) {
 	original := doc.Clone(input)
 	working := doc.Clone(input)
 	report := &Trace{
-		Input: original,
-		Steps: make([]StepTrace, 0, len(c.steps)),
+		SchemaVersion: TraceSchemaVersion,
+		Input:         original,
+		Steps:         make([]StepTrace, 0, len(c.steps)),
 	}
 	provenance := c.provenance
 	originsByStep := provenance.rulesByStep()

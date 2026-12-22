@@ -13,6 +13,7 @@ import (
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/diff"
+	"github.com/emmansun/golt/internal/errorreport"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -803,6 +804,80 @@ func TestAffectedFixturesCommand(t *testing.T) {
 	}
 }
 
+// TestFixtureRunCommand: -table with -fixtures replays every fixture through
+// the compiled chain, writes one result per fixture in input order with the
+// schema version, and renders text with -text and -out.
+func TestFixtureRunCommand(t *testing.T) {
+	dir := t.TempDir()
+	table := writeFile(t, dir, "table.json", `{
+		"lookups": {"country": {"entries": {"France": "FR"}}},
+		"rules": [
+			{"from": "a", "to": "x"},
+			{"from": "country", "to": "code", "lookup": "country", "unknown": "keep"}
+		]
+	}`)
+	fixturesDir := filepath.Join(dir, "fixtures")
+	if err := os.MkdirAll(fixturesDir, 0o700); err != nil {
+		t.Fatalf("creating fixture directory: %v", err)
+	}
+	writeFile(t, fixturesDir, "beta.json", `{"a": 2, "country": "France"}`)
+	writeFile(t, fixturesDir, "alpha.json", `{"a": 1}`)
+	writeFile(t, fixturesDir, "notes.txt", `not a fixture`)
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-table", table, "-fixtures", fixturesDir}, &stdout, &stderr); code != 0 {
+		t.Fatalf("fixture run exit is %d, want 0: %s", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr is %q, want empty", stderr.String())
+	}
+	var report mapping.FixtureRunReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decoding the fixture run report: %v", err)
+	}
+	if report.SchemaVersion != mapping.SchemaVersion {
+		t.Errorf("schemaVersion is %d, want %d", report.SchemaVersion, mapping.SchemaVersion)
+	}
+	if len(report.Results) != 2 || report.Results[0].Name != "alpha" || report.Results[1].Name != "beta" {
+		t.Fatalf("results are %+v, want alpha then beta", report.Results)
+	}
+	if !report.Results[0].OK || report.Results[0].Out != `{"x":1}` {
+		t.Errorf("alpha result is %+v", report.Results[0])
+	}
+	if !report.Results[1].OK || report.Results[1].Out != `{"x":2,"code":"FR"}` {
+		t.Errorf("beta result is %+v", report.Results[1])
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"-table", table, "-fixtures", fixturesDir, "-text"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("fixture text exit is %d, want 0: %s", code, stderr.String())
+	}
+	wantText := "fixtures: 2\n" +
+		"  ok \"alpha\": {\"x\":1}\n" +
+		"  ok \"beta\": {\"x\":2,\"code\":\"FR\"}\n"
+	if got := stdout.String(); got != wantText {
+		t.Errorf("fixture text is %q, want %q", got, wantText)
+	}
+
+	out := filepath.Join(dir, "run.json")
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"-table", table, "-fixtures", fixturesDir, "-out", out}, &stdout, &stderr); code != 0 {
+		t.Fatalf("fixture out exit is %d, want 0: %s", code, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout is %q, want empty", stdout.String())
+	}
+	written, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("reading the fixture run file: %v", err)
+	}
+	if !json.Valid(written) || !strings.Contains(string(written), `"schemaVersion": 1`) {
+		t.Errorf("fixture run file is %q", written)
+	}
+}
+
 // TestWitnessAndFixturesUsageAndErrors: witness and fixture flags reject
 // conflicting combinations with exit 2, unreadable files and empty fixture
 // directories exit 2, and malformed fixtures or rejected tables exit 1.
@@ -847,8 +922,22 @@ func TestWitnessAndFixturesUsageAndErrors(t *testing.T) {
 		{"witness with explain", []string{"-table", good, "-witness", "-explain"}, 2},
 		{"witness with extra argument", []string{"-table", good, "-witness", "extra"}, 2},
 		{"unreadable witness table", []string{"-table", absent, "-witness"}, 2},
-		{"fixtures without mode", []string{"-table", good, "-fixtures", fixtures}, 2},
+		{"fixtures without table", []string{"-fixtures", fixtures}, 2},
+		{"fixtures with compose", []string{"-compose", fragments, "-fixtures", fixtures}, 2},
+		{"fixtures with input", []string{"-table", good, "-fixtures", fixtures, "-input", input}, 2},
+		{"fixtures with hash", []string{"-table", good, "-fixtures", fixtures, "-hash"}, 2},
+		{"fixtures with fail on diff", []string{"-table", good, "-fixtures", fixtures, "-fail-on-diff"}, 2},
+		{"fixtures with graph", []string{"-table", good, "-graph", "json", "-fixtures", fixtures}, 2},
 		{"explain with fixtures", []string{"-table", good, "-explain", "-fixtures", fixtures}, 2},
+		{"fixtures with extra argument", []string{"-table", good, "-fixtures", fixtures, "extra"}, 2},
+		{"unreadable fixture run table", []string{"-table", absent, "-fixtures", fixtures}, 2},
+		{"unreadable fixture run fixtures", []string{"-table", good, "-fixtures", absent}, 2},
+		{"empty fixture run directory", []string{"-table", good, "-fixtures", emptyDir}, 2},
+		{"rejected fixture run table", []string{"-table", badTable, "-fixtures", fixtures}, 1},
+		{"malformed fixture run table", []string{"-table", malformed, "-fixtures", fixtures}, 1},
+		{"malformed fixture run fixtures", []string{"-table", good, "-fixtures", malformedFixtures}, 1},
+		{"duplicate fixture run names", []string{"-table", good, "-fixtures", duplicateFixtures}, 1},
+		{"empty fixture run name", []string{"-table", good, "-fixtures", emptyNameFixtures}, 1},
 		{"unreadable fixtures", []string{"-table", good, "-witness", "-fixtures", absent}, 2},
 		{"empty fixtures directory", []string{"-table", good, "-witness", "-fixtures", emptyDir}, 2},
 		{"diff unreadable fixtures", []string{"-before", good, "-after", other, "-fixtures", absent}, 2},
@@ -1049,18 +1138,181 @@ func TestGraphUsageAndErrors(t *testing.T) {
 	}
 }
 
+// TestErrorFormat: -error-format json writes one compact JSON object to
+// stderr with a stable code and the location of the problem, so an editor can
+// highlight it, while text output stays the "goltmap: message" line. Invalid
+// formats are usage errors.
+func TestErrorFormat(t *testing.T) {
+	dir := t.TempDir()
+	unknownFn := writeFile(t, dir, "unknown-fn.json", `{"rules": [{"to": "b", "fn": "nope", "from": "a"}]}`)
+	conflict := writeFile(t, dir, "conflict.json", `{"rules": [{"from": "a", "to": "x"}, {"from": "b", "to": "x"}]}`)
+	valid := writeFile(t, dir, "valid.json", `{"rules": [{"from": "a", "to": "b"}]}`)
+	malformed := writeFile(t, dir, "broken.json", `{`)
+	duplicateFixtures := writeFile(t, dir, "duplicates.json",
+		`[{"name": "one", "input": {}}, {"name": "one", "input": {}}]`)
+	missing := filepath.Join(dir, "absent.json")
+
+	decodeError := func(t *testing.T, raw string) errorreport.Detail {
+		t.Helper()
+		if got := strings.Count(raw, "\n"); got != 1 {
+			t.Errorf("stderr is %q, want one line of JSON", raw)
+		}
+		var payload struct {
+			Error errorreport.Detail `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+			t.Fatalf("decoding stderr %q: %v", raw, err)
+		}
+		return payload.Error
+	}
+
+	t.Run("mapping error carries rule and path", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", unknownFn, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty", stdout.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != mapping.CodeInvalidRule || detail.Rule == nil || *detail.Rule != 0 || detail.Path != "$.rules[0].fn" {
+			t.Errorf("detail is %+v, want invalid-rule rule 0 at $.rules[0].fn", detail)
+		}
+		if !strings.Contains(detail.Message, `unknown function "nope"`) {
+			t.Errorf("message is %q, want the unknown function text", detail.Message)
+		}
+	})
+
+	t.Run("structured fixture error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", valid, "-fixtures", duplicateFixtures, "-error-format=json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != mapping.CodeInvalidFixture || detail.Fixture != "one" {
+			t.Errorf("detail is %+v, want invalid-fixture for fixture one", detail)
+		}
+	})
+
+	t.Run("diff names the table side", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-before", conflict, "-after", valid, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != mapping.CodeRuleConflict || detail.Rule == nil || *detail.Rule != 1 || detail.Path != "$.rules[1]" {
+			t.Errorf("detail is %+v, want rule-conflict rule 1 at $.rules[1]", detail)
+		}
+		if !strings.HasSuffix(detail.Message, " (in before table)") {
+			t.Errorf("message is %q, want the before table suffix", detail.Message)
+		}
+	})
+
+	t.Run("decode error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", malformed, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != mapping.CodeDecode || detail.Rule != nil || detail.Path != "" {
+			t.Errorf("detail is %+v, want decode-error", detail)
+		}
+	})
+
+	t.Run("io error falls back", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", missing, "-error-format", "json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeIO || detail.Message == "" {
+			t.Errorf("detail is %+v, want io-error", detail)
+		}
+	})
+
+	t.Run("usage error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-error-format", "json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeUsage || !strings.Contains(detail.Message, "give exactly one of -table and -compose") {
+			t.Errorf("detail is %+v, want usage error", detail)
+		}
+	})
+
+	t.Run("unknown flag in json mode", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", valid, "-bogus", "-error-format=json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := decodeError(t, stderr.String())
+		if detail.Code != errorreport.CodeUsage || !strings.Contains(detail.Message, "-bogus") {
+			t.Errorf("detail is %+v, want usage error naming -bogus", detail)
+		}
+	})
+
+	t.Run("unknown flag in text mode keeps the usage output", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-bogus"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "flag provided but not defined: -bogus") ||
+			!strings.Contains(stderr.String(), "Usage of goltmap:") {
+			t.Errorf("stderr is %q, want the flag error and usage", stderr.String())
+		}
+	})
+
+	t.Run("invalid format is a usage error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", valid, "-error-format", "xml"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if got, want := stderr.String(), "goltmap: -error-format must be text or json\n"; got != want {
+			t.Errorf("stderr is %q, want %q", got, want)
+		}
+	})
+
+	t.Run("text output is unchanged", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", unknownFn, "-error-format", "text"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		if got, want := stderr.String(), "goltmap: mapping: rule 0: unknown function \"nope\"\n"; got != want {
+			t.Errorf("stderr is %q, want %q", got, want)
+		}
+	})
+
+	t.Run("json format does not change success", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-table", valid, "-error-format", "json"}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("stderr is %q, want empty", stderr.String())
+		}
+		checkDocument(t, `[{"operation": "shift", "spec": {"a": "b"}}]`, decodeDocument(t, stdout.Bytes()))
+	})
+}
+
 // TestVersionFlag: -version prints the command name and build version to
-// stdout and exits 0 without requiring a table or input.
+// stdout and exits 0 without requiring a table or input, even when another
+// argument would fail flag parsing.
 func TestVersionFlag(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"-version"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
-	}
-	want := "goltmap " + buildinfo.String() + "\n"
-	if stdout.String() != want {
-		t.Errorf("stdout is %q, want %q", stdout.String(), want)
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr is %q, want empty", stderr.String())
+	for _, args := range [][]string{{"-version"}, {"--version"}, {"-bogus", "-version"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%q exit is %d, want 0: %s", args, code, stderr.String())
+		}
+		want := "goltmap " + buildinfo.String() + "\n"
+		if stdout.String() != want {
+			t.Errorf("%q stdout is %q, want %q", args, stdout.String(), want)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%q stderr is %q, want empty", args, stderr.String())
+		}
 	}
 }

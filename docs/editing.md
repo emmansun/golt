@@ -41,7 +41,9 @@ visible as a business rule difference before it reaches a fixture or a spec.
    Fix every `mapping:` error before running any input. Do not work around a
    refusal (a target conflict, a source conflict, a malformed rule) by editing
    the generated spec; resolve it in the table or report that the table cannot
-   express the intent.
+   express the intent. Editors and scripts can add `-error-format json` to
+   `goltmap` or `golttrace` to read a failure as one JSON object with a stable
+   code and the rule index, path, lookup, template or fixture involved.
 4. Compare at the rule level:
 
    ```sh
@@ -98,6 +100,7 @@ visible as a business rule difference before it reaches a fixture or a spec.
 7. Trace representative fixtures and treat gaps as findings:
 
    ```sh
+   goltmap -table mapping.json -fixtures fixtures/ -text   # every fixture through the table
    golttrace -table mapping.json -input fixture.json -strict
    ```
 

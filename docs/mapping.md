@@ -735,7 +735,9 @@ go run ./cmd/goltmap -table mapping.json -graph mermaid            # Mermaid flo
 go run ./cmd/goltmap -table mapping.json -graph dot                # Graphviz digraph
 go run ./cmd/goltmap -table mapping.json -witness                 # witness inputs for coverage gaps
 go run ./cmd/goltmap -table mapping.json -witness -fixtures fixtures/  # only gaps the fixtures miss
+go run ./cmd/goltmap -table mapping.json -fixtures fixtures/         # replay fixtures through the table
 go run ./cmd/goltmap -before old.json -after mapping.json -fixtures fixtures/  # fixture impact report
+go run ./cmd/goltmap -table mapping.json -error-format json         # errors as one JSON object on stderr
 ```
 
 `-out` redirects the JSON result; without it the result goes to stdout. The
@@ -749,13 +751,21 @@ exits 1 when the tables differ after writing the report. With `-graph` it
 writes the rule relation graph in the named format instead of a compiled spec.
 With `-explain` it writes the static rule, lookup and template view of the
 table. With `-witness` it writes the witness report of the table, optionally
-narrowed by `-fixtures`.
+narrowed by `-fixtures`. With only `-table` and `-fixtures` it replays every
+fixture through the compiled chain and writes one result per fixture; a fixture
+whose transform fails is reported in its own result and the command exits 1
+after writing the report.
 
 `-fixtures` names either a file or a directory. A file holds a JSON array of
 `{"name", "input"}` objects; fixture names must be non-empty and unique. A
 directory holds one input document per `*.json` file, named after the file
 without the extension, and other files are ignored; an empty directory is an
 error rather than a silent "no fixtures".
+
+Every JSON review report — `-explain`, `-graph json`, `-witness`, the rule diff
+and the fixture reports — carries `"schemaVersion": 1`
+(`mapping.SchemaVersion`) so a consumer can tell which report shape it is
+reading.
 
 | flag | meaning |
 | --- | --- |
@@ -766,18 +776,58 @@ error rather than a silent "no fixtures".
 | `-explain` | write the static rule, lookup and template view of the table; needs `-table` |
 | `-graph` | write the rule relation graph of the table as `json` (the edge list), `mermaid` (a flowchart) or `dot` (a Graphviz digraph); needs `-table` and cannot be combined with `-compose`, `-input`, `-hash`, `-explain`, `-witness`, `-before`/`-after`, `-text`, `-fixtures` or `-fail-on-diff` |
 | `-witness` | write witness inputs for the rules and lookup entries the fixtures did not cover; needs `-table` and cannot be combined with `-input`, `-hash`, `-fail-on-diff`, `-explain`, `-graph` or `-before`/`-after` |
-| `-fixtures` | a fixture file or directory of fixture documents; used with `-witness` or with `-before` and `-after` |
+| `-fixtures` | a fixture file or directory of fixture documents; used with `-witness`, with `-before` and `-after`, or with `-table` alone to replay the fixtures through one table |
 | `-before`, `-after` | compare two mapping tables at the rule level, or replay fixtures when `-fixtures` is given; cannot be combined with `-table`, `-compose`, `-input`, `-hash`, `-explain`, `-graph` or `-witness` |
-| `-text` | with `-explain`, `-witness` or `-before` and `-after`, write the text summary instead of JSON |
+| `-text` | with `-explain`, `-witness`, `-fixtures` or `-before` and `-after`, write the text summary instead of JSON |
 | `-fail-on-diff` | with `-before` and `-after`, exit 1 when the tables differ, after writing the report |
 | `-out` | write the result to this file instead of stdout |
+| `-error-format` | write failures to stderr as `text` (the default) or as one JSON object with a stable code and location; see [Structured errors](#structured-errors) |
 | `-version` | print the command version and exit |
 
 | exit | meaning |
 |---|---|
 | 0 | success (`-h` and `-version` included) |
-| 1 | the table or fragments were rejected, the input or a fixture could not be decoded, the transform failed or `-fail-on-diff` saw a difference |
+| 1 | the table or fragments were rejected, the input or a fixture could not be decoded, the transform failed, one fixture failed in a `-fixtures` run or `-fail-on-diff` saw a difference |
 | 2 | the arguments are wrong, or a file could not be read or written, including a fixture directory with no `*.json` files |
+
+### Structured errors
+
+Every error returned by `mapping` is a `*mapping.Error`: it keeps the stable
+text as `Error()` and carries a machine readable `Code` plus, when known, the
+business rule index (`Rule`), the JSON path in the table (`Path`), and the
+`Lookup`, `Template` or `Fixture` it concerns. `mapping.AsError` returns it from
+an error chain, and `errors.As` works too. The codes are:
+
+| code | meaning |
+| --- | --- |
+| `decode-error` | JSON text could not be decoded |
+| `invalid-table` | table level shape or value is wrong |
+| `invalid-rule` | a rule is malformed or names something the compiler does not have |
+| `rule-conflict` | two rules read or write the same place incompatibly |
+| `invalid-lookup` | a lookup table definition or use is wrong |
+| `invalid-template` | a template definition or expansion is wrong |
+| `invalid-path` | a mapping path a stock operation cannot express |
+| `invalid-fixture` | a fixture list or fixture replay is wrong |
+| `invalid-fragments` | fragments cannot be combined |
+| `internal-error` | the generated output failed, not the table |
+
+Rule indexes count expanded rules, and paths point into the table document
+(`$.rules[0].fn`, `$.lookups.country.entries`, `$.templates.line.rules[0].from`),
+with `$[i]` for a fragment. With `-error-format json` `goltmap` and `golttrace`
+write a failure to stderr as one compact line:
+
+```json
+{"error":{"code":"invalid-rule","message":"mapping: rule 0: unknown function \"nope\"","rule":0,"path":"$.rules[0].fn"}}
+```
+
+Fields that do not apply are omitted; `rule` is present for rule 0. Failures
+outside the mapping package use a fallback code: `usage`, `io-error`,
+`mapping-error`, `decode-error`, `invalid-spec`, `transform-error` or
+`internal-error`. `-error-format text` is the default and prints the same
+`command: message` line the commands always printed for failures after flag
+parsing. A flag parse error keeps the standard flag error and usage text on
+stderr (exit 2); with `-error-format json` it becomes one `usage` JSON object
+instead.
 
 ## Explaining a table
 
@@ -905,6 +955,38 @@ rule index, table and entry. The report carries no timestamps and does not
 modify the tables or fixture inputs. On the command line use `-before` and
 `-after` together with `-fixtures`; `-text` and `-fail-on-diff` work the same
 way as for the rule diff.
+
+## Running fixtures through a table
+
+`mapping.RunFixtures` and `mapping.RunFixturesJSON` replay a list of fixtures
+through one table and return a `FixtureRunReport`:
+
+- `schemaVersion` is `mapping.SchemaVersion` (1).
+- `results` holds one `FixtureResult` per fixture, in the order supplied: `name`,
+  `ok`, and `out` (the encoded output document as a string) on success, or
+  `error` when that fixture's transform or encoding failed. One failing fixture
+  never stops the others; a table that compilation refuses fails the call
+  before any fixture runs, and a missing or duplicate fixture name is refused
+  with `invalid-fixture` naming the fixture.
+
+`Text()` renders a compact summary. `RunChainFixtureInputs` is the same report
+for tools that already hold a compiled chain and raw fixture input text: each
+input is decoded on its own, and a fixture with no input or malformed JSON
+becomes that fixture's error instead of failing the call.
+
+```go
+report, err := mapping.RunFixturesJSON(tableJSON, fixtures)
+if err != nil {
+        return err
+}
+for _, result := range report.Results {
+        // result.Name, result.OK, result.Out or result.Error
+}
+```
+
+On the command line use `goltmap -table mapping.json -fixtures fixtures/`;
+`-text` writes the summary, and any fixture that fails sets exit status 1 after
+the report is written.
 
 ## Coverage witnesses
 

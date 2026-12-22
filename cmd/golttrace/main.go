@@ -3,7 +3,9 @@
 // exercised.
 //
 // The JSON report goes to stdout unless -out names a file. A human summary goes
-// to stderr, so the report can be piped somewhere without it in the way.
+// to stderr, so the report can be piped somewhere without it in the way. With
+// -error-format json a failure is written to stderr as one JSON object
+// carrying a stable code and, for a mapping table, the location of the problem.
 //
 // Exit status is 0 when the run completed, 1 when the spec or table was
 // rejected, the input cannot be decoded or the transform fails, and 2 when the
@@ -13,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,6 +25,7 @@ import (
 
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/internal/buildinfo"
+	"github.com/emmansun/golt/internal/errorreport"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -30,59 +34,72 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if buildinfo.Requested(args, "spec", "table", "input", "out", "error-format") {
+		fmt.Fprintf(stdout, "golttrace %s\n", buildinfo.String())
+		return 0
+	}
 	flags := flag.NewFlagSet("golttrace", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	var usage bytes.Buffer
+	flags.SetOutput(&usage)
+	errorFormat := errorreport.Prescan(args)
+	fail := func(code string, err error, status int) int {
+		errorreport.Write(stderr, "golttrace", errorFormat, code, err)
+		return status
+	}
 	specPath := flags.String("spec", "", "the chainr spec to trace")
 	tablePath := flags.String("table", "", "the mapping table to compile and trace")
 	inputPath := flags.String("input", "", "the document to transform (required)")
 	outPath := flags.String("out", "", "write the JSON report to this file instead of stdout")
 	strict := flags.Bool("strict", false, "exit 1 when the trace has unmatched input or unused rules")
+	errorFormatFlag := flags.String("error-format", errorreport.FormatText, "write errors as text or as a JSON object: text or json")
 	version := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			stderr.Write(usage.Bytes())
 			return 0
 		}
+		if errorFormat == errorreport.FormatJSON {
+			return fail(errorreport.CodeUsage, fmt.Errorf("%v", err), 2)
+		}
+		stderr.Write(usage.Bytes())
 		return 2
 	}
+	if !errorreport.ValidFormat(*errorFormatFlag) {
+		return fail(errorreport.CodeUsage, errors.New("-error-format must be text or json"), 2)
+	}
+	errorFormat = *errorFormatFlag
 	if *version {
 		fmt.Fprintf(stdout, "golttrace %s\n", buildinfo.String())
 		return 0
 	}
 	if (*specPath == "") == (*tablePath == "") {
-		fmt.Fprintln(stderr, "golttrace: give exactly one of -spec and -table")
-		return 2
+		return fail(errorreport.CodeUsage, errors.New("give exactly one of -spec and -table"), 2)
 	}
 	if *inputPath == "" {
-		fmt.Fprintln(stderr, "golttrace: -input is required")
-		return 2
+		return fail(errorreport.CodeUsage, errors.New("-input is required"), 2)
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintf(stderr, "golttrace: unexpected argument %q\n", flags.Arg(0))
-		return 2
+		return fail(errorreport.CodeUsage, fmt.Errorf("unexpected argument %q", flags.Arg(0)), 2)
 	}
 
-	chain, code := compile(*specPath, *tablePath, stderr)
+	chain, code := compile(*specPath, *tablePath, fail)
 	if code != 0 {
 		return code
 	}
 	rawInput, err := os.ReadFile(*inputPath)
 	if err != nil {
-		fmt.Fprintln(stderr, "golttrace:", err)
-		return 2
+		return fail(errorreport.CodeIO, err, 2)
 	}
 	input, err := golt.Decode(rawInput)
 	if err != nil {
-		fmt.Fprintln(stderr, "golttrace:", err)
-		return 1
+		return fail(errorreport.CodeDecode, err, 1)
 	}
 	report, err := chain.Trace(input, nil)
 	if err != nil {
-		fmt.Fprintln(stderr, "golttrace:", err)
-		return 1
+		return fail(errorreport.CodeTransform, err, 1)
 	}
 	if err := writeReport(*outPath, report, stdout); err != nil {
-		fmt.Fprintln(stderr, "golttrace:", err)
-		return 2
+		return fail(errorreport.CodeIO, err, 2)
 	}
 	summarize(stderr, report)
 	if *strict && (len(report.Coverage.UnmatchedInput) != 0 || len(report.Coverage.UnusedRules()) != 0) {
@@ -91,34 +108,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func compile(specPath, tablePath string, stderr io.Writer) (*golt.Chainr, int) {
+func compile(specPath, tablePath string, fail func(string, error, int) int) (*golt.Chainr, int) {
 	if tablePath != "" {
 		table, err := os.ReadFile(tablePath)
 		if err != nil {
-			fmt.Fprintln(stderr, "golttrace:", err)
-			return nil, 2
+			return nil, fail(errorreport.CodeIO, err, 2)
 		}
 		chain, err := mapping.ChainJSON(table)
 		if err != nil {
-			fmt.Fprintln(stderr, "golttrace:", err)
-			return nil, 1
+			return nil, fail(errorreport.CodeMapping, err, 1)
 		}
 		return chain, 0
 	}
 	rawSpec, err := os.ReadFile(specPath)
 	if err != nil {
-		fmt.Fprintln(stderr, "golttrace:", err)
-		return nil, 2
+		return nil, fail(errorreport.CodeIO, err, 2)
 	}
 	spec, err := golt.Decode(rawSpec)
 	if err != nil {
-		fmt.Fprintln(stderr, "golttrace:", err)
-		return nil, 1
+		return nil, fail(errorreport.CodeDecode, err, 1)
 	}
 	chain, err := golt.Chain(spec)
 	if err != nil {
-		fmt.Fprintln(stderr, "golttrace:", err)
-		return nil, 1
+		return nil, fail(errorreport.CodeInvalidSpec, err, 1)
 	}
 	return chain, 0
 }

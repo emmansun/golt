@@ -94,6 +94,7 @@ type ChainDiff struct {
 // all match; a change that only moves the compiled output sets
 // Chain.GeneratedOnly without making Equal true when options changed.
 type TableDiff struct {
+	SchemaVersion  int            `json:"schemaVersion"`
 	Equal          bool           `json:"equal"`
 	OptionsChanged bool           `json:"optionsChanged"`
 	BeforeOptions  TableOptions   `json:"beforeOptions"`
@@ -111,29 +112,30 @@ type TableDiff struct {
 func Diff(before, after any) (*TableDiff, error) {
 	beforeSpec, _, err := build(before)
 	if err != nil {
-		return nil, fmt.Errorf("%w (in before table)", err)
+		return nil, enrich(CodeInvalidTable, err, "%v (in before table)", err)
 	}
 	afterSpec, _, err := build(after)
 	if err != nil {
-		return nil, fmt.Errorf("%w (in after table)", err)
+		return nil, enrich(CodeInvalidTable, err, "%v (in after table)", err)
 	}
 	beforeParsed, err := parseTable(before)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: before table: %w", err)
+		return nil, enrich(CodeInvalidTable, err, "mapping: before table: %v", err)
 	}
 	afterParsed, err := parseTable(after)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: after table: %w", err)
+		return nil, enrich(CodeInvalidTable, err, "mapping: after table: %v", err)
 	}
 	beforeHash, err := golt.CanonicalHash(beforeSpec)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: hashing before spec: %w", err)
+		return nil, enrich(CodeInternal, err, "mapping: hashing before spec: %v", err)
 	}
 	afterHash, err := golt.CanonicalHash(afterSpec)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: hashing after spec: %w", err)
+		return nil, enrich(CodeInternal, err, "mapping: hashing after spec: %v", err)
 	}
 	diff := &TableDiff{
+		SchemaVersion: SchemaVersion,
 		BeforeOptions: tableOptions(beforeParsed),
 		AfterOptions:  tableOptions(afterParsed),
 		Rules:         diffRuleInfos(ruleInfos(beforeParsed.rules), ruleInfos(afterParsed.rules)),
@@ -158,11 +160,11 @@ func Diff(before, after any) (*TableDiff, error) {
 func DiffJSON(before, after []byte) (*TableDiff, error) {
 	beforeTable, err := golt.Decode(before)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding before table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding before table: %v", err)
 	}
 	afterTable, err := golt.Decode(after)
 	if err != nil {
-		return nil, fmt.Errorf("mapping: decoding after table: %w", err)
+		return nil, enrich(CodeDecode, err, "mapping: decoding after table: %v", err)
 	}
 	return Diff(beforeTable, afterTable)
 }

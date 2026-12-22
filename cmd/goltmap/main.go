@@ -18,15 +18,23 @@
 // JSON, or with -fixtures it replays the fixtures through both tables and
 // reports which they exercise and whether their outputs changed; -text writes
 // the text summary and -fail-on-diff turns a difference into exit status 1
-// after the report is written.
+// after the report is written. With -table and -fixtures alone it replays each
+// fixture through the compiled chain and reports one result per fixture, as
+// JSON or as text with -text; a fixture whose transform fails is reported in
+// its own result and sets exit status 1 after the report is written.
+//
+// With -error-format json a failure is written to stderr as one JSON object
+// carrying a stable code and, when known, the business rule index, the JSON
+// path in the table, the lookup table, template or fixture it concerns.
 //
 // Exit status is 0 on success, 1 when the table or fragments are rejected, a
-// fixture or input cannot be decoded, the transform fails or -fail-on-diff
-// sees a difference, and 2 when the arguments are wrong or a file cannot be
-// read or written.
+// fixture or input cannot be decoded, the transform fails, one fixture fails
+// in a -fixtures run or -fail-on-diff sees a difference, and 2 when the
+// arguments are wrong or a file cannot be read or written.
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -36,6 +44,7 @@ import (
 
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/internal/buildinfo"
+	"github.com/emmansun/golt/internal/errorreport"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -44,8 +53,18 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if buildinfo.Requested(args, "table", "compose", "input", "graph", "fixtures", "before", "after", "out", "error-format") {
+		fmt.Fprintf(stdout, "goltmap %s\n", buildinfo.String())
+		return 0
+	}
 	flags := flag.NewFlagSet("goltmap", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	var usage bytes.Buffer
+	flags.SetOutput(&usage)
+	errorFormat := errorreport.Prescan(args)
+	fail := func(code string, err error, status int) int {
+		errorreport.Write(stderr, "goltmap", errorFormat, code, err)
+		return status
+	}
 	tablePath := flags.String("table", "", "the mapping table to compile")
 	composePath := flags.String("compose", "", "a JSON array of mapping table or chainr fragments to combine")
 	inputPath := flags.String("input", "", "a document to transform with the table instead of writing the spec")
@@ -53,19 +72,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 	explain := flags.Bool("explain", false, "write the static rule explanation of the table instead of the generated spec")
 	graphFormat := flags.String("graph", "", "write the rule relation graph of the table: json, mermaid or dot")
 	witness := flags.Bool("witness", false, "write witness inputs for uncovered rules and lookup entries")
-	fixturesPath := flags.String("fixtures", "", "a fixture file or a directory of fixture documents")
+	fixturesPath := flags.String("fixtures", "", "a fixture file or a directory of fixture documents to run or review")
 	beforePath := flags.String("before", "", "the earlier mapping table when comparing two tables")
 	afterPath := flags.String("after", "", "the later mapping table when comparing two tables")
-	text := flags.Bool("text", false, "with -explain, -witness or -before and -after, write a text summary instead of JSON")
+	text := flags.Bool("text", false, "with -explain, -witness, -fixtures or -before and -after, write a text summary instead of JSON")
 	failOnDiff := flags.Bool("fail-on-diff", false, "with -before and -after, exit 1 when the tables differ")
 	outPath := flags.String("out", "", "write the result to this file instead of stdout")
+	errorFormatFlag := flags.String("error-format", errorreport.FormatText, "write errors as text or as a JSON object: text or json")
 	version := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			stderr.Write(usage.Bytes())
 			return 0
 		}
+		if errorFormat == errorreport.FormatJSON {
+			return fail(errorreport.CodeUsage, fmt.Errorf("%v", err), 2)
+		}
+		stderr.Write(usage.Bytes())
 		return 2
 	}
+	if !errorreport.ValidFormat(*errorFormatFlag) {
+		return fail(errorreport.CodeUsage, errors.New("-error-format must be text or json"), 2)
+	}
+	errorFormat = *errorFormatFlag
 	if *version {
 		fmt.Fprintf(stdout, "goltmap %s\n", buildinfo.String())
 		return 0
@@ -74,109 +103,89 @@ func run(args []string, stdout, stderr io.Writer) int {
 	explainMode := *explain
 	graphMode := *graphFormat != ""
 	witnessMode := *witness
+	fixtureRunMode := *fixturesPath != "" && !diffMode && !explainMode && !graphMode && !witnessMode
 	if diffMode {
 		if *beforePath == "" || *afterPath == "" {
-			fmt.Fprintln(stderr, "goltmap: -before and -after must be given together")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-before and -after must be given together"), 2)
 		}
 		if *tablePath != "" || *composePath != "" || *inputPath != "" || *hash || explainMode || witnessMode || graphMode {
-			fmt.Fprintln(stderr, "goltmap: -before and -after cannot be combined with -table, -compose, -input, -hash, -explain, -witness or -graph")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-before and -after cannot be combined with -table, -compose, -input, -hash, -explain, -witness or -graph"), 2)
 		}
 	} else if explainMode {
 		if *tablePath == "" || *composePath != "" {
-			fmt.Fprintln(stderr, "goltmap: -explain needs -table and cannot be combined with -compose")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-explain needs -table and cannot be combined with -compose"), 2)
 		}
-		if *inputPath != "" || *hash || *failOnDiff || witnessMode || graphMode {
-			fmt.Fprintln(stderr, "goltmap: -explain cannot be combined with -input, -hash, -fail-on-diff, -witness or -graph")
-			return 2
-		}
-		if *fixturesPath != "" {
-			fmt.Fprintln(stderr, "goltmap: -fixtures needs -witness or -before and -after")
-			return 2
+		if *inputPath != "" || *hash || *failOnDiff || witnessMode || graphMode || *fixturesPath != "" {
+			return fail(errorreport.CodeUsage, errors.New("-explain cannot be combined with -input, -hash, -fail-on-diff, -witness, -graph or -fixtures"), 2)
 		}
 	} else if graphMode {
 		if *tablePath == "" || *composePath != "" {
-			fmt.Fprintln(stderr, "goltmap: -graph needs -table and cannot be combined with -compose")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-graph needs -table and cannot be combined with -compose"), 2)
 		}
 		if *inputPath != "" || *hash || *failOnDiff || *text || *fixturesPath != "" || witnessMode {
-			fmt.Fprintln(stderr, "goltmap: -graph cannot be combined with -input, -hash, -fail-on-diff, -text, -fixtures or -witness")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-graph cannot be combined with -input, -hash, -fail-on-diff, -text, -fixtures or -witness"), 2)
 		}
 		switch *graphFormat {
 		case "json", "mermaid", "dot":
 		default:
-			fmt.Fprintln(stderr, "goltmap: -graph must be json, mermaid or dot")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-graph must be json, mermaid or dot"), 2)
 		}
 	} else if witnessMode {
 		if *tablePath == "" || *composePath != "" {
-			fmt.Fprintln(stderr, "goltmap: -witness needs -table and cannot be combined with -compose")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-witness needs -table and cannot be combined with -compose"), 2)
 		}
 		if *inputPath != "" || *hash || *failOnDiff || graphMode {
-			fmt.Fprintln(stderr, "goltmap: -witness cannot be combined with -input, -hash, -fail-on-diff or -graph")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-witness cannot be combined with -input, -hash, -fail-on-diff or -graph"), 2)
+		}
+	} else if fixtureRunMode {
+		if *tablePath == "" || *composePath != "" {
+			return fail(errorreport.CodeUsage, errors.New("-fixtures needs -table and cannot be combined with -compose"), 2)
+		}
+		if *inputPath != "" || *hash || *failOnDiff {
+			return fail(errorreport.CodeUsage, errors.New("-fixtures cannot be combined with -input, -hash or -fail-on-diff"), 2)
 		}
 	} else {
 		if *text {
-			fmt.Fprintln(stderr, "goltmap: -text needs -explain, -witness or -before and -after")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-text needs -explain, -witness, -fixtures or -before and -after"), 2)
 		}
 		if *failOnDiff {
-			fmt.Fprintln(stderr, "goltmap: -fail-on-diff needs -before and -after")
-			return 2
-		}
-		if *fixturesPath != "" {
-			fmt.Fprintln(stderr, "goltmap: -fixtures needs -witness or -before and -after")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-fail-on-diff needs -before and -after"), 2)
 		}
 		if (*tablePath == "") == (*composePath == "") {
-			fmt.Fprintln(stderr, "goltmap: give exactly one of -table and -compose")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("give exactly one of -table and -compose"), 2)
 		}
 		if *hash && *inputPath != "" {
-			fmt.Fprintln(stderr, "goltmap: -hash cannot be combined with -input")
-			return 2
+			return fail(errorreport.CodeUsage, errors.New("-hash cannot be combined with -input"), 2)
 		}
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintf(stderr, "goltmap: unexpected argument %q\n", flags.Arg(0))
-		return 2
+		return fail(errorreport.CodeUsage, fmt.Errorf("unexpected argument %q", flags.Arg(0)), 2)
 	}
 
 	if diffMode {
 		before, err := os.ReadFile(*beforePath)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		after, err := os.ReadFile(*afterPath)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		if *fixturesPath != "" {
 			fixtures, err := loadFixtures(*fixturesPath)
 			if err != nil {
-				fmt.Fprintln(stderr, "goltmap:", err)
-				return fixtureExitCode(err)
+				return fail(fixtureErrorCode(err), err, fixtureExitCode(err))
 			}
 			report, err := mapping.AffectedFixturesJSON(before, after, fixtures)
 			if err != nil {
-				fmt.Fprintln(stderr, "goltmap:", err)
-				return 1
+				return fail(errorreport.CodeMapping, err, 1)
 			}
 			if *text {
 				if err := writeText(*outPath, report.Text(), stdout); err != nil {
-					fmt.Fprintln(stderr, "goltmap:", err)
-					return 2
+					return fail(errorreport.CodeIO, err, 2)
 				}
 			} else if err := writeJSON(*outPath, report, stdout); err != nil {
-				fmt.Fprintln(stderr, "goltmap:", err)
-				return 2
+				return fail(errorreport.CodeIO, err, 2)
 			}
 			if *failOnDiff && !report.Equal {
 				return 1
@@ -185,17 +194,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		result, err := mapping.DiffJSON(before, after)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeMapping, err, 1)
 		}
 		if *text {
 			if err := writeText(*outPath, result.Text(), stdout); err != nil {
-				fmt.Fprintln(stderr, "goltmap:", err)
-				return 2
+				return fail(errorreport.CodeIO, err, 2)
 			}
 		} else if err := writeJSON(*outPath, result, stdout); err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		if *failOnDiff && !result.Equal {
 			return 1
@@ -206,22 +212,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if explainMode {
 		source, err := os.ReadFile(*tablePath)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		explanation, err := mapping.ExplainJSON(source)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeMapping, err, 1)
 		}
 		if *text {
 			if err := writeText(*outPath, explanation.Text(), stdout); err != nil {
-				fmt.Fprintln(stderr, "goltmap:", err)
-				return 2
+				return fail(errorreport.CodeIO, err, 2)
 			}
 		} else if err := writeJSON(*outPath, explanation, stdout); err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		return 0
 	}
@@ -229,13 +231,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if graphMode {
 		source, err := os.ReadFile(*tablePath)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		graph, err := mapping.GraphJSON(source)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeMapping, err, 1)
 		}
 		switch *graphFormat {
 		case "mermaid":
@@ -246,8 +246,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			err = writeJSON(*outPath, graph, stdout)
 		}
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		return 0
 	}
@@ -255,30 +254,53 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if witnessMode {
 		source, err := os.ReadFile(*tablePath)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		var fixtures []mapping.Fixture
 		if *fixturesPath != "" {
 			fixtures, err = loadFixtures(*fixturesPath)
 			if err != nil {
-				fmt.Fprintln(stderr, "goltmap:", err)
-				return fixtureExitCode(err)
+				return fail(fixtureErrorCode(err), err, fixtureExitCode(err))
 			}
 		}
 		report, err := mapping.WitnessesJSON(source, fixtures)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeMapping, err, 1)
 		}
 		if *text {
 			if err := writeText(*outPath, report.Text(), stdout); err != nil {
-				fmt.Fprintln(stderr, "goltmap:", err)
-				return 2
+				return fail(errorreport.CodeIO, err, 2)
 			}
 		} else if err := writeJSON(*outPath, report, stdout); err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
+		}
+		return 0
+	}
+
+	if fixtureRunMode {
+		source, err := os.ReadFile(*tablePath)
+		if err != nil {
+			return fail(errorreport.CodeIO, err, 2)
+		}
+		fixtures, err := loadFixtures(*fixturesPath)
+		if err != nil {
+			return fail(fixtureErrorCode(err), err, fixtureExitCode(err))
+		}
+		report, err := mapping.RunFixturesJSON(source, fixtures)
+		if err != nil {
+			return fail(errorreport.CodeMapping, err, 1)
+		}
+		if *text {
+			if err := writeText(*outPath, report.Text(), stdout); err != nil {
+				return fail(errorreport.CodeIO, err, 2)
+			}
+		} else if err := writeJSON(*outPath, report, stdout); err != nil {
+			return fail(errorreport.CodeIO, err, 2)
+		}
+		for _, result := range report.Results {
+			if !result.OK {
+				return 1
+			}
 		}
 		return 0
 	}
@@ -289,8 +311,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	source, err := os.ReadFile(sourcePath)
 	if err != nil {
-		fmt.Fprintln(stderr, "goltmap:", err)
-		return 2
+		return fail(errorreport.CodeIO, err, 2)
 	}
 	composing := *composePath != ""
 	compileSpec := func() (*golt.Array, error) {
@@ -311,17 +332,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *hash {
 		spec, err := compileSpec()
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeMapping, err, 1)
 		}
 		digest, err := golt.CanonicalHash(spec)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeInternal, err, 1)
 		}
 		if err := writeText(*outPath, digest+"\n", stdout); err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		return 0
 	}
@@ -330,39 +348,43 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *inputPath == "" {
 		spec, err := compileSpec()
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeMapping, err, 1)
 		}
 		result = spec
 	} else {
 		chain, err := compileChain()
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeMapping, err, 1)
 		}
 		input, err := os.ReadFile(*inputPath)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 2
+			return fail(errorreport.CodeIO, err, 2)
 		}
 		document, err := golt.Decode(input)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeDecode, err, 1)
 		}
 		transformed, err := chain.Transform(document, nil)
 		if err != nil {
-			fmt.Fprintln(stderr, "goltmap:", err)
-			return 1
+			return fail(errorreport.CodeTransform, err, 1)
 		}
 		result = transformed
 	}
 
 	if err := writeJSON(*outPath, result, stdout); err != nil {
-		fmt.Fprintln(stderr, "goltmap:", err)
-		return 2
+		return fail(errorreport.CodeIO, err, 2)
 	}
 	return 0
+}
+
+// fixtureErrorCode names the failure code of a loadFixtures error: a fixture
+// document that could not be decoded is a decode error, anything else is I/O.
+func fixtureErrorCode(err error) string {
+	var decodeErr *fixtureDecodeError
+	if errors.As(err, &decodeErr) {
+		return errorreport.CodeDecode
+	}
+	return errorreport.CodeIO
 }
 
 func writeText(path, text string, stdout io.Writer) error {
