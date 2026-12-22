@@ -72,9 +72,8 @@ cross-rule checks.
 
 Both authoring paths use the same three commands: `goltmap`, `goltlint` and
 `golttrace`. Tagged [releases](https://github.com/emmansun/golt/releases) carry
-prebuilt binaries for Linux, macOS and Windows on `amd64` and `arm64`; `v0.5.0`
-predates them, so the next tag is the first with archives. No Go toolchain is
-needed.
+prebuilt binaries for Linux, macOS and Windows on `amd64` and `arm64`; `v0.6.0`
+is the first tag with archives. No Go toolchain is needed.
 
 Download `golt_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), check it
 against `SHA256SUMS`, and put the binaries on `PATH`. For example, on Linux

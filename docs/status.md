@@ -27,6 +27,9 @@ whose three defects a review then found. P15 and later turn from the reference i
 to the person writing and changing a mapping table: compile, trace, lint, review at the
 rule level and inspect the rules' relations. `v0.5.0` is the minor release that carries P15
 to P20, with the playground, the rewritten README and the portable agent skill.
+`v0.6.0` turns the playground into a review workspace, ships the mapping table JSON
+Schema, applies `reverseOf` normalization to derived lookup keys and publishes prebuilt
+CLI archives with `-version` reporting.
 
 ## Operations
 
