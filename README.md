@@ -28,7 +28,9 @@ and which input leaves no rule claimed, Review to lint the rules, get witness in
 rules and lookup entries the input and fixtures miss (load one into the Input pane or save it
 as a fixture) and compare affected fixtures, Fixtures to keep a local list of inputs and
 replay them in one run,
-Explain to read every business rule with the spec rules it generates, or show the spec a
+Explain to read every business rule with the spec rules it generates, Graph to draw the
+relations between input paths, rules, lookups, templates and outputs as a diagram with kind
+filters and neighbour highlighting (or switch to Mermaid or DOT text), or show the spec a
 table compiles to. The pane headers also format or compact JSON without changing member
 order or number literals, copy the exact text of the current view, share the whole
 workspace (rules, input, mode, fixtures and pinned baseline) as a link, and export or

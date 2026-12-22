@@ -2,11 +2,12 @@
 // wasm module, so a broken example fails the deploy instead of greeting a
 // visitor. Mapping-table examples go through goltCompileTable first, then the
 // compiled spec is run and traced like any other, and the review exports
-// (lint, witnesses, affected fixtures, explain) are exercised on the same text.
-// A table of the check's own covers the review and fixture paths the examples
-// never reach: a lint finding, witness coverage, all three affected-fixture
-// statuses, batch fixture runs, fixture name checks, the explanation of rules,
-// lookups and templates and the raw text of values beyond JavaScript's safe
+// (lint, witnesses, affected fixtures, explain, graph) are exercised on the same
+// text. A table of the check's own covers the review and fixture paths the
+// examples never reach: a lint finding, witness coverage, all three
+// affected-fixture statuses, batch fixture runs, fixture name checks, the
+// explanation of rules, lookups and templates, the relation graph with its
+// Mermaid and DOT text and the raw text of values beyond JavaScript's safe
 // number range. It is a build step, not a test of the library: the corpus in
 // testdata/ is what holds the transform behaviour.
 //
@@ -140,6 +141,46 @@ globalThis.goltReady = () => markReady();
 		reviewFail("explain a template expansion and a rule with no generated spec rule", explainedTemplateReply.ok ? `got ${JSON.stringify(explainedTemplate)}` : explainedTemplateReply.error);
 	}
 
+	const graphTable = JSON.stringify({
+		templates: { row: { params: ["src", "dst"], rules: [{ from: "{src}", to: "{dst}" }] } },
+		lookups: {
+			country: { entries: { US: "United States", FR: "France" } },
+			back: { reverseOf: "country" }
+		},
+		rules: [
+			{ from: "order.id", to: "orderId" },
+			{ from: "country", to: "region", lookup: "country", unknown: "drop" },
+			{ from: "region", to: "code", lookup: "back", unknown: "keep" },
+			{ to: "orderId", default: "unknown" },
+			{ expand: "row", with: { src: "a", dst: "b" } }
+		]
+	});
+	const graphReply = JSON.parse(globalThis.goltGraph(graphTable));
+	const graphReport = graphReply.ok ? JSON.parse(graphReply.out) : null;
+	const graphNodeKinds = graphReport ? [...new Set(graphReport.nodes.map((node) => node.kind))].sort().join(",") : "";
+	const graphEdgeKinds = graphReport ? [...new Set(graphReport.edges.map((edge) => edge.kind))].sort().join(",") : "";
+	const graphMatch = graphReport
+		&& graphReport.nodes.length === 16
+		&& graphReport.edges.length === 14
+		&& graphNodeKinds === "input,lookup,output,rule,template"
+		&& graphEdgeKinds === "expands,fills,lookup,reads,reverseOf,writes"
+		&& graphReport.mermaid.startsWith("flowchart LR\n")
+		&& graphReport.mermaid.includes('n0(["')
+		&& graphReport.dot.startsWith("digraph mapping {\n")
+		&& graphReport.dot.includes("shape=diamond");
+	if (!graphMatch) {
+		reviewFail(
+			"export the relation graph with Mermaid and DOT text",
+			graphReply.ok
+				? `got ${graphReport ? graphReport.nodes.length : 0} nodes, ${graphReport ? graphReport.edges.length : 0} edges, kinds ${graphNodeKinds} / ${graphEdgeKinds}`
+				: graphReply.error
+		);
+	}
+	const graphBroken = JSON.parse(globalThis.goltGraph("{"));
+	if (graphBroken.ok || !graphBroken.error) {
+		reviewFail("refuse a graph for a malformed table", "goltGraph returned a graph for a malformed table");
+	}
+
 	const fixtureList = JSON.stringify([
 		{ name: "a", input: '{"country":"US"}' },
 		{ name: "b", input: '{"country":"FR"}' },
@@ -257,23 +298,26 @@ globalThis.goltReady = () => markReady();
 			const explained = JSON.parse(globalThis.goltExplain(example.spec));
 			const witnesses = JSON.parse(globalThis.goltWitnesses(example.spec, example.input));
 			const affected = JSON.parse(globalThis.goltAffectedFixtures(example.spec, example.spec, example.input));
-			if (!explained.ok || !witnesses.ok || !affected.ok) {
+			const graphing = JSON.parse(globalThis.goltGraph(example.spec));
+			if (!explained.ok || !witnesses.ok || !affected.ok || !graphing.ok) {
 				failedExamples++;
 				console.log(`FAIL  ${label}`);
-				console.log(`      review: ${explained.error || witnesses.error || affected.error}`);
+				console.log(`      review: ${explained.error || witnesses.error || affected.error || graphing.error}`);
 				continue;
 			}
 			const explanationReport = JSON.parse(explained.out);
 			const witnessReport = JSON.parse(witnesses.out);
 			const fixtureReport = JSON.parse(affected.out);
+			const graphingReport = JSON.parse(graphing.out);
 			const unaffected = Array.isArray(fixtureReport.fixtures) && fixtureReport.fixtures.length === 1 && fixtureReport.fixtures[0].status === "unaffected";
-			if (!Array.isArray(explanationReport.rules) || !Array.isArray(witnessReport.witnesses) || !fixtureReport.equal || !unaffected) {
+			const graphValid = Array.isArray(graphingReport.nodes) && Array.isArray(graphingReport.edges) && graphingReport.nodes.length > 0 && graphingReport.mermaid.startsWith("flowchart LR\n") && graphingReport.dot.startsWith("digraph mapping {\n");
+			if (!Array.isArray(explanationReport.rules) || !Array.isArray(witnessReport.witnesses) || !fixtureReport.equal || !unaffected || !graphValid) {
 				failedExamples++;
 				console.log(`FAIL  ${label}`);
 				console.log("      the review exports disagree with the example");
 				continue;
 			}
-			witnessLine = `, ${witnessReport.witnesses.length} witness(es)`;
+			witnessLine = `, ${witnessReport.witnesses.length} witness(es), ${graphingReport.nodes.length} graph nodes`;
 		}
 		console.log(`ok    ${label}`);
 		console.log(`      ${reply.out}`);

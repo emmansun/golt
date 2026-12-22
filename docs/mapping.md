@@ -28,8 +28,11 @@ rule; the output is unchanged (see [Stock dictionary sharing](#stock-dictionary-
 The [playground](https://emmansun.github.io/golt/) runs the same compiler in
 the browser: switch the rules select to **Mapping table**, open **Compiled
 spec** to read the chainr the table expands to, **Explain** to see every
-business rule with the spec rules it generates, and **Trace** or **Review**
-to see the run, lint findings, witnesses and affected fixtures. In **Review**,
+business rule with the spec rules it generates, **Graph** to draw the
+relations between input paths, rules, lookups, templates and outputs (with
+kind filters, neighbour highlighting and Mermaid or DOT text), and **Trace** or
+**Review** to see the run, lint findings, witnesses and affected fixtures. In
+**Review**,
 **Witness candidates** lists a minimal input for each reachable rule or lookup
 entry the Input pane and fixtures miss: **use as input** loads it into the Input
 pane and reruns, **save as fixture** keeps it in the fixture list, and a target
@@ -987,8 +990,12 @@ DOT labels with backslash escapes. Node order is input paths sorted
 lexicographically, rules in rule order, lookup tables and templates in table
 order, then output paths sorted; edges are sorted by their source node, kind
 and target node. JSON, Mermaid and DOT output are deterministic and carry no
-timestamps. On the command line use `goltmap -table mapping.json -graph json`,
-`-graph mermaid` or `-graph dot`; `-out` writes the result to a file.
+timestamps. In the playground the **Graph** tab draws the same graph as a
+deterministic SVG diagram with kind filters and neighbour highlighting;
+**Mermaid** and **DOT** switch to the exact text renderings above, which the
+copy button copies. On the command line use
+`goltmap -table mapping.json -graph json`, `-graph mermaid` or `-graph dot`;
+`-out` writes the result to a file.
 
 ## Checking a table before you ship it
 

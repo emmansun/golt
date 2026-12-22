@@ -297,5 +297,33 @@ window.GOLT_EXAMPLES = [
     {"sku": "Y"}
   ]
 }`
+	},
+	{
+		group: "mapping",
+		mode: "mapping",
+		name: "Visualise a relation graph",
+		note: "The Graph view draws the same relations the engine exports: input paths and templates on the left, rules in the middle, outputs and lookup tables on the right. Click a node to highlight its neighbours, filter by kind, or switch to Mermaid and DOT to copy the graph as text.",
+		spec: `{
+  "templates": {
+    "rename": {"params": ["src", "dst"], "rules": [{"from": "{src}", "to": "{dst}"}]}
+  },
+  "lookups": {
+    "country": {"entries": {"US": "United States", "FR": "France"}},
+    "countryCode": {"reverseOf": "country"}
+  },
+  "rules": [
+    {"expand": "rename", "with": {"src": "order.id", "dst": "orderId"}},
+    {"from": "country", "to": "region", "lookup": "country", "unknown": "drop"},
+    {"from": "countryName", "to": "countryCode", "lookup": "countryCode", "unknown": "keep"},
+    {"to": "currency", "default": "USD"},
+    {"from": "ccy", "to": "currency"}
+  ]
+}`,
+		input: `{
+  "order": {"id": "A1"},
+  "country": "US",
+  "countryName": "France",
+  "ccy": "EUR"
+}`
 	}
 ];

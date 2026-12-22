@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/emmansun/golt"
 )
@@ -371,21 +372,37 @@ func mermaidLabel(label string) string {
 		case '\n', '\r':
 			builder.WriteString(" ")
 		default:
-			builder.WriteRune(r)
+			if unicode.IsControl(r) {
+				fmt.Fprintf(&builder, `\u%04x`, r)
+			} else {
+				builder.WriteRune(r)
+			}
 		}
 	}
 	return builder.String()
 }
 
-var dotLabelEscaper = strings.NewReplacer(
-	`\`, `\\`,
-	`"`, `\"`,
-	"\n", `\n`,
-	"\r", `\r`,
-)
-
 func dotLabel(label string) string {
-	return dotLabelEscaper.Replace(label)
+	var builder strings.Builder
+	for _, r := range label {
+		switch r {
+		case '\\':
+			builder.WriteString(`\\`)
+		case '"':
+			builder.WriteString(`\"`)
+		case '\n':
+			builder.WriteString(`\n`)
+		case '\r':
+			builder.WriteString(`\r`)
+		default:
+			if unicode.IsControl(r) {
+				fmt.Fprintf(&builder, `\\u%04x`, r)
+			} else {
+				builder.WriteRune(r)
+			}
+		}
+	}
+	return builder.String()
 }
 
 func dotShape(kind string) string {

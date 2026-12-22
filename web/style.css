@@ -12,6 +12,17 @@
 	--error: #b3261e;
 	--ok: #1e7b45;
 	--warn: #a15c00;
+	--graph-input: #2b6cb0;
+	--graph-rule: #4a5568;
+	--graph-output: #1e7b45;
+	--graph-lookup: #805ad5;
+	--graph-template: #b7791f;
+	--graph-reads: #2b6cb0;
+	--graph-writes: #1e7b45;
+	--graph-lookup-edge: #805ad5;
+	--graph-reverse: #805ad5;
+	--graph-expands: #b7791f;
+	--graph-fills: #a15c00;
 	--code: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
@@ -27,6 +38,17 @@
 		--error: #ff9a92;
 		--ok: #7bd6a2;
 		--warn: #e0b060;
+		--graph-input: #7aa7e0;
+		--graph-rule: #a3adb8;
+		--graph-output: #7bd6a2;
+		--graph-lookup: #b794f4;
+		--graph-template: #e0b060;
+		--graph-reads: #7aa7e0;
+		--graph-writes: #7bd6a2;
+		--graph-lookup-edge: #b794f4;
+		--graph-reverse: #b794f4;
+		--graph-expands: #e0b060;
+		--graph-fills: #e0b060;
 	}
 }
 
@@ -41,6 +63,17 @@
 	--error: #ff9a92;
 	--ok: #7bd6a2;
 	--warn: #e0b060;
+	--graph-input: #7aa7e0;
+	--graph-rule: #a3adb8;
+	--graph-output: #7bd6a2;
+	--graph-lookup: #b794f4;
+	--graph-template: #e0b060;
+	--graph-reads: #7aa7e0;
+	--graph-writes: #7bd6a2;
+	--graph-lookup-edge: #b794f4;
+	--graph-reverse: #b794f4;
+	--graph-expands: #e0b060;
+	--graph-fills: #e0b060;
 }
 
 * { box-sizing: border-box; }
@@ -147,6 +180,7 @@ kbd {
 }
 
 .pane {
+	min-width: 0;
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
@@ -266,7 +300,7 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 /* — trace view — */
 
-.trace, .review, .fixtures, .explain { display: flex; flex-direction: column; gap: 10px; }
+.trace, .review, .fixtures, .explain, .graph { display: flex; flex-direction: column; gap: 10px; }
 
 .trace h3, .review h3, .fixtures h3, .explain h3 {
 	margin: 6px 0 0;
@@ -368,7 +402,7 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 .fixture, .lookup, .template { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
 
-.baseline pre, .fixtures pre, .explain pre {
+.baseline pre, .fixtures pre, .explain pre, .graph pre {
 	margin: 4px 0 2px;
 	max-height: 12rem;
 	overflow: auto;
@@ -407,6 +441,97 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 	text-transform: uppercase;
 	color: var(--muted);
 }
+
+/* — graph view — */
+
+.graphBar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+
+.graphGroup { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+
+.graphToggle {
+	border-radius: 999px;
+	padding: 2px 8px;
+	font-size: 11px;
+	color: var(--muted);
+	background: var(--bg);
+}
+
+.graphToggle[aria-pressed="true"] { color: var(--ink); }
+.graphToggle:disabled { opacity: 0.35; }
+.graphToggle.kind-input[aria-pressed="true"] { border-color: var(--graph-input); color: var(--graph-input); }
+.graphToggle.kind-rule[aria-pressed="true"] { border-color: var(--graph-rule); color: var(--graph-rule); }
+.graphToggle.kind-lookup[aria-pressed="true"] { border-color: var(--graph-lookup); color: var(--graph-lookup); }
+.graphToggle.kind-template[aria-pressed="true"] { border-color: var(--graph-template); color: var(--graph-template); }
+.graphToggle.kind-output[aria-pressed="true"] { border-color: var(--graph-output); color: var(--graph-output); }
+
+.graphLegend { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 11px; color: var(--muted); }
+
+.legendItem { display: inline-flex; gap: 5px; align-items: center; }
+
+.legendSwatch { display: inline-block; width: 20px; height: 0; border-top: 2px solid var(--muted); }
+.legendSwatch.edge-reads { border-color: var(--graph-reads); }
+.legendSwatch.edge-writes { border-color: var(--graph-writes); }
+.legendSwatch.edge-lookup { border-color: var(--graph-lookup-edge); }
+.legendSwatch.edge-reverseOf { border-color: var(--graph-reverse); border-top-style: dashed; }
+.legendSwatch.edge-expands { border-color: var(--graph-expands); }
+.legendSwatch.edge-fills { border-color: var(--graph-fills); border-top-style: dashed; }
+
+.graphCanvas {
+	max-width: 100%;
+	overflow: auto;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--bg);
+	padding: 4px;
+}
+
+.graphSvg {
+	display: block;
+	font: 11px/1.25 var(--code);
+	user-select: none;
+}
+
+.graphKindLabel {
+	fill: var(--muted);
+	font: 600 10px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.graphNode { cursor: pointer; outline: none; }
+
+.graphNode rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+.graphNode text { fill: var(--ink); pointer-events: none; }
+.graphNode.kind-input rect { stroke: var(--graph-input); fill: color-mix(in srgb, var(--graph-input) 9%, var(--panel)); }
+.graphNode.kind-rule rect { stroke: var(--graph-rule); fill: color-mix(in srgb, var(--graph-rule) 7%, var(--panel)); }
+.graphNode.kind-lookup rect { stroke: var(--graph-lookup); fill: color-mix(in srgb, var(--graph-lookup) 9%, var(--panel)); }
+.graphNode.kind-template rect { stroke: var(--graph-template); fill: color-mix(in srgb, var(--graph-template) 9%, var(--panel)); }
+.graphNode.kind-output rect { stroke: var(--graph-output); fill: color-mix(in srgb, var(--graph-output) 9%, var(--panel)); }
+
+.graphNode:hover rect, .graphNode:focus-visible rect { stroke-width: 2; }
+.graphNode.neighbour rect { stroke-width: 1.8; }
+.graphNode.dimmed { opacity: 0.22; }
+.graphNode.dimmed rect { fill: var(--panel); }
+
+.graphNode.selected rect {
+	stroke: var(--accent);
+	stroke-width: 2.6;
+	fill: color-mix(in srgb, var(--accent) 18%, var(--panel));
+}
+
+.graphEdge { color: var(--muted); }
+.graphEdge path { fill: none; stroke: currentColor; stroke-width: 1.4; }
+.graphEdge polygon { fill: currentColor; stroke: none; }
+.graphEdge.edge-reads { color: var(--graph-reads); }
+.graphEdge.edge-writes { color: var(--graph-writes); }
+.graphEdge.edge-lookup { color: var(--graph-lookup-edge); }
+.graphEdge.edge-reverseOf { color: var(--graph-reverse); }
+.graphEdge.edge-expands { color: var(--graph-expands); }
+.graphEdge.edge-fills { color: var(--graph-fills); }
+.graphEdge.edge-reverseOf path, .graphEdge.edge-fills path { stroke-dasharray: 5 3; }
+.graphEdge.active path { stroke-width: 2.2; }
+.graphEdge.dimmed { opacity: 0.12; }
+
+.graph { min-width: 0; max-width: 100%; }
+.graph .line { flex-wrap: wrap; align-items: center; }
 
 /* — footer — */
 

@@ -35,6 +35,7 @@
 		tabReview: document.getElementById("tabReview"),
 		tabFixtures: document.getElementById("tabFixtures"),
 		tabExplain: document.getElementById("tabExplain"),
+		tabGraph: document.getElementById("tabGraph"),
 		tabSpec: document.getElementById("tabSpec"),
 		version: document.getElementById("version")
 	};
@@ -49,6 +50,9 @@
 	};
 	const themes = ["auto", "light", "dark"];
 	const modes = ["spec", "mapping"];
+	const graphKindOrder = ["input", "rule", "lookup", "template", "output"];
+	const graphEdgeOrder = ["reads", "writes", "lookup", "reverseOf", "expands", "fills"];
+	const graphFormats = ["diagram", "mermaid", "dot"];
 	const state = {
 		engine: null,
 		raw: "",
@@ -56,6 +60,10 @@
 		report: null,
 		traceRaw: "",
 		explainRaw: "",
+		graphReport: null,
+		graphFormat: "diagram",
+		graphKinds: { input: true, rule: true, lookup: true, template: true, output: true },
+		graphSelected: "",
 		view: "tree",
 		tab: "output",
 		gate: 0,
@@ -64,6 +72,7 @@
 		runs: null,
 		review: emptyReview()
 	};
+	let pendingGraphFocus = "";
 
 	// — engine —
 
@@ -108,6 +117,7 @@
 			witnesses: globalThis.goltWitnesses,
 			affectedFixtures: globalThis.goltAffectedFixtures,
 			explain: globalThis.goltExplain,
+			graph: globalThis.goltGraph,
 			fixtureRun: globalThis.goltFixtureRun,
 			fixtureWitnesses: globalThis.goltFixtureWitnesses,
 			fixtureAffected: globalThis.goltFixtureAffected
@@ -131,7 +141,8 @@
 		els.spec.setAttribute("aria-label", mapping ? "mapping table" : "chainr spec");
 		els.tabSpec.hidden = !mapping;
 		els.tabExplain.hidden = !mapping;
-		if (!mapping && (state.tab === "spec" || state.tab === "explain")) {
+		els.tabGraph.hidden = !mapping;
+		if (!mapping && (state.tab === "spec" || state.tab === "explain" || state.tab === "graph")) {
 			state.tab = "output";
 		}
 		renderTabs();
@@ -279,9 +290,10 @@
 		if (!state.engine) return;
 		const table = mode() === "mapping";
 		const full = state.tab === "review" || state.tab === "fixtures";
-		// The explain view reads the current spec on every render, so a table
-		// edit while it is open needs a render just like review and fixtures.
-		const visible = full || state.tab === "explain";
+		// The explain and graph views read the current table on every render, so a
+		// table edit while either is open needs a render just like review and
+		// fixtures.
+		const visible = full || state.tab === "explain" || state.tab === "graph";
 		if (table) {
 			const reply = parse(state.engine.compileTable(els.spec.value));
 			if (!reply.ok) {
@@ -321,10 +333,11 @@
 		els.tabReview.setAttribute("aria-pressed", String(state.tab === "review"));
 		els.tabFixtures.setAttribute("aria-pressed", String(state.tab === "fixtures"));
 		els.tabExplain.setAttribute("aria-pressed", String(state.tab === "explain"));
+		els.tabGraph.setAttribute("aria-pressed", String(state.tab === "graph"));
 		els.tabSpec.setAttribute("aria-pressed", String(state.tab === "spec"));
 		els.view.hidden = state.tab !== "output";
 		els.view.textContent = state.view === "tree" ? "show raw" : "show tree";
-		els.copy.hidden = state.tab === "review" || state.tab === "fixtures";
+		els.copy.hidden = state.tab === "review" || state.tab === "fixtures" || (state.tab === "graph" && state.graphFormat === "diagram");
 	}
 
 	function render() {
@@ -344,6 +357,10 @@
 		}
 		if (state.tab === "explain") {
 			renderExplain();
+			return;
+		}
+		if (state.tab === "graph") {
+			renderGraph();
 			return;
 		}
 		if (state.tab === "spec") {
@@ -1190,6 +1207,452 @@
 		}
 	}
 
+	// — graph view —
+
+	// The graph view draws the same nodes and edges the engine exports. Layout is
+	// deterministic: input paths and templates sit left, rules in the middle, and
+	// outputs and lookups right, so the same table always produces the same
+	// picture. The Mermaid and DOT formats come from the engine, not from a second
+	// renderer in the page.
+
+	const graphKindLabels = {
+		input: "Input paths",
+		rule: "Rules",
+		lookup: "Lookups",
+		template: "Templates",
+		output: "Output paths"
+	};
+	const graphKindWidths = { input: 180, rule: 260, lookup: 220, template: 190, output: 190 };
+
+	function renderGraph() {
+		const refocus = pendingGraphFocus;
+		pendingGraphFocus = "";
+		const wrap = document.createElement("div");
+		wrap.className = "graph";
+		if (mode() !== "mapping") {
+			state.graphReport = null;
+			els.outputNote.textContent = "The relation graph needs a mapping table.";
+			wrap.append(gapLine("Switch Rules to Mapping table to see its relation graph.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		if (!state.engine || typeof state.engine.graph !== "function") {
+			state.graphReport = null;
+			els.outputNote.textContent = "This engine build has no graph export.";
+			wrap.append(gapLine("No relation graph is available from this engine build.", "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		const reply = engineReport(state.engine.graph(els.spec.value));
+		state.graphReport = reply.ok ? reply.report : null;
+		if (!reply.ok) {
+			state.graphSelected = "";
+			els.outputNote.textContent = "The table does not compile yet, so there is no relation graph.";
+			wrap.append(gapLine(reply.error, "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		const report = reply.report;
+		const nodes = report.nodes || [];
+		const edges = report.edges || [];
+		if (state.graphSelected !== "" && !nodes.some((node) => node.id === state.graphSelected)) {
+			state.graphSelected = "";
+		}
+
+		const visibleKinds = new Set(graphKindOrder.filter((kind) => state.graphKinds[kind] !== false));
+		const visibleNodes = nodes.filter((node) => visibleKinds.has(node.kind));
+		const visibleIds = new Set(visibleNodes.map((node) => node.id));
+		const visibleEdges = edges.filter((edge) => visibleIds.has(edge.from) && visibleIds.has(edge.to));
+		const shownNodes = state.graphFormat === "diagram" ? visibleNodes : nodes;
+		const shownEdges = state.graphFormat === "diagram" ? visibleEdges : edges;
+
+		const bar = document.createElement("div");
+		bar.className = "graphBar";
+		const formats = document.createElement("div");
+		formats.className = "graphGroup";
+		formats.setAttribute("role", "group");
+		formats.setAttribute("aria-label", "Graph format");
+		for (const format of graphFormats) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "tab";
+			button.textContent = format === "diagram" ? "Diagram" : format === "mermaid" ? "Mermaid" : "DOT";
+			button.setAttribute("aria-pressed", String(state.graphFormat === format));
+			button.addEventListener("click", () => {
+				state.graphFormat = format;
+				render();
+			});
+			formats.append(button);
+		}
+		bar.append(formats);
+		bar.append(statRow(
+			chip("stat", shownNodes.length + (shownNodes.length === 1 ? " node" : " nodes")),
+			chip("stat", shownEdges.length + (shownEdges.length === 1 ? " edge" : " edges"))
+		));
+		wrap.append(bar);
+
+		if (state.graphFormat === "mermaid" || state.graphFormat === "dot") {
+			const isMermaid = state.graphFormat === "mermaid";
+			els.outputNote.textContent = isMermaid
+				? "The relation graph as a Mermaid flowchart, copied verbatim from the engine."
+				: "The relation graph as a Graphviz DOT digraph, copied verbatim from the engine.";
+			wrap.append(textBlock(isMermaid ? "mermaid" : "dot", isMermaid ? report.mermaid : report.dot));
+			els.output.append(wrap);
+			return;
+		}
+		els.outputNote.textContent = "Click a node to highlight its neighbours. Filters apply to the diagram; Mermaid and DOT always describe the whole graph.";
+		appendGraphControls(wrap, nodes);
+
+		if (state.graphSelected !== "" && !visibleIds.has(state.graphSelected)) {
+			state.graphSelected = "";
+		}
+		if (visibleNodes.length === 0) {
+			wrap.append(gapLine("No nodes match the current kind filter.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		appendGraphLegend(wrap, visibleEdges);
+		const diagram = buildGraphDiagram(visibleNodes, visibleEdges);
+		wrap.append(diagram);
+		appendGraphSelection(wrap, nodes, visibleEdges);
+		els.output.append(wrap);
+		if (refocus !== "") {
+			for (const nodeEl of diagram.querySelectorAll(".graphNode")) {
+				if (nodeEl.getAttribute("data-node") === refocus) {
+					nodeEl.focus();
+					break;
+				}
+			}
+		}
+	}
+
+	function appendGraphControls(wrap, nodes) {
+		const counts = {};
+		for (const node of nodes) counts[node.kind] = (counts[node.kind] || 0) + 1;
+		const group = document.createElement("div");
+		group.className = "graphGroup";
+		group.setAttribute("role", "group");
+		group.setAttribute("aria-label", "Filter diagram nodes by kind");
+		for (const kind of graphKindOrder) {
+			const count = counts[kind] || 0;
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "toggle graphToggle kind-" + kind;
+			button.textContent = kind + " " + count;
+			button.disabled = count === 0;
+			button.title = "Show or hide " + kind + " nodes in the diagram";
+			button.setAttribute("aria-pressed", String(state.graphKinds[kind] !== false));
+			button.addEventListener("click", () => {
+				state.graphKinds[kind] = !(state.graphKinds[kind] !== false);
+				render();
+			});
+			group.append(button);
+		}
+		if (graphKindOrder.some((kind) => state.graphKinds[kind] === false)) {
+			group.append(linkButton("show all", () => {
+				for (const kind of graphKindOrder) state.graphKinds[kind] = true;
+				render();
+			}));
+		}
+		wrap.append(group);
+	}
+
+	function appendGraphLegend(wrap, edges) {
+		const legend = document.createElement("div");
+		legend.className = "graphLegend";
+		for (const kind of graphEdgeOrder) {
+			if (!edges.some((edge) => edge.kind === kind)) continue;
+			const item = document.createElement("span");
+			item.className = "legendItem";
+			const swatch = document.createElement("span");
+			swatch.className = "legendSwatch edge-" + kind;
+			item.append(swatch, document.createTextNode(kind));
+			legend.append(item);
+		}
+		if (legend.childNodes.length > 0) wrap.append(legend);
+	}
+
+	function svgElement(name, attrs) {
+		const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+		for (const [key, value] of Object.entries(attrs || {})) {
+			element.setAttribute(key, String(value));
+		}
+		return element;
+	}
+
+	function wrapGraphLabel(text, maxChars) {
+		const words = String(text).split(/\s+/).filter((word) => word !== "");
+		const lines = [];
+		let line = "";
+		for (const word of words) {
+			if (word.length > maxChars) {
+				if (line !== "") {
+					lines.push(line);
+					line = "";
+				}
+				for (let start = 0; start < word.length; start += maxChars) {
+					lines.push(word.slice(start, start + maxChars));
+				}
+				continue;
+			}
+			const candidate = line === "" ? word : line + " " + word;
+			if (candidate.length <= maxChars) {
+				line = candidate;
+			} else {
+				if (line !== "") lines.push(line);
+				line = word;
+			}
+		}
+		if (line !== "") lines.push(line);
+		return lines.length > 0 ? lines : [String(text)];
+	}
+
+	function graphEdgeGeometry(from, to) {
+		if (Math.abs(from.x - to.x) > 1) {
+			let x1, y1, x2, y2, c1, c2;
+			if (to.x > from.x) {
+				x1 = from.x + from.w;
+				y1 = from.y + from.h / 2;
+				x2 = to.x;
+				y2 = to.y + to.h / 2;
+				const reach = Math.max(34, (x2 - x1) * 0.55);
+				c1 = [x1 + reach, y1];
+				c2 = [x2 - reach, y2];
+			} else {
+				x1 = from.x;
+				y1 = from.y + from.h / 2;
+				x2 = to.x + to.w;
+				y2 = to.y + to.h / 2;
+				const reach = Math.max(34, (x1 - x2) * 0.55);
+				c1 = [x1 - reach, y1];
+				c2 = [x2 + reach, y2];
+			}
+			return {
+				d: `M ${x1} ${y1} C ${c1[0]} ${c1[1]}, ${c2[0]} ${c2[1]}, ${x2} ${y2}`,
+				arrow: graphArrowPoints(c2[0], c2[1], x2, y2)
+			};
+		}
+		// Same-column edges (fills, reverseOf) leave from the side facing the
+		// nearest gap, so they curve around the nodes instead of crossing them.
+		const left = from.columnIndex === 2;
+		const x1 = left ? from.x : from.x + from.w;
+		const x2 = left ? to.x : to.x + to.w;
+		const y1 = from.y + from.h / 2;
+		const y2 = to.y + to.h / 2;
+		const cx = left ? Math.min(x1, x2) - 34 : Math.max(x1, x2) + 34;
+		return {
+			d: `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`,
+			arrow: graphArrowPoints(cx, y2, x2, y2)
+		};
+	}
+
+	function graphArrowPoints(cx, cy, x, y) {
+		const dx = x - cx;
+		const dy = y - cy;
+		const length = Math.hypot(dx, dy) || 1;
+		const ux = dx / length;
+		const uy = dy / length;
+		const bx = x - ux * 8;
+		const by = y - uy * 8;
+		const px = -uy * 3.5;
+		const py = ux * 3.5;
+		return `${x},${y} ${bx + px},${by + py} ${bx - px},${by - py}`;
+	}
+
+	function buildGraphDiagram(nodes, edges) {
+		const pad = 16;
+		const columnGap = 92;
+		const groupGap = 18;
+		const nodeGap = 12;
+		const labelHeight = 18;
+		const byKind = new Map();
+		for (const node of nodes) {
+			const width = graphKindWidths[node.kind] || 200;
+			const lines = wrapGraphLabel(node.label, Math.floor((width - 20) / 6.2));
+			const height = Math.max(30, lines.length * 14 + 16);
+			const copy = Object.assign({}, node, { w: width, h: height, lines: lines });
+			if (!byKind.has(node.kind)) byKind.set(node.kind, []);
+			byKind.get(node.kind).push(copy);
+		}
+		const columns = [
+			{ kinds: ["input", "template"] },
+			{ kinds: ["rule"] },
+			{ kinds: ["output", "lookup"] }
+		];
+		const positioned = [];
+		const layout = new Map();
+		const kindLabels = [];
+		let cursorX = pad;
+		let maxHeight = pad;
+		columns.forEach((column, columnIndex) => {
+			const groups = column.kinds
+				.map((kind) => ({ kind: kind, nodes: byKind.get(kind) || [] }))
+				.filter((group) => group.nodes.length > 0);
+			if (groups.length === 0) return;
+			let columnWidth = 0;
+			for (const group of groups) {
+				for (const node of group.nodes) columnWidth = Math.max(columnWidth, node.w);
+			}
+			let y = pad;
+			for (const group of groups) {
+				if (y > pad) y += groupGap;
+				kindLabels.push({ text: graphKindLabels[group.kind] + " (" + group.nodes.length + ")", x: cursorX, y: y + 10 });
+				y += labelHeight;
+				for (const node of group.nodes) {
+					node.x = cursorX + (columnWidth - node.w) / 2;
+					node.y = y;
+					node.columnIndex = columnIndex;
+					y += node.h + nodeGap;
+					positioned.push(node);
+					layout.set(node.id, node);
+				}
+				y -= nodeGap;
+			}
+			maxHeight = Math.max(maxHeight, y);
+			cursorX += columnWidth + columnGap;
+		});
+		const totalWidth = Math.max(cursorX - columnGap + pad, 240);
+		const totalHeight = maxHeight + pad;
+		const selected = state.graphSelected;
+		const neighbours = new Set();
+		if (selected !== "") {
+			for (const edge of edges) {
+				if (edge.from === selected) neighbours.add(edge.to);
+				if (edge.to === selected) neighbours.add(edge.from);
+			}
+		}
+
+		const svg = svgElement("svg", {
+			class: "graphSvg",
+			viewBox: `0 0 ${totalWidth} ${totalHeight}`,
+			width: totalWidth,
+			height: totalHeight,
+			role: "group",
+			"aria-label": "Rule relation graph"
+		});
+		svg.addEventListener("click", () => {
+			if (state.graphSelected === "") return;
+			state.graphSelected = "";
+			render();
+		});
+
+		for (const label of kindLabels) {
+			const text = svgElement("text", { class: "graphKindLabel", x: label.x, y: label.y });
+			text.textContent = label.text;
+			svg.append(text);
+		}
+
+		const edgeLayer = svgElement("g", { class: "graphEdges" });
+		for (const edge of edges) {
+			const from = layout.get(edge.from);
+			const to = layout.get(edge.to);
+			if (!from || !to) continue;
+			const geometry = graphEdgeGeometry(from, to);
+			const classes = ["graphEdge", "edge-" + edge.kind];
+			if (selected !== "") {
+				classes.push(edge.from === selected || edge.to === selected ? "active" : "dimmed");
+			}
+			const group = svgElement("g", { class: classes.join(" ") });
+			group.append(svgElement("path", { d: geometry.d }), svgElement("polygon", { points: geometry.arrow }));
+			const title = svgElement("title", {});
+			title.textContent = edge.kind + ": " + from.label + " → " + to.label;
+			group.append(title);
+			edgeLayer.append(group);
+		}
+		svg.append(edgeLayer);
+
+		const nodeLayer = svgElement("g", { class: "graphNodes" });
+		for (const node of positioned) {
+			const classes = ["graphNode", "kind-" + node.kind];
+			if (selected !== "") {
+				if (node.id === selected) classes.push("selected");
+				else if (neighbours.has(node.id)) classes.push("neighbour");
+				else classes.push("dimmed");
+			}
+			const group = svgElement("g", {
+				class: classes.join(" "),
+				"data-node": node.id,
+				tabindex: 0,
+				role: "button",
+				"aria-pressed": String(node.id === selected),
+				"aria-label": node.kind + ": " + node.label
+			});
+			group.append(svgElement("rect", {
+				x: node.x,
+				y: node.y,
+				width: node.w,
+				height: node.h,
+				rx: node.kind === "rule" ? 5 : 11
+			}));
+			const text = svgElement("text", { x: node.x + node.w / 2, "text-anchor": "middle" });
+			const firstBaseline = node.y + (node.h - node.lines.length * 14) / 2 + 11;
+			node.lines.forEach((line, index) => {
+				const tspan = svgElement("tspan", { x: node.x + node.w / 2, y: firstBaseline + index * 14 });
+				tspan.textContent = line;
+				text.append(tspan);
+			});
+			group.append(text);
+			const title = svgElement("title", {});
+			title.textContent = node.kind + ": " + node.label;
+			group.append(title);
+			const toggle = () => {
+				state.graphSelected = state.graphSelected === node.id ? "" : node.id;
+				render();
+			};
+			group.addEventListener("click", (event) => {
+				event.stopPropagation();
+				toggle();
+			});
+			group.addEventListener("keydown", (event) => {
+				if (event.key === "Enter" || event.key === " ") {
+					event.preventDefault();
+					pendingGraphFocus = node.id;
+					toggle();
+				}
+			});
+			nodeLayer.append(group);
+		}
+		svg.append(nodeLayer);
+
+		const canvas = document.createElement("div");
+		canvas.className = "graphCanvas";
+		canvas.append(svg);
+		return canvas;
+	}
+
+	function appendGraphSelection(wrap, nodes, edges) {
+		if (state.graphSelected === "") return;
+		const node = nodes.find((item) => item.id === state.graphSelected);
+		if (!node) return;
+		const labels = new Map(nodes.map((item) => [item.id, item.label]));
+		const incident = edges.filter((edge) => edge.from === node.id || edge.to === node.id);
+		const box = document.createElement("div");
+		box.className = "finding graphSelection";
+		const line = document.createElement("div");
+		line.className = "line";
+		line.append(
+			chip("count", "selected"),
+			chip("kind", node.kind),
+			chip("delta", node.label),
+			linkButton("clear", () => {
+				state.graphSelected = "";
+				render();
+			})
+		);
+		box.append(line);
+		const adjacent = document.createElement("div");
+		adjacent.className = "line";
+		adjacent.append(chip("count", incident.length + (incident.length === 1 ? " edge" : " edges")));
+		const parts = incident.map((edge) => {
+			const outward = edge.from === node.id;
+			const other = labels.get(outward ? edge.to : edge.from) || (outward ? edge.to : edge.from);
+			return edge.kind + (outward ? " → " : " ← ") + other;
+		});
+		adjacent.append(chip("delta", parts.length > 0 ? parts.join("; ") : "no visible edges"));
+		box.append(adjacent);
+		wrap.append(box);
+	}
+
 	function actionButton(text, handler) {
 		const button = document.createElement("button");
 		button.type = "button";
@@ -1602,6 +2065,10 @@
 		if (state.tab === "spec") return state.spec;
 		if (state.tab === "trace") return state.traceRaw;
 		if (state.tab === "explain") return state.explainRaw;
+		if (state.tab === "graph" && state.graphReport) {
+			if (state.graphFormat === "mermaid") return state.graphReport.mermaid || "";
+			if (state.graphFormat === "dot") return state.graphReport.dot || "";
+		}
 		return "";
 	}
 
@@ -1609,6 +2076,7 @@
 		if (state.tab === "spec") return "compiled spec";
 		if (state.tab === "trace") return "trace report";
 		if (state.tab === "explain") return "explain report";
+		if (state.tab === "graph") return state.graphFormat === "dot" ? "DOT graph" : "Mermaid graph";
 		return "output";
 	}
 
@@ -1726,6 +2194,7 @@
 		els.tabReview.addEventListener("click", () => selectTab("review"));
 		els.tabFixtures.addEventListener("click", () => selectTab("fixtures"));
 		els.tabExplain.addEventListener("click", () => selectTab("explain"));
+		els.tabGraph.addEventListener("click", () => selectTab("graph"));
 		els.tabSpec.addEventListener("click", () => selectTab("spec"));
 		els.example.addEventListener("change", () => {
 			if (els.example.value === "") return;
@@ -1755,6 +2224,10 @@
 			if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && state.engine) {
 				event.preventDefault();
 				runNow();
+			}
+			if (event.key === "Escape" && state.tab === "graph" && state.graphSelected !== "") {
+				state.graphSelected = "";
+				render();
 			}
 		});
 

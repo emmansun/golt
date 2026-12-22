@@ -195,6 +195,25 @@ func TestGraphLabelEscaping(t *testing.T) {
 	if got, want := dotLabel("a\\b\"c\nd"), `a\\b\"c\nd`; got != want {
 		t.Errorf("dotLabel is %q, want %q", got, want)
 	}
+	if got, want := mermaidLabel("a\x00b\tc\x7f"), `a\u0000b\u0009c\u007f`; got != want {
+		t.Errorf("mermaidLabel control characters is %q, want %q", got, want)
+	}
+	if got, want := dotLabel("a\x00b\tc\x7f"), `a\\u0000b\\u0009c\\u007f`; got != want {
+		t.Errorf("dotLabel control characters is %q, want %q", got, want)
+	}
+	raw := "{\"rules\":[{\"from\":\"a\\u0000b\",\"to\":\"c\\u007fd\"}]}"
+	graph, err := GraphJSON([]byte(raw))
+	if err != nil {
+		t.Fatalf("GraphJSON failed: %v", err)
+	}
+	for name, text := range map[string]string{"Mermaid": graph.Mermaid(), "DOT": graph.DOT()} {
+		if strings.ContainsAny(text, "\x00\x09\x7f") {
+			t.Errorf("%s text contains a raw control character", name)
+		}
+		if !strings.Contains(text, `\u0000`) || !strings.Contains(text, `\u007f`) {
+			t.Errorf("%s text does not escape control characters visibly: %q", name, text)
+		}
+	}
 }
 
 // TestGraphRefusesTablesCompileRefuses: graph validates and compiles like

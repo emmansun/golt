@@ -4,7 +4,7 @@
 // playground in web/, compiled to WebAssembly so that a spec and a document
 // never leave the page.
 //
-// It exports thirteen globals and nothing else:
+// It exports fourteen globals and nothing else:
 //
 //	goltCompile(spec)                       -> {"ok":true} | {"ok":false,"error":"..."}
 //	goltRun(spec, input)                    -> {"ok":true,"out":...} | {"ok":false,"error":"..."}
@@ -15,6 +15,7 @@
 //	goltWitnesses(table, input)             -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltAffectedFixtures(before, after, input) -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltExplain(table)                      -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltGraph(table)                        -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltFixtureRun(spec, fixtures)          -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltFixtureWitnesses(table, fixtures)   -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltFixtureAffected(before, after, fixtures) -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
@@ -37,7 +38,9 @@
 // the "input" name of the pane. goltFixtureRun answers per fixture,
 // so one malformed input becomes that fixture's error. goltExplain is the
 // static business-rule view of a table, including the spec rules each rule
-// generates and the raw text of every value it carries.
+// generates and the raw text of every value it carries. goltGraph carries the
+// relation graph together with the Mermaid and DOT text renderings, so the
+// page draws the diagram and offers the text forms from the same graph.
 //
 // Every answer is a string, and every argument is a string: the page hands over
 // the raw text it displays and gets raw text back. Parsing in JavaScript first
@@ -456,6 +459,29 @@ func explain(tableJSON string) string {
 	return encodeOut(view)
 }
 
+type graphView struct {
+	Nodes   []mapping.GraphNode `json:"nodes"`
+	Edges   []mapping.GraphEdge `json:"edges"`
+	Mermaid string              `json:"mermaid"`
+	DOT     string              `json:"dot"`
+}
+
+// graph returns the relation graph of a mapping table with the Mermaid and
+// DOT renderings the library already knows how to draw. The diagram in the page
+// and the text formats therefore describe exactly the same nodes and edges.
+func graph(tableJSON string) string {
+	graph, err := mapping.GraphJSON([]byte(tableJSON))
+	if err != nil {
+		return refused(err)
+	}
+	return encodeOut(graphView{
+		Nodes:   graph.Nodes,
+		Edges:   graph.Edges,
+		Mermaid: graph.Mermaid(),
+		DOT:     graph.DOT(),
+	})
+}
+
 // fixtureRun replays each fixture through the compiled chain and answers per
 // fixture, so one malformed fixture never hides the results of the others.
 // The names and the shape of the list are checked once; each input is decoded
@@ -591,6 +617,13 @@ func main() {
 			return encode(reply{Error: "goltExplain needs (table)"})
 		}
 		return explain(args[0].String())
+	})
+
+	register("goltGraph", func(args []js.Value) any {
+		if len(args) != 1 {
+			return encode(reply{Error: "goltGraph needs (table)"})
+		}
+		return graph(args[0].String())
 	})
 
 	register("goltFixtureRun", func(args []js.Value) any {
