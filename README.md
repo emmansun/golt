@@ -58,7 +58,35 @@ cross-rule checks.
 
 ### Install the CLI tools once
 
-Both authoring paths use the same three commands. With Go 1.26 or later:
+Both authoring paths use the same three commands: `goltmap`, `goltlint` and
+`golttrace`. Tagged [releases](https://github.com/emmansun/golt/releases) carry
+prebuilt binaries for Linux, macOS and Windows on `amd64` and `arm64`; `v0.5.0`
+predates them, so the next tag is the first with archives. No Go toolchain is
+needed.
+
+Download `golt_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), check it
+against `SHA256SUMS`, and put the binaries on `PATH`. For example, on Linux
+`amd64`:
+
+```sh
+version=$(curl -fsSL https://api.github.com/repos/emmansun/golt/releases/latest \
+  | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+curl -fsSLO "https://github.com/emmansun/golt/releases/download/${version}/golt_${version}_linux_amd64.tar.gz"
+curl -fsSLO "https://github.com/emmansun/golt/releases/download/${version}/SHA256SUMS"
+grep "golt_${version}_linux_amd64.tar.gz" SHA256SUMS | sha256sum -c -
+mkdir golt && tar -xzf "golt_${version}_linux_amd64.tar.gz" -C golt
+mkdir -p ~/.local/bin
+install -m 0755 golt/goltmap golt/goltlint golt/golttrace ~/.local/bin/
+```
+
+On macOS use `shasum -a 256 -c -` for the checksum step; on Windows extract the
+`.zip` archive with `Expand-Archive`. Each archive holds the three authoring
+commands plus `goltdiff`, the differential corpus runner with its
+`testdata/golden.jsonl` corpus, and `LICENSE`, `NOTICE` and `README.md`.
+Prebuilt binaries answer `-version` with `<command> <tag>`.
+
+With Go 1.26 or later the same commands install from source, and `-version`
+reports the module version:
 
 ```sh
 go install github.com/emmansun/golt/cmd/goltmap@latest

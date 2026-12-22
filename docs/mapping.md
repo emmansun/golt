@@ -756,10 +756,11 @@ error rather than a silent "no fixtures".
 | `-text` | with `-explain`, `-witness` or `-before` and `-after`, write the text summary instead of JSON |
 | `-fail-on-diff` | with `-before` and `-after`, exit 1 when the tables differ, after writing the report |
 | `-out` | write the result to this file instead of stdout |
+| `-version` | print the command version and exit |
 
 | exit | meaning |
 |---|---|
-| 0 | success (`-h` included) |
+| 0 | success (`-h` and `-version` included) |
 | 1 | the table or fragments were rejected, the input or a fixture could not be decoded, the transform failed or `-fail-on-diff` saw a difference |
 | 2 | the arguments are wrong, or a file could not be read or written, including a fixture directory with no `*.json` files |
 

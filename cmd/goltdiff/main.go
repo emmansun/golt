@@ -12,6 +12,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -19,24 +20,37 @@ import (
 	"sort"
 
 	"github.com/emmansun/golt"
+	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/golden"
 	"github.com/emmansun/golt/internal/harness"
 )
 
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run() int {
-	goldenPath := flag.String("golden", "testdata/golden.jsonl", "the corpus to run")
-	outPath := flag.String("out", "", "write the JSON report to this file instead of stdout")
-	verbose := flag.Bool("v", false, "list every record that did not pass")
-	maxDiffs := flag.Int("maxdiffs", 20, "how many differences to record per record")
-	flag.Parse()
+func run(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("goltdiff", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	goldenPath := flags.String("golden", "testdata/golden.jsonl", "the corpus to run")
+	outPath := flags.String("out", "", "write the JSON report to this file instead of stdout")
+	verbose := flags.Bool("v", false, "list every record that did not pass")
+	maxDiffs := flags.Int("maxdiffs", 20, "how many differences to record per record")
+	version := flags.Bool("version", false, "print the version and exit")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if *version {
+		fmt.Fprintf(stdout, "goltdiff %s\n", buildinfo.String())
+		return 0
+	}
 
 	records, err := golden.Load(*goldenPath)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "goltdiff:", err)
+		fmt.Fprintln(stderr, "goltdiff:", err)
 		return 2
 	}
 
@@ -47,11 +61,11 @@ func run() int {
 	report := harness.Run(records, harness.RegistryProducer(golt.StandardRegistry()), harness.Options{MaxDiffs: *maxDiffs})
 	report.Golden = *goldenPath
 
-	if err := writeReport(*outPath, report); err != nil {
-		fmt.Fprintln(os.Stderr, "goltdiff:", err)
+	if err := writeReport(*outPath, report, stdout); err != nil {
+		fmt.Fprintln(stderr, "goltdiff:", err)
 		return 2
 	}
-	summarize(os.Stderr, report, *verbose)
+	summarize(stderr, report, *verbose)
 
 	if report.Totals.Mismatch > 0 {
 		return 1
@@ -59,9 +73,9 @@ func run() int {
 	return 0
 }
 
-func writeReport(path string, report *harness.Report) error {
+func writeReport(path string, report *harness.Report, stdout io.Writer) error {
 	if path == "" {
-		return encode(os.Stdout, report)
+		return encode(stdout, report)
 	}
 	f, err := os.Create(path)
 	if err != nil {

@@ -1,0 +1,216 @@
+name: Release
+
+# Tag pushes publish releases; a manual run only builds the archives and
+# checksums as workflow artifacts, so the packaging can be tried before a tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      # The tag becomes part of every archive file name, so a tag with a path
+      # separator or other odd characters is refused before anything is built.
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME}"
+            if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "release tag $version must look like vMAJOR.MINOR.PATCH" >&2
+              exit 1
+            fi
+          else
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: prepare
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The three authoring commands ship together with the differential runner
+      # and the corpus it measures against. CGO stays off so the archives run
+      # on minimal hosts.
+      - name: Build and package
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          repo="$PWD"
+          version="$VERSION"
+          ldflags="-s -w -X github.com/emmansun/golt/internal/buildinfo.Version=${version}"
+          stage="${repo}/stage/${GOOS}_${GOARCH}"
+          mkdir -p "$stage" "${repo}/dist"
+          suffix=""
+          if [ "$GOOS" = "windows" ]; then
+            suffix=".exe"
+          fi
+          for command in goltmap goltlint golttrace goltdiff; do
+            go build -trimpath -ldflags "$ldflags" -o "${stage}/${command}${suffix}" "./cmd/${command}"
+          done
+          cp LICENSE NOTICE README.md "$stage/"
+          mkdir -p "${stage}/testdata"
+          cp testdata/golden.jsonl "${stage}/testdata/"
+          archive="golt_${version}_${GOOS}_${GOARCH}"
+          if [ "$GOOS" = "windows" ]; then
+            (cd "$stage" && zip -q -r "${repo}/dist/${archive}.zip" .)
+          else
+            (cd "$stage" && tar -czf "${repo}/dist/${archive}.tar.gz" .)
+          fi
+          ls -l "${repo}/dist"
+
+      # Only the host-matched pair can run here; extracting the archive first
+      # checks the packaged layout and that every command reports the stamped
+      # version, not just that the build succeeded.
+      - name: Smoke test the linux/amd64 archive
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p smoke
+          tar -xzf dist/golt_*_linux_amd64.tar.gz -C smoke
+          for command in goltmap goltlint golttrace goltdiff; do
+            output="$(./smoke/${command} -version)"
+            if [ "$output" != "${command} ${VERSION}" ]; then
+              echo "unexpected ${command} -version output: $output" >&2
+              exit 1
+            fi
+          done
+          printf '%s\n' '{"rules": [{"from": "a", "to": "b"}]}' > smoke/table.json
+          printf '%s\n' '{"a": 1}' > smoke/input.json
+          ./smoke/goltmap -table smoke/table.json -input smoke/input.json > smoke/out.json
+          grep -q '"b"' smoke/out.json
+          ./smoke/goltlint -table smoke/table.json > /dev/null
+          ./smoke/golttrace -table smoke/table.json -input smoke/input.json -strict > /dev/null
+          (cd smoke && ./goltdiff > /dev/null)
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  checksums:
+    name: Checksums
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download the archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum golt_*.tar.gz golt_*.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-files
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    needs: checksums
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download the release files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-files
+          path: dist
+
+      # Release notes live in the repository with the tag; a tag without a
+      # notes file still gets a release, with notes generated from commits.
+      # A tag with a pre-release suffix creates a prerelease, so it never
+      # becomes the latest stable release. A rerun after a partial failure
+      # uploads the files again in place rather than failing on the release
+      # that already exists.
+      - name: Create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            notes="docs/release-notes/${tag}.md"
+            prerelease=()
+            if [[ "$tag" == *-* ]]; then
+              prerelease=(--prerelease)
+            fi
+            if [ -f "$notes" ]; then
+              gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --notes-file "$notes" "${prerelease[@]}"
+            else
+              gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --generate-notes "${prerelease[@]}"
+            fi
+          fi

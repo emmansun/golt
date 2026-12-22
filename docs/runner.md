@@ -7,6 +7,10 @@ compares the two documents, and writes the result as JSON.
 The corpus is committed, so this needs no JVM. See
 [tools/goldengen](../tools/goldengen/README.md) for how it is produced.
 
+Release archives ship `goltdiff` with `testdata/golden.jsonl` beside it, so
+`./goltdiff` runs from the extracted directory without a Go toolchain; the
+other commands in the archive do not need the corpus.
+
 ## Usage
 
 ```sh
@@ -14,6 +18,7 @@ go run ./cmd/goltdiff                    # report on stdout, summary on stderr
 go run ./cmd/goltdiff -out report.json   # report to a file
 go run ./cmd/goltdiff -v                 # list every record that did not pass
 go run ./cmd/goltdiff -v -maxdiffs 5     # keep a very different record readable
+go run ./cmd/goltdiff -version           # print the version and exit
 ```
 
 The JSON report goes to stdout, or to `-out`. The human summary always goes to
@@ -21,7 +26,7 @@ stderr, so the report can be piped somewhere without it in the way.
 
 | exit | meaning |
 |---|---|
-| 0 | nothing mismatched |
+| 0 | nothing mismatched (`-h` and `-version` included) |
 | 1 | at least one record mismatched |
 | 2 | the corpus could not be read, or the report could not be written |
 

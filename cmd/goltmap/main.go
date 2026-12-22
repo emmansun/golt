@@ -35,6 +35,7 @@ import (
 	"os"
 
 	"github.com/emmansun/golt"
+	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -58,11 +59,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	text := flags.Bool("text", false, "with -explain, -witness or -before and -after, write a text summary instead of JSON")
 	failOnDiff := flags.Bool("fail-on-diff", false, "with -before and -after, exit 1 when the tables differ")
 	outPath := flags.String("out", "", "write the result to this file instead of stdout")
+	version := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
+	}
+	if *version {
+		fmt.Fprintf(stdout, "goltmap %s\n", buildinfo.String())
+		return 0
 	}
 	diffMode := *beforePath != "" || *afterPath != ""
 	explainMode := *explain

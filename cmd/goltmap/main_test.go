@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/emmansun/golt"
+	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/diff"
 	"github.com/emmansun/golt/mapping"
 )
@@ -1045,5 +1046,21 @@ func TestGraphUsageAndErrors(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "goltmap: mapping:") {
 		t.Errorf("rejected table stderr is %q, want a mapping error", stderr.String())
+	}
+}
+
+// TestVersionFlag: -version prints the command name and build version to
+// stdout and exits 0 without requiring a table or input.
+func TestVersionFlag(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+	}
+	want := "goltmap " + buildinfo.String() + "\n"
+	if stdout.String() != want {
+		t.Errorf("stdout is %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr is %q, want empty", stderr.String())
 	}
 }

@@ -292,6 +292,7 @@ go run ./cmd/golttrace -spec chainr.json -input in.json -strict
 | `-input` | the document to transform (required) |
 | `-out` | write the JSON report to this file instead of stdout |
 | `-strict` | exit 1 when the report has unmatched input or unused rules |
+| `-version` | print the command version and exit |
 
 The JSON report goes to stdout, or to `-out`. A human summary always goes to
 stderr, so the report can be piped somewhere without it in the way:
@@ -319,7 +320,7 @@ A hand written spec prints no `tables` section.
 
 | exit | meaning |
 |---|---|
-| 0 | the run completed (`-h` included); with `-strict`, also no coverage gaps |
+| 0 | the run completed (`-h` and `-version` included); with `-strict`, also no coverage gaps |
 | 1 | the spec or table was rejected, the input could not be decoded, the transform failed, or `-strict` found unmatched input or unused rules |
 | 2 | the arguments are wrong, or a file could not be read or written |
 

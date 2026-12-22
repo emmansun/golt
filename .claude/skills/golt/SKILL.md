@@ -147,7 +147,11 @@ source of truth and follow the protocol in `docs/editing.md`:
 
 The commands below use the installed `goltmap`, `golttrace` and `goltlint`
 commands so this skill works outside a golt checkout. If they are not on PATH,
-install them once with `go install`:
+install them once: download a prebuilt archive
+(`golt_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows, for Linux, macOS and
+Windows on `amd64` and `arm64`) from
+https://github.com/emmansun/golt/releases and put the three binaries on PATH, or
+with Go 1.26 or later run:
 
 ```sh
 go install github.com/emmansun/golt/cmd/goltmap@latest

@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/emmansun/golt"
+	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/lint"
 )
 
@@ -54,11 +55,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.Var(&intentional, "intentional", "a duplicate hash to treat as intentional (repeatable)")
 	outPath := flags.String("out", "", "write the JSON report to this file instead of stdout")
 	minDuplicateBytes := flags.Int("min-duplicate-bytes", 0, "ignore duplicate subtrees smaller than this many canonical bytes")
+	version := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
+	}
+	if *version {
+		fmt.Fprintf(stdout, "goltlint %s\n", buildinfo.String())
+		return 0
 	}
 	if len(specPaths) == 0 && len(tablePaths) == 0 && len(jsonPaths) == 0 {
 		fmt.Fprintln(stderr, "goltlint: give at least one of -spec, -table and -json")

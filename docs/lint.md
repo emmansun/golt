@@ -164,6 +164,7 @@ go run ./cmd/goltlint -json document.json -min-duplicate-bytes 512 -intentional 
 | `-intentional` | a duplicate hash to treat as intentional (repeatable) |
 | `-min-duplicate-bytes` | ignore duplicate subtrees smaller than this many canonical bytes |
 | `-out` | write the JSON report to this file instead of stdout |
+| `-version` | print the command version and exit |
 
 The JSON report goes to stdout unless `-out` is given. A short summary goes to
 stderr:

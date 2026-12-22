@@ -21,6 +21,7 @@ import (
 	"os"
 
 	"github.com/emmansun/golt"
+	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -36,11 +37,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	inputPath := flags.String("input", "", "the document to transform (required)")
 	outPath := flags.String("out", "", "write the JSON report to this file instead of stdout")
 	strict := flags.Bool("strict", false, "exit 1 when the trace has unmatched input or unused rules")
+	version := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
+	}
+	if *version {
+		fmt.Fprintf(stdout, "golttrace %s\n", buildinfo.String())
+		return 0
 	}
 	if (*specPath == "") == (*tablePath == "") {
 		fmt.Fprintln(stderr, "golttrace: give exactly one of -spec and -table")

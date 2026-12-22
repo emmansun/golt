@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/emmansun/golt"
+	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/diff"
 )
 
@@ -270,5 +271,21 @@ func TestExitCodes(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "golttrace: -input is required") {
 		t.Errorf("stderr is %q, want the missing input message", stderr.String())
+	}
+}
+
+// TestVersionFlag: -version answers without a spec or input and prints the
+// command name and build version to stdout.
+func TestVersionFlag(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+	}
+	want := "golttrace " + buildinfo.String() + "\n"
+	if stdout.String() != want {
+		t.Errorf("stdout is %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr is %q, want empty", stderr.String())
 	}
 }
