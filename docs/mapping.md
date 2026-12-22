@@ -27,7 +27,9 @@ rule; the output is unchanged (see [Stock dictionary sharing](#stock-dictionary-
 
 The [playground](https://emmansun.github.io/golt/) runs the same compiler in
 the browser: switch the rules select to **Mapping table**, open **Compiled
-spec** to read the chainr the table expands to, and **Trace** to see the run.
+spec** to read the chainr the table expands to, **Explain** to see every
+business rule with the spec rules it generates, and **Trace** or **Review**
+to see the run, lint findings, witnesses and affected fixtures.
 
 ## The table
 

@@ -2,11 +2,13 @@
 // wasm module, so a broken example fails the deploy instead of greeting a
 // visitor. Mapping-table examples go through goltCompileTable first, then the
 // compiled spec is run and traced like any other, and the review exports
-// (lint, witnesses, affected fixtures) are exercised on the same text. A table
-// of the check's own covers the review paths the examples never reach: a lint
-// finding, witness coverage and all three affected-fixture statuses. It is a
-// build step, not a test of the library: the corpus in testdata/ is what holds
-// the transform behaviour.
+// (lint, witnesses, affected fixtures, explain) are exercised on the same text.
+// A table of the check's own covers the review and fixture paths the examples
+// never reach: a lint finding, witness coverage, all three affected-fixture
+// statuses, batch fixture runs, fixture name checks, the explanation of rules,
+// lookups and templates and the raw text of values beyond JavaScript's safe
+// number range. It is a build step, not a test of the library: the corpus in
+// testdata/ is what holds the transform behaviour.
 //
 // Usage: node tools/checkplayground/check-examples.js web/golt.wasm
 const fs = require("fs");
@@ -106,6 +108,109 @@ globalThis.goltReady = () => markReady();
 	if (!equalReport || !equalReport.equal || equalReport.fixtures[0].status !== "unaffected") {
 		reviewFail("call identical tables equal", equalReply.ok ? `got ${JSON.stringify(equalReport)}` : equalReply.error);
 	}
+
+	const explainedReply = JSON.parse(globalThis.goltExplain(beforeTable));
+	const explanation = explainedReply.ok ? JSON.parse(explainedReply.out) : null;
+	const lookupRule = explanation && explanation.rules[1];
+	const lookupGenerated = lookupRule && lookupRule.generated.some((item) => item.operation === "modify-overwrite-beta" && (item.tables || []).includes("country"));
+	if (!explanation || explanation.rules.length !== 2 || !lookupRule || lookupRule.lookup !== "country" || !lookupGenerated) {
+		reviewFail("explain the business rules and their generated spec rules", explainedReply.ok ? `got ${JSON.stringify(explanation ? explanation.rules : null)}` : explainedReply.error);
+	}
+	const explainedLookup = explanation && explanation.lookups[0];
+	if (!explainedLookup || explainedLookup.name !== "country" || explainedLookup.entries.length !== 2 || explainedLookup.rules.join(",") !== "1") {
+		reviewFail("explain a lookup table and the rules that read it", explainedReply.ok ? `got ${JSON.stringify(explanation ? explanation.lookups : null)}` : explainedReply.error);
+	}
+	const explainedBroken = JSON.parse(globalThis.goltExplain("{"));
+	if (explainedBroken.ok || !explainedBroken.error) {
+		reviewFail("refuse to explain a malformed table", "goltExplain returned a report for a malformed table");
+	}
+	const templateTable = JSON.stringify({
+		templates: { copyRule: { params: ["from", "to"], rules: [{ from: "{from}", to: "{to}" }] } },
+		rules: [
+			{ expand: "copyRule", with: { from: "a", to: "b" } },
+			{ to: "a", default: "x" }
+		]
+	});
+	const explainedTemplateReply = JSON.parse(globalThis.goltExplain(templateTable));
+	const explainedTemplate = explainedTemplateReply.ok ? JSON.parse(explainedTemplateReply.out) : null;
+	const templateCall = explainedTemplate && explainedTemplate.rules[0];
+	const templateDefinition = explainedTemplate && explainedTemplate.templates[0];
+	const defaultRule = explainedTemplate && explainedTemplate.rules[1];
+	if (!explainedTemplate || !templateCall || templateCall.template !== "copyRule" || templateCall.generated.length !== 1 || templateCall.generated[0].rule !== "$.a" || !defaultRule || defaultRule.generated.length !== 0 || !templateDefinition || templateDefinition.usedBy.join(",") !== "0") {
+		reviewFail("explain a template expansion and a rule with no generated spec rule", explainedTemplateReply.ok ? `got ${JSON.stringify(explainedTemplate)}` : explainedTemplateReply.error);
+	}
+
+	const fixtureList = JSON.stringify([
+		{ name: "a", input: '{"country":"US"}' },
+		{ name: "b", input: '{"country":"FR"}' },
+		{ name: "c", input: '{"order":{"id":"A"}}' }
+	]);
+	const batchReply = JSON.parse(globalThis.goltFixtureAffected(beforeTable, afterTable, fixtureList));
+	const batchReport = batchReply.ok ? JSON.parse(batchReply.out) : null;
+	const batchStatuses = batchReport ? batchReport.fixtures.map((fixture) => fixture.name + ":" + fixture.status).join(",") : "";
+	if (!batchReport || batchReport.equal || batchStatuses !== "a:changed,b:candidate,c:unaffected") {
+		reviewFail("classify several affected fixtures in name order", batchReply.ok ? `got ${batchStatuses || JSON.stringify(batchReport)}` : batchReply.error);
+	}
+	const batchEmpty = JSON.parse(globalThis.goltFixtureAffected(beforeTable, afterTable, "[]"));
+	const batchEmptyReport = batchEmpty.ok ? JSON.parse(batchEmpty.out) : null;
+	if (!batchEmptyReport || batchEmptyReport.fixtures.length !== 0) {
+		reviewFail("replay no fixture for an empty fixture list", batchEmpty.ok ? `got ${JSON.stringify(batchEmptyReport)}` : batchEmpty.error);
+	}
+	const oneWitness = JSON.parse(globalThis.goltFixtureWitnesses(witnessTable, JSON.stringify([{ name: "a", input: '{"a":1}' }])));
+	const oneWitnessReport = oneWitness.ok ? JSON.parse(oneWitness.out) : null;
+	if (!oneWitnessReport || oneWitnessReport.witnesses.length !== 1 || oneWitnessReport.witnesses[0].rule !== 1) {
+		reviewFail("offer only the witness a fixture list still misses", oneWitness.ok ? `got ${JSON.stringify(oneWitnessReport)}` : oneWitness.error);
+	}
+	const badWitnessInput = JSON.parse(globalThis.goltFixtureWitnesses(witnessTable, JSON.stringify([{ name: "a", input: "{" }])));
+	if (badWitnessInput.ok || !badWitnessInput.error || !badWitnessInput.error.includes('fixture "a"')) {
+		reviewFail("name the fixture whose input is not JSON", badWitnessInput.ok ? "goltFixtureWitnesses accepted a malformed fixture input" : badWitnessInput.error);
+	}
+	const witnessCompiled = JSON.parse(globalThis.goltCompileTable(witnessTable));
+	const runsReply = JSON.parse(globalThis.goltFixtureRun(witnessCompiled.out, JSON.stringify([
+		{ name: "a", input: '{"a":1,"b":2}' },
+		{ name: "b", input: '{"a":3}' }
+	])));
+	const runsReport = runsReply.ok ? JSON.parse(runsReply.out) : null;
+	const runsMatch = runsReport && runsReport.results.length === 2 && runsReport.results[0].ok && runsReport.results[0].out === '{"x":1,"y":2}' && runsReport.results[1].ok && runsReport.results[1].out === '{"x":3}';
+	if (!runsMatch) {
+		reviewFail("run a fixture list and answer per fixture", runsReply.ok ? `got ${JSON.stringify(runsReport)}` : runsReply.error);
+	}
+	const badRunFixtures = JSON.parse(globalThis.goltFixtureRun(witnessCompiled.out, "not json"));
+	if (badRunFixtures.ok || !badRunFixtures.error) {
+		reviewFail("refuse a fixture list that is not a JSON array", "goltFixtureRun returned results for text that is not a fixture list");
+	}
+	const mixedReply = JSON.parse(globalThis.goltFixtureRun(witnessCompiled.out, JSON.stringify([
+		{ name: "a", input: "{" },
+		{ name: "b", input: '{"a":3}' }
+	])));
+	const mixed = mixedReply.ok ? JSON.parse(mixedReply.out) : null;
+	const mixedMatch = mixed && mixed.results.length === 2 && !mixed.results[0].ok && mixed.results[0].error.includes('fixture "a"') && mixed.results[1].ok && mixed.results[1].out === '{"x":3}';
+	if (!mixedMatch) {
+		reviewFail("report a malformed fixture input without hiding the other results", mixedReply.ok ? `got ${JSON.stringify(mixed)}` : mixedReply.error);
+	}
+	const badNameLists = [
+		['[{"name":"","input":"{}"}]', "an empty fixture name"],
+		['[{"name":"a","input":"{}"},{"name":"a","input":"{}"}]', "a duplicate fixture name"],
+		['[{"name":"input","input":"{}"}]', "the reserved input fixture name"]
+	];
+	for (const [list, label] of badNameLists) {
+		const namedRun = JSON.parse(globalThis.goltFixtureRun(witnessCompiled.out, list));
+		const namedWitness = JSON.parse(globalThis.goltFixtureWitnesses(witnessTable, list));
+		if (namedRun.ok || !namedRun.error || namedWitness.ok || !namedWitness.error) {
+			reviewFail(`refuse ${label}`, namedRun.ok || namedWitness.ok ? "a fixture call accepted a bad fixture name" : `${namedRun.error} / ${namedWitness.error}`);
+		}
+	}
+	const exactTable = '{"templates":{"keepNumber":{"rules":[{"to":"v","default":9007199254740993}]}},"lookups":{"codes":{"entries":{"1":9007199254740993}}},"rules":[{"lookup":"codes","from":"code","to":"label","unknown":"default","default":9007199254740993},{"to":"n","default":9007199254740993},{"to":"m","fn":"concat","args":[{"value":9007199254740993}]},{"expand":"keepNumber"}]}';
+	const exactReply = JSON.parse(globalThis.goltExplain(exactTable));
+	const exact = exactReply.ok ? JSON.parse(exactReply.out) : null;
+	const exactRule = exact && exact.rules[0];
+	const exactArg = exact && exact.rules[2];
+	const exactLookup = exact && exact.lookups[0];
+	const exactTemplate = exact && exact.templates[0];
+	const exactDigits = "9007199254740993";
+	if (!exact || !exactRule || exactRule.defaultText !== exactDigits || !exactArg || !exactArg.argsText || exactArg.argsText[0] !== exactDigits || !exactLookup || exactLookup.entries[0].valueText !== exactDigits || !exactTemplate || !exactTemplate.rulesText.includes(exactDigits)) {
+		reviewFail("keep number literals beyond JavaScript's safe range as raw text", exactReply.ok ? `got ${JSON.stringify(exact)}` : exactReply.error);
+	}
 	for (const example of examples) {
 		const label = `${example.group} / ${example.name}`;
 		let spec = example.spec;
@@ -145,18 +250,20 @@ globalThis.goltReady = () => markReady();
 		}
 		let witnessLine = "";
 		if (example.mode === "mapping") {
+			const explained = JSON.parse(globalThis.goltExplain(example.spec));
 			const witnesses = JSON.parse(globalThis.goltWitnesses(example.spec, example.input));
 			const affected = JSON.parse(globalThis.goltAffectedFixtures(example.spec, example.spec, example.input));
-			if (!witnesses.ok || !affected.ok) {
+			if (!explained.ok || !witnesses.ok || !affected.ok) {
 				failedExamples++;
 				console.log(`FAIL  ${label}`);
-				console.log(`      review: ${witnesses.error || affected.error}`);
+				console.log(`      review: ${explained.error || witnesses.error || affected.error}`);
 				continue;
 			}
+			const explanationReport = JSON.parse(explained.out);
 			const witnessReport = JSON.parse(witnesses.out);
 			const fixtureReport = JSON.parse(affected.out);
 			const unaffected = Array.isArray(fixtureReport.fixtures) && fixtureReport.fixtures.length === 1 && fixtureReport.fixtures[0].status === "unaffected";
-			if (!Array.isArray(witnessReport.witnesses) || !fixtureReport.equal || !unaffected) {
+			if (!Array.isArray(explanationReport.rules) || !Array.isArray(witnessReport.witnesses) || !fixtureReport.equal || !unaffected) {
 				failedExamples++;
 				console.log(`FAIL  ${label}`);
 				console.log("      the review exports disagree with the example");

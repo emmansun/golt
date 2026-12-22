@@ -24,7 +24,10 @@ work with both formats.
 Try it in the browser: **[playground](https://emmansun.github.io/golt/)** — the same library
 compiled to WebAssembly, so the spec and the document never leave the page. Switch the rules
 between a chainr spec and a mapping table, open the Trace tab to see what each step changed
-and which input leaves no rule claimed, or show the spec a table compiles to.
+and which input leaves no rule claimed, Review to lint the rules and list witnesses and
+affected fixtures, Fixtures to keep a local list of inputs and replay them in one run,
+Explain to read every business rule with the spec rules it generates, or show the spec a
+table compiles to.
 
 > **Unofficial.** golt is not affiliated with, endorsed by, or sponsored by Bazaarvoice, Inc.
 > or the Jolt Community project. The names "JOLT" and "Jolt" are used only to state which

@@ -25,6 +25,8 @@
 		tabOutput: document.getElementById("tabOutput"),
 		tabTrace: document.getElementById("tabTrace"),
 		tabReview: document.getElementById("tabReview"),
+		tabFixtures: document.getElementById("tabFixtures"),
+		tabExplain: document.getElementById("tabExplain"),
 		tabSpec: document.getElementById("tabSpec"),
 		version: document.getElementById("version")
 	};
@@ -34,7 +36,8 @@
 		input: "golt.input",
 		mode: "golt.mode",
 		theme: "golt.theme",
-		baseline: "golt.baseline"
+		baseline: "golt.baseline",
+		fixtures: "golt.fixtures"
 	};
 	const themes = ["auto", "light", "dark"];
 	const modes = ["spec", "mapping"];
@@ -47,6 +50,8 @@
 		tab: "output",
 		gate: 0,
 		baseline: "",
+		fixtures: [],
+		runs: null,
 		review: emptyReview()
 	};
 
@@ -91,7 +96,11 @@
 			lintSpec: globalThis.goltLintSpec,
 			lintTable: globalThis.goltLintTable,
 			witnesses: globalThis.goltWitnesses,
-			affectedFixtures: globalThis.goltAffectedFixtures
+			affectedFixtures: globalThis.goltAffectedFixtures,
+			explain: globalThis.goltExplain,
+			fixtureRun: globalThis.goltFixtureRun,
+			fixtureWitnesses: globalThis.goltFixtureWitnesses,
+			fixtureAffected: globalThis.goltFixtureAffected
 		};
 		els.version.textContent = globalThis.goltVersion || "dev";
 		els.run.disabled = false;
@@ -111,7 +120,8 @@
 		els.specHint.textContent = mapping ? "rules: from / to, fn, args, default, drop" : "a chainr: an array of operations";
 		els.spec.setAttribute("aria-label", mapping ? "mapping table" : "chainr spec");
 		els.tabSpec.hidden = !mapping;
-		if (!mapping && state.tab === "spec") {
+		els.tabExplain.hidden = !mapping;
+		if (!mapping && (state.tab === "spec" || state.tab === "explain")) {
 			state.tab = "output";
 		}
 		renderTabs();
@@ -141,7 +151,7 @@
 		if (table) {
 			const compiled = parse(state.engine.compileTable(specText));
 			if (!compiled.ok) {
-				computeReview(true, compiled.error, true);
+				computeReview(true, compiled.error, true, "");
 				render();
 				setNote(els.inputNote, "");
 				setNote(els.specNote, compiled.error, "error");
@@ -151,7 +161,7 @@
 			state.spec = compiled.out;
 			specText = compiled.out;
 		}
-		computeReview(table, "", true);
+		computeReview(table, "", true, specText);
 		const reply = parse(state.engine.run(specText, els.input.value));
 		if (!reply.ok) {
 			state.view = "tree";
@@ -198,17 +208,53 @@
 		return reply;
 	}
 
-	function computeReview(table, tableError, full) {
+	// The input pane counts as a fixture named "input" while it holds JSON, so
+	// the review tabs see it the same way the rest of the page sees it. Saved
+	// fixtures are added beside it; the batch run replays the saved list only.
+	const inputFixture = "input";
+
+	function fixturePayload(includeInput) {
+		const list = [];
+		if (includeInput && els.input.value.trim() !== "") {
+			list.push({ name: inputFixture, input: els.input.value });
+		}
+		for (const fixture of state.fixtures) {
+			list.push({ name: fixture.name, input: fixture.input });
+		}
+		return JSON.stringify(list);
+	}
+
+	// The single-input exports stay as a fallback for a tab that still holds an
+	// older wasm build; the fixture list needs the newer exports.
+	function witnessReport() {
+		if (typeof state.engine.fixtureWitnesses === "function") {
+			return engineReport(state.engine.fixtureWitnesses(els.spec.value, fixturePayload(true)));
+		}
+		return engineReport(state.engine.witnesses(els.spec.value, els.input.value));
+	}
+
+	function affectedReport(before) {
+		if (typeof state.engine.fixtureAffected === "function") {
+			return engineReport(state.engine.fixtureAffected(before, els.spec.value, fixturePayload(true)));
+		}
+		return engineReport(state.engine.affectedFixtures(before, els.spec.value, els.input.value));
+	}
+
+	function computeReview(table, tableError, full, specText) {
 		const review = emptyReview();
 		state.review = review;
+		state.runs = null;
 		if (!state.engine || typeof state.engine.lintTable !== "function") return;
 		review.lint = engineReport(table ? state.engine.lintTable(els.spec.value) : state.engine.lintSpec(els.spec.value));
-		if (!table || !full) return;
+		if (!full) return;
 		review.tableError = tableError;
-		if (tableError !== "") return;
-		review.witnesses = engineReport(state.engine.witnesses(els.spec.value, els.input.value));
+		if (tableError === "" && typeof state.engine.fixtureRun === "function") {
+			state.runs = engineReport(state.engine.fixtureRun(specText, fixturePayload(false)));
+		}
+		if (!table || tableError !== "") return;
+		review.witnesses = witnessReport();
 		if (state.baseline !== "") {
-			review.affected = engineReport(state.engine.affectedFixtures(state.baseline, els.spec.value, els.input.value));
+			review.affected = affectedReport(state.baseline);
 		}
 	}
 
@@ -220,13 +266,16 @@
 	function validate() {
 		if (!state.engine) return;
 		const table = mode() === "mapping";
-		const full = state.tab === "review";
+		const full = state.tab === "review" || state.tab === "fixtures";
+		// The explain view reads the current spec on every render, so a table
+		// edit while it is open needs a render just like review and fixtures.
+		const visible = full || state.tab === "explain";
 		if (table) {
 			const reply = parse(state.engine.compileTable(els.spec.value));
 			if (!reply.ok) {
-				computeReview(true, reply.error, full);
+				computeReview(true, reply.error, full, "");
 				setNote(els.specNote, reply.error, "error");
-				if (full) render();
+				if (visible) render();
 				return;
 			}
 			let count = "";
@@ -237,19 +286,19 @@
 				// The compiler only ever answers with a JSON array; showing the
 				// note without a count beats hiding a successful compile.
 			}
-			computeReview(true, "", full);
+			computeReview(true, "", full, reply.out);
 			setNote(els.specNote, "Table compiles" + count + ".", "ok");
-			if (full) render();
+			if (visible) render();
 			return;
 		}
 		const reply = parse(state.engine.compile(els.spec.value));
-		computeReview(false, "", full);
+		computeReview(false, "", full, els.spec.value);
 		if (reply.ok) {
 			setNote(els.specNote, "Spec loads.", "ok");
 		} else {
 			setNote(els.specNote, reply.error, "error");
 		}
-		if (full) render();
+		if (visible) render();
 	}
 
 	// — rendering —
@@ -258,6 +307,8 @@
 		els.tabOutput.setAttribute("aria-pressed", String(state.tab === "output"));
 		els.tabTrace.setAttribute("aria-pressed", String(state.tab === "trace"));
 		els.tabReview.setAttribute("aria-pressed", String(state.tab === "review"));
+		els.tabFixtures.setAttribute("aria-pressed", String(state.tab === "fixtures"));
+		els.tabExplain.setAttribute("aria-pressed", String(state.tab === "explain"));
 		els.tabSpec.setAttribute("aria-pressed", String(state.tab === "spec"));
 		els.view.hidden = state.tab !== "output";
 		els.view.textContent = state.view === "tree" ? "show raw" : "show tree";
@@ -272,6 +323,14 @@
 		}
 		if (state.tab === "review") {
 			renderReview();
+			return;
+		}
+		if (state.tab === "fixtures") {
+			renderFixtures();
+			return;
+		}
+		if (state.tab === "explain") {
+			renderExplain();
 			return;
 		}
 		if (state.tab === "spec") {
@@ -572,16 +631,16 @@
 		}
 		const witnesses = reply.report.witnesses || [];
 		const gaps = reply.report.gaps || [];
-		const hasFixture = els.input.value.trim() !== "";
+		const hasFixture = els.input.value.trim() !== "" || state.fixtures.length > 0;
 		wrap.append(statRow(
 			chip(witnesses.length > 0 ? "stat warn" : "stat", witnesses.length + (witnesses.length === 1 ? " witness" : " witnesses")),
 			chip(gaps.length > 0 ? "stat warn" : "stat", gaps.length + " without witness")
 		));
 		if (!hasFixture) {
-			wrap.append(gapLine("The Input pane is empty, so every reachable rule and lookup entry is a candidate.", ""));
+			wrap.append(gapLine("The Input pane and the fixture list are empty, so every reachable rule and lookup entry is a candidate.", ""));
 		}
 		if (witnesses.length === 0 && gaps.length === 0) {
-			wrap.append(gapLine(hasFixture ? "No coverage gaps — the input covers every reachable rule and lookup entry." : "No coverage gaps.", "ok"));
+			wrap.append(gapLine(hasFixture ? "No coverage gaps — the input and fixtures cover every reachable rule and lookup entry." : "No coverage gaps.", "ok"));
 			return;
 		}
 		for (const witness of witnesses) {
@@ -593,7 +652,7 @@
 			use.className = "link";
 			use.textContent = "use as input";
 			use.addEventListener("click", () => useWitness(witness.input));
-			line.append(use);
+			line.append(use, linkButton("save as fixture", () => saveWitnessAsFixture(witness.input)));
 			wrap.append(line);
 		}
 		if (gaps.length > 0) {
@@ -679,7 +738,7 @@
 			chip(candidates > 0 ? "stat warn" : "stat", candidates + " candidate" + (candidates === 1 ? "" : "s"))
 		));
 		if (fixtures.length === 0) {
-			wrap.append(gapLine("Enter an Input document to replay it against both tables.", ""));
+			wrap.append(gapLine("Enter an Input document or save a fixture to replay it against both tables.", ""));
 			return;
 		}
 		for (const fixture of fixtures) {
@@ -690,6 +749,423 @@
 			const untouched = fixture.status === "changed" ? "output differs; no traced rule or lookup entry reported" : "no changed rule or lookup entry touched";
 			line.append(chip("delta", reasons.length > 0 ? reasons.join(", ") : untouched));
 			wrap.append(line);
+		}
+	}
+
+	// — fixture workbench —
+
+	function restoreFixtures(text) {
+		if (text === null) return;
+		let parsed;
+		try {
+			parsed = JSON.parse(text);
+		} catch (err) {
+			return;
+		}
+		if (!Array.isArray(parsed)) return;
+		const names = new Set();
+		for (const item of parsed) {
+			if (!item || typeof item.name !== "string" || typeof item.input !== "string") continue;
+			if (item.name.trim() === "" || item.name === inputFixture || names.has(item.name)) continue;
+			try {
+				JSON.parse(item.input);
+			} catch (err) {
+				continue;
+			}
+			names.add(item.name);
+			state.fixtures.push({ name: item.name, input: item.input });
+		}
+	}
+
+	function writeFixtures() {
+		try {
+			localStorage.setItem(keys.fixtures, JSON.stringify(state.fixtures));
+		} catch (err) {
+			// Private mode refuses the write; the list still holds for this tab.
+		}
+	}
+
+	function nextFixtureName() {
+		const names = new Set(state.fixtures.map((fixture) => fixture.name));
+		for (let index = state.fixtures.length + 1; ; index++) {
+			const name = "fixture " + index;
+			if (!names.has(name)) return name;
+		}
+	}
+
+	// Saving validates the text as JSON but stores it exactly as typed, so a
+	// fixture keeps its number literals and member order.
+	function addFixture(inputText, source) {
+		if (inputText.trim() === "") {
+			setStatus("There is nothing to save as a fixture.", "error");
+			return;
+		}
+		try {
+			JSON.parse(inputText);
+		} catch (err) {
+			setStatus("That input is not valid JSON, so it was not saved as a fixture.", "error");
+			return;
+		}
+		const name = nextFixtureName();
+		state.fixtures.push({ name: name, input: inputText });
+		writeFixtures();
+		if (state.engine) runNow();
+		setStatus("Saved " + source + " as fixture \"" + name + "\".", "ok");
+	}
+
+	function saveInputAsFixture() {
+		addFixture(els.input.value, "the Input pane");
+	}
+
+	function saveWitnessAsFixture(input) {
+		addFixture(JSON.stringify(input, null, 2), "the witness input");
+	}
+
+	function loadFixture(fixture) {
+		els.input.value = fixture.input;
+		save();
+		runNow();
+		setStatus("Loaded fixture \"" + fixture.name + "\" into the Input pane and run again.", "ok");
+	}
+
+	function deleteFixture(fixture) {
+		state.fixtures = state.fixtures.filter((item) => item.name !== fixture.name);
+		writeFixtures();
+		if (state.engine) {
+			runNow();
+		} else {
+			render();
+		}
+		setStatus("Deleted fixture \"" + fixture.name + "\".", "ok");
+	}
+
+	function runFixturesNow() {
+		if (!state.engine) return;
+		runNow();
+		const runs = state.runs;
+		if (!runs || !runs.ok) return;
+		const results = runs.report.results || [];
+		const failed = results.filter((result) => !result.ok).length;
+		setStatus(
+			"Ran " + results.length + " fixture" + (results.length === 1 ? "" : "s") + ": " + (results.length - failed) + " ok, " + failed + " failed.",
+			failed > 0 ? "error" : "ok"
+		);
+	}
+
+	function affectedByName() {
+		const map = new Map();
+		const reply = state.review.affected;
+		if (!reply || !reply.ok) return map;
+		for (const fixture of reply.report.fixtures || []) {
+			map.set(fixture.name, fixture);
+		}
+		return map;
+	}
+
+	function textBlock(label, text, tone) {
+		const box = document.createElement("div");
+		box.append(subheading(label));
+		const pre = document.createElement("pre");
+		pre.textContent = text;
+		if (tone) pre.dataset.tone = tone;
+		box.append(pre);
+		return box;
+	}
+
+	function linkButton(text, handler) {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "link";
+		button.textContent = text;
+		button.addEventListener("click", handler);
+		return button;
+	}
+
+	function renderFixtures() {
+		els.outputNote.textContent = "Fixtures are saved in this tab's local storage and replayed by the same engine; nothing leaves the page.";
+		const wrap = document.createElement("div");
+		wrap.className = "fixtures";
+		const actions = document.createElement("div");
+		actions.className = "line actions";
+		const save = actionButton("Save input as fixture", saveInputAsFixture);
+		save.disabled = els.input.value.trim() === "";
+		const rerun = actionButton("Run fixtures", runFixturesNow);
+		rerun.disabled = state.fixtures.length === 0;
+		actions.append(save, rerun);
+		wrap.append(actions);
+
+		wrap.append(heading("Fixtures"));
+		if (state.fixtures.length === 0) {
+			wrap.append(gapLine("No saved fixtures yet. Save the Input document or a witness candidate to keep it in the list.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		if (state.review.tableError !== "") {
+			wrap.append(gapLine("The table does not compile yet, so the fixtures cannot be run against it.", "warn"));
+		}
+		const runs = state.runs;
+		const results = runs && runs.ok ? runs.report.results || [] : [];
+		const byName = new Map(results.map((result) => [result.name, result]));
+		const affected = affectedByName();
+		const stats = [chip("stat", state.fixtures.length + (state.fixtures.length === 1 ? " fixture" : " fixtures"))];
+		if (!runs) {
+			stats.push(chip("stat", "not run"));
+		} else if (!runs.ok) {
+			stats.push(chip("stat error", "run refused"));
+		} else {
+			const passed = results.filter((result) => result.ok).length;
+			const failed = results.length - passed;
+			stats.push(chip(passed > 0 ? "stat ok" : "stat", passed + " ok"));
+			if (failed > 0) {
+				stats.push(chip("stat error", failed + " failed"));
+			}
+		}
+		wrap.append(statRow(...stats));
+		if (runs && !runs.ok) {
+			wrap.append(gapLine(runs.error, "warn"));
+		}
+		for (const fixture of state.fixtures) {
+			const result = byName.get(fixture.name);
+			const impact = affected.get(fixture.name);
+			const block = document.createElement("div");
+			block.className = "finding";
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(chip("path", fixture.name));
+			if (result) {
+				line.append(chip(result.ok ? "stat ok" : "stat error", result.ok ? "ok" : "error"));
+			} else if (runs && !runs.ok) {
+				line.append(chip("stat error", "not run"));
+			}
+			if (impact) {
+				line.append(chip("kind status-" + impact.status, impact.status));
+			}
+			line.append(
+				chip("count", fixture.input.length + " characters"),
+				linkButton("load", () => loadFixture(fixture)),
+				linkButton("delete", () => deleteFixture(fixture))
+			);
+			block.append(line);
+			if (impact && (impact.matches || []).length > 0) {
+				const detail = document.createElement("div");
+				detail.className = "line";
+				detail.append(chip("delta", impact.matches.map(matchText).join(", ")));
+				block.append(detail);
+			}
+			const details = document.createElement("details");
+			details.className = "fixture";
+			const summary = document.createElement("summary");
+			summary.append(chip("count", "input and output"));
+			details.append(summary);
+			details.append(textBlock("input", fixture.input));
+			if (result && result.ok) {
+				details.append(textBlock("output", result.out));
+			} else if (result) {
+				details.append(textBlock("error", result.error || "the fixture was refused", "warn"));
+			}
+			block.append(details);
+			wrap.append(block);
+		}
+		els.output.append(wrap);
+	}
+
+	// — explain view —
+
+	function renderExplain() {
+		els.outputNote.textContent = "The table explained: every business rule with the spec rules it generates, the lookups it reads and the templates it expands. Rule numbers match trace origins and review.";
+		const wrap = document.createElement("div");
+		wrap.className = "explain";
+		if (!state.engine || typeof state.engine.explain !== "function") {
+			const pre = document.createElement("pre");
+			pre.textContent = "No explanation yet.";
+			wrap.append(pre);
+			els.output.append(wrap);
+			return;
+		}
+		const reply = engineReport(state.engine.explain(els.spec.value));
+		if (!reply.ok) {
+			wrap.append(gapLine(reply.error, "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		const explanation = reply.report;
+		const metadata = explanation.metadata;
+		if (metadata) {
+			if (metadata.title) wrap.append(explainedLine("title", metadata.title));
+			if (metadata.description) wrap.append(explainedLine("description", metadata.description));
+			if (metadata.intent) wrap.append(explainedLine("intent", metadata.intent));
+		}
+		const options = explanation.options || {};
+		const chain = explanation.chain || {};
+		const steps = chain.steps || [];
+		wrap.append(statRow(
+			chip("stat", "mode " + options.mode),
+			chip("stat", options.dedupe ? "dedupe on" : "dedupe off"),
+			chip("stat", steps.length + (steps.length === 1 ? " step" : " steps")),
+			chip("count", "spec hash " + (chain.hash || ""))
+		));
+		if (steps.length > 0) {
+			wrap.append(explainedLine("chain", steps.join(" → ")));
+		}
+		appendExplainedRules(wrap, explanation.rules || []);
+		appendExplainedLookups(wrap, explanation.lookups || []);
+		appendExplainedTemplates(wrap, explanation.templates || []);
+		els.output.append(wrap);
+	}
+
+	function explainedLine(label, text) {
+		const line = document.createElement("div");
+		line.className = "line";
+		line.append(chip("count", label), chip("delta", text));
+		return line;
+	}
+
+	// The explain report carries the raw JSON text of every value beside its
+	// typed form, so a number literal beyond JavaScript's safe range is shown
+	// as written instead of rounded by JSON.parse.
+	function explainText(value, text) {
+		return typeof text === "string" && text !== "" ? text : compact(value);
+	}
+
+	function explainArgument(argument, text) {
+		if (typeof text === "string") return text;
+		if (argument.from !== undefined) return argument.from;
+		if (argument.null) return "null";
+		return compact(argument.value);
+	}
+
+	function explainRuleText(rule) {
+		if (rule.kind === "copy") return rule.from + " → " + rule.to;
+		if (rule.kind === "lookup") {
+			let text = rule.from + " → " + rule.to + ' via "' + rule.lookup + '"';
+			if (rule.unknown) {
+				text += " (unknown " + rule.unknown;
+				if (rule.unknown === "default" && rule.default !== undefined) {
+					text += " " + explainText(rule.default, rule.defaultText);
+				}
+				text += ")";
+			}
+			return text;
+		}
+		if (rule.kind === "function") {
+			const args = (rule.args || []).map((argument, index) => explainArgument(argument, (rule.argsText || [])[index]));
+			const call = args.length > 0 ? rule.fn + "(" + args.join(", ") + ")" : rule.fn + "(" + rule.from + ")";
+			return call + " → " + rule.to;
+		}
+		if (rule.kind === "default") return rule.to + " default " + explainText(rule.default, rule.defaultText);
+		if (rule.kind === "drop") return "drop " + rule.from;
+		return compact(rule);
+	}
+
+	function appendExplainedRules(wrap, rules) {
+		wrap.append(heading("Business rules (" + rules.length + ")"));
+		if (rules.length === 0) {
+			wrap.append(gapLine("The table has no rules.", ""));
+			return;
+		}
+		for (const rule of rules) {
+			const block = document.createElement("div");
+			block.className = "finding";
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(chip("path", "rule " + rule.index), chip("kind", rule.kind), chip("delta", explainRuleText(rule)));
+			if (rule.template) {
+				const args = Object.keys(rule.with || {})
+					.sort()
+					.map((key) => key + "=" + rule.with[key])
+					.join(", ");
+				line.append(chip("count", 'template "' + rule.template + '"' + (args ? " (" + args + ")" : "")));
+			}
+			if (rule.fillsRule !== undefined && rule.fillsRule !== null) {
+				line.append(chip("count", "fills rule " + rule.fillsRule));
+			}
+			if ((rule.defaults || []).length > 0) {
+				line.append(chip("count", "filled by default rule " + rule.defaults.join(", ")));
+			}
+			block.append(line);
+			const generated = rule.generated || [];
+			if (generated.length === 0) {
+				const empty = document.createElement("div");
+				empty.className = "line";
+				empty.append(chip("count", "no generated spec rule"));
+				block.append(empty);
+			}
+			for (const item of generated) {
+				const row = document.createElement("div");
+				row.className = "line";
+				row.append(
+					chip("count", "step " + item.step),
+					chip("operation", item.operation),
+					chip("path", item.rule),
+					chip("kind", item.kind)
+				);
+				if ((item.tables || []).length > 0) {
+					row.append(chip("count", "tables " + item.tables.join(", ")));
+				}
+				if ((item.entries || []).length > 0) {
+					const entries = item.entries;
+					const shown = entries.length > 6 ? entries.slice(0, 6).join(", ") + ", +" + (entries.length - 6) + " more" : entries.join(", ");
+					row.append(chip("count", "entries " + shown));
+				}
+				if (item.count > 1) {
+					row.append(chip("count", "×" + item.count));
+				}
+				block.append(row);
+			}
+			wrap.append(block);
+		}
+	}
+
+	function appendExplainedLookups(wrap, lookups) {
+		if (lookups.length === 0) return;
+		wrap.append(heading("Lookup tables (" + lookups.length + ")"));
+		for (const lookup of lookups) {
+			const block = document.createElement("div");
+			block.className = "finding";
+			const rules = lookup.rules || [];
+			const used = rules.length > 0 ? "used by rule" + (rules.length === 1 ? " " : "s ") + rules.join(", ") : "used by no rule";
+			block.append(explainedLine('lookup "' + lookup.name + '"', used));
+			if (lookup.reverseOf) block.append(explainedLine("reverse of", lookup.reverseOf));
+			if ((lookup.normalize || []).length > 0) block.append(explainedLine("normalize", lookup.normalize.join(", ")));
+			const entries = lookup.entries || [];
+			const details = document.createElement("details");
+			details.className = "lookup";
+			details.open = entries.length <= 8;
+			const summary = document.createElement("summary");
+			summary.append(chip("count", entries.length + (entries.length === 1 ? " entry" : " entries")));
+			details.append(summary);
+			for (const entry of entries) {
+				const row = document.createElement("div");
+				row.className = "line";
+				row.append(chip("count", entry.key), chip("delta", explainText(entry.value, entry.valueText)));
+				details.append(row);
+			}
+			block.append(details);
+			wrap.append(block);
+		}
+	}
+
+	function appendExplainedTemplates(wrap, templates) {
+		if (templates.length === 0) return;
+		wrap.append(heading("Templates (" + templates.length + ")"));
+		for (const template of templates) {
+			const block = document.createElement("div");
+			block.className = "finding";
+			const params = template.params || [];
+			const usedBy = template.usedBy || [];
+			const parts = [
+				params.length > 0 ? "params [" + params.join(", ") + "]" : "no params",
+				usedBy.length > 0 ? "expanded into rule" + (usedBy.length === 1 ? " " : "s ") + usedBy.join(", ") : "unused"
+			];
+			block.append(explainedLine('template "' + template.name + '"', parts.join("; ")));
+			const details = document.createElement("details");
+			details.className = "template";
+			const summary = document.createElement("summary");
+			summary.append(chip("count", "definition"));
+			details.append(summary);
+			details.append(textBlock("rules", typeof template.rulesText === "string" ? template.rulesText : JSON.stringify(template.rules || [], null, 2)));
+			block.append(details);
+			wrap.append(block);
 		}
 	}
 
@@ -966,7 +1442,7 @@
 		state.baseline = "";
 		writeBaseline("");
 		state.review.affected = null;
-		if (state.tab === "review") render();
+		if (state.tab === "review" || state.tab === "fixtures") render();
 		setStatus("Baseline cleared.", "ok");
 	}
 
@@ -980,6 +1456,7 @@
 			if (themes.includes(theme)) document.documentElement.dataset.theme = theme;
 			const baseline = localStorage.getItem(keys.baseline);
 			if (baseline !== null) state.baseline = baseline;
+			restoreFixtures(localStorage.getItem(keys.fixtures));
 		} catch (err) {
 			// Nothing stored yet, or storage is unavailable.
 		}
@@ -1008,7 +1485,7 @@
 
 	function selectTab(tab) {
 		state.tab = tab;
-		if (tab === "review" && state.engine) {
+		if ((tab === "review" || tab === "fixtures") && state.engine) {
 			runNow();
 			return;
 		}
@@ -1030,6 +1507,8 @@
 		els.tabOutput.addEventListener("click", () => selectTab("output"));
 		els.tabTrace.addEventListener("click", () => selectTab("trace"));
 		els.tabReview.addEventListener("click", () => selectTab("review"));
+		els.tabFixtures.addEventListener("click", () => selectTab("fixtures"));
+		els.tabExplain.addEventListener("click", () => selectTab("explain"));
 		els.tabSpec.addEventListener("click", () => selectTab("spec"));
 		els.example.addEventListener("change", () => {
 			if (els.example.value === "") return;
@@ -1059,9 +1538,10 @@
 		});
 		els.input.addEventListener("input", () => {
 			save();
-			// The Review tab replays the input pane, so editing the input must
-			// refresh witnesses and affected fixtures like editing the spec does.
-			if (state.tab === "review") validateSoon();
+			// The Review and Fixtures tabs replay the input pane, so editing the
+			// input must refresh witnesses, affected fixtures and run status like
+			// editing the spec does.
+			if (state.tab === "review" || state.tab === "fixtures") validateSoon();
 		});
 	}
 

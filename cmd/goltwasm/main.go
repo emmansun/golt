@@ -4,7 +4,7 @@
 // playground in web/, compiled to WebAssembly so that a spec and a document
 // never leave the page.
 //
-// It exports nine globals and nothing else:
+// It exports thirteen globals and nothing else:
 //
 //	goltCompile(spec)                       -> {"ok":true} | {"ok":false,"error":"..."}
 //	goltRun(spec, input)                    -> {"ok":true,"out":...} | {"ok":false,"error":"..."}
@@ -14,6 +14,10 @@
 //	goltLintTable(table)                    -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltWitnesses(table, input)             -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltAffectedFixtures(before, after, input) -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltExplain(table)                      -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltFixtureRun(spec, fixtures)          -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltFixtureWitnesses(table, fixtures)   -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltFixtureAffected(before, after, fixtures) -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltVersion                             -> the build the page is running
 //
 // A mapping table goes through goltCompileTable first: the page hands the
@@ -25,6 +29,15 @@
 // "input". Empty input means no fixtures, so every reachable target is a
 // witness candidate.
 //
+// The fixture calls take the page's fixture list instead: a JSON array of
+// {"name":..., "input":...} where input is the raw JSON text the editor shows.
+// Keeping the input as text means decoding a fixture never rewrites number
+// literals or member order. Fixture names must be non-empty, unique and not
+// the reserved "input" name of the pane. goltFixtureRun answers per fixture,
+// so one malformed input becomes that fixture's error. goltExplain is the
+// static business-rule view of a table, including the spec rules each rule
+// generates and the raw text of every value it carries.
+//
 // Every answer is a string, and every argument is a string: the page hands over
 // the raw text it displays and gets raw text back. Parsing in JavaScript first
 // would discard member order and the literal a number was written with, which
@@ -32,6 +45,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -225,6 +239,298 @@ func affectedFixtures(beforeJSON, afterJSON, inputJSON string) string {
 	return encodeOut(report)
 }
 
+// fixtureInput is one fixture handed over by the page: the name the list
+// shows and the raw JSON text the editor holds for it.
+type fixtureInput struct {
+	Name  string `json:"name"`
+	Input string `json:"input"`
+}
+
+// fixtureResult is the result of replaying one fixture through a chain. Out is
+// the encoded output text on success; Error says why the fixture was refused.
+type fixtureResult struct {
+	Name  string `json:"name"`
+	OK    bool   `json:"ok"`
+	Out   string `json:"out,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+type fixtureRunReport struct {
+	Results []fixtureResult `json:"results"`
+}
+
+// fixtureNameReserved is the name the page gives the Input pane when it hands
+// the pane over as a fixture. A saved fixture may not use it, so merging the
+// two lists can never produce a duplicate name.
+const fixtureNameReserved = "input"
+
+// fixtureItemsFromJSON reads the fixture list and checks the names once, so
+// every fixture call accepts the same names: non-empty, unique and not the
+// reserved input pane name.
+func fixtureItemsFromJSON(fixturesJSON string) ([]fixtureInput, error) {
+	if strings.TrimSpace(fixturesJSON) == "" {
+		return nil, nil
+	}
+	var items []fixtureInput
+	if err := json.Unmarshal([]byte(fixturesJSON), &items); err != nil {
+		return nil, fmt.Errorf("fixtures are not a JSON array of {name, input}: %w", err)
+	}
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		if strings.TrimSpace(item.Name) == "" {
+			return nil, fmt.Errorf("fixture name must not be empty")
+		}
+		if item.Name == fixtureNameReserved {
+			return nil, fmt.Errorf("fixture name %q is reserved for the input pane", fixtureNameReserved)
+		}
+		if seen[item.Name] {
+			return nil, fmt.Errorf("duplicate fixture name %q", item.Name)
+		}
+		seen[item.Name] = true
+	}
+	return items, nil
+}
+
+// decodeFixtureInput decodes one fixture's text with golt.Decode, so the
+// fixture keeps the member order and the number literals it was written with.
+func decodeFixtureInput(item fixtureInput) (any, error) {
+	if strings.TrimSpace(item.Input) == "" {
+		return nil, fmt.Errorf("fixture %q has no input", item.Name)
+	}
+	input, err := golt.Decode([]byte(item.Input))
+	if err != nil {
+		return nil, fmt.Errorf("fixture %q input is not JSON: %w", item.Name, err)
+	}
+	return input, nil
+}
+
+func fixturesFromJSON(fixturesJSON string) ([]mapping.Fixture, error) {
+	items, err := fixtureItemsFromJSON(fixturesJSON)
+	if err != nil {
+		return nil, err
+	}
+	fixtures := make([]mapping.Fixture, 0, len(items))
+	for _, item := range items {
+		input, err := decodeFixtureInput(item)
+		if err != nil {
+			return nil, err
+		}
+		fixtures = append(fixtures, mapping.Fixture{Name: item.Name, Input: input})
+	}
+	return fixtures, nil
+}
+
+// explainRuleView is an explained business rule with the raw JSON text of the
+// values it carries. The typed fields stay for tools that read the report; the
+// text fields keep number literals such as 9007199254740993 intact, because
+// the page parses the report in JavaScript where those numbers would round.
+type explainRuleView struct {
+	mapping.RuleInfo
+	FillsRule   *int                    `json:"fillsRule,omitempty"`
+	Defaults    []int                   `json:"defaults,omitempty"`
+	Generated   []mapping.GeneratedRule `json:"generated"`
+	ArgsText    []string                `json:"argsText,omitempty"`
+	DefaultText string                  `json:"defaultText,omitempty"`
+}
+
+type explainLookupEntryView struct {
+	Key       string `json:"key"`
+	Value     any    `json:"value"`
+	ValueText string `json:"valueText"`
+}
+
+type explainLookupView struct {
+	Name      string                   `json:"name"`
+	ReverseOf string                   `json:"reverseOf,omitempty"`
+	Normalize []string                 `json:"normalize,omitempty"`
+	Entries   []explainLookupEntryView `json:"entries"`
+	Rules     []int                    `json:"rules"`
+}
+
+type explainTemplateView struct {
+	Name      string   `json:"name"`
+	Params    []string `json:"params,omitempty"`
+	Rules     []any    `json:"rules"`
+	RulesText string   `json:"rulesText"`
+	UsedBy    []int    `json:"usedBy"`
+}
+
+type explainView struct {
+	Metadata  *mapping.TableMetadata `json:"metadata,omitempty"`
+	Options   mapping.TableOptions   `json:"options"`
+	Chain     mapping.ExplainChain   `json:"chain"`
+	Rules     []explainRuleView      `json:"rules"`
+	Lookups   []explainLookupView    `json:"lookups"`
+	Templates []explainTemplateView  `json:"templates"`
+}
+
+// explainValueText is the JSON text of a decoded value. json.Number encodes as
+// the literal the table wrote, so the text is never rounded.
+func explainValueText(value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprintf("%v", value)
+	}
+	return string(encoded)
+}
+
+// explainPrettyText indents encoded JSON without decoding it again, so number
+// literals survive the formatting.
+func explainPrettyText(value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprintf("%v", value)
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, encoded, "", "  "); err != nil {
+		return string(encoded)
+	}
+	return pretty.String()
+}
+
+func explainArgsText(args []mapping.RuleArgument) []string {
+	texts := make([]string, 0, len(args))
+	for _, arg := range args {
+		switch {
+		case arg.From != "":
+			texts = append(texts, arg.From)
+		case arg.Null:
+			texts = append(texts, "null")
+		default:
+			texts = append(texts, explainValueText(arg.Value))
+		}
+	}
+	return texts
+}
+
+// explain returns the static business-rule view of a mapping table: every
+// rule with the spec rules it generates, the lookups and the templates.
+func explain(tableJSON string) string {
+	explanation, err := mapping.ExplainJSON([]byte(tableJSON))
+	if err != nil {
+		return refused(err)
+	}
+	view := explainView{
+		Metadata:  explanation.Metadata,
+		Options:   explanation.Options,
+		Chain:     explanation.Chain,
+		Rules:     make([]explainRuleView, 0, len(explanation.Rules)),
+		Lookups:   make([]explainLookupView, 0, len(explanation.Lookups)),
+		Templates: make([]explainTemplateView, 0, len(explanation.Templates)),
+	}
+	for _, rule := range explanation.Rules {
+		ruleView := explainRuleView{
+			RuleInfo:  rule.RuleInfo,
+			FillsRule: rule.FillsRule,
+			Defaults:  rule.Defaults,
+			Generated: rule.Generated,
+		}
+		if len(rule.Args) > 0 {
+			ruleView.ArgsText = explainArgsText(rule.Args)
+		}
+		if rule.Default != nil {
+			ruleView.DefaultText = explainValueText(rule.Default)
+		}
+		view.Rules = append(view.Rules, ruleView)
+	}
+	for _, lookup := range explanation.Lookups {
+		lookupView := explainLookupView{
+			Name:      lookup.Name,
+			ReverseOf: lookup.ReverseOf,
+			Normalize: lookup.Normalize,
+			Entries:   make([]explainLookupEntryView, 0, len(lookup.Entries)),
+			Rules:     lookup.Rules,
+		}
+		for _, entry := range lookup.Entries {
+			lookupView.Entries = append(lookupView.Entries, explainLookupEntryView{
+				Key:       entry.Key,
+				Value:     entry.Value,
+				ValueText: explainValueText(entry.Value),
+			})
+		}
+		view.Lookups = append(view.Lookups, lookupView)
+	}
+	for _, template := range explanation.Templates {
+		view.Templates = append(view.Templates, explainTemplateView{
+			Name:      template.Name,
+			Params:    template.Params,
+			Rules:     template.Rules,
+			RulesText: explainPrettyText(template.Rules),
+			UsedBy:    template.UsedBy,
+		})
+	}
+	return encodeOut(view)
+}
+
+// fixtureRun replays each fixture through the compiled chain and answers per
+// fixture, so one malformed fixture never hides the results of the others.
+// The names and the shape of the list are checked once; each input is decoded
+// separately so a bad input becomes that fixture's error.
+func fixtureRun(specJSON, fixturesJSON string) string {
+	chain, err := compileSpec(specJSON)
+	if err != nil {
+		return refused(err)
+	}
+	items, err := fixtureItemsFromJSON(fixturesJSON)
+	if err != nil {
+		return refused(err)
+	}
+	report := fixtureRunReport{Results: make([]fixtureResult, 0, len(items))}
+	for _, item := range items {
+		result := fixtureResult{Name: item.Name}
+		input, err := decodeFixtureInput(item)
+		if err != nil {
+			result.Error = err.Error()
+			report.Results = append(report.Results, result)
+			continue
+		}
+		out, err := chain.Transform(input, nil)
+		if err != nil {
+			result.Error = err.Error()
+			report.Results = append(report.Results, result)
+			continue
+		}
+		encoded, err := json.Marshal(out)
+		if err != nil {
+			result.Error = err.Error()
+			report.Results = append(report.Results, result)
+			continue
+		}
+		result.OK = true
+		result.Out = string(encoded)
+		report.Results = append(report.Results, result)
+	}
+	return encodeOut(report)
+}
+
+// fixtureWitnesses reports minimal inputs for the rules and lookup entries the
+// fixture list did not exercise.
+func fixtureWitnesses(tableJSON, fixturesJSON string) string {
+	fixtures, err := fixturesFromJSON(fixturesJSON)
+	if err != nil {
+		return refused(err)
+	}
+	report, err := mapping.WitnessesJSON([]byte(tableJSON), fixtures)
+	if err != nil {
+		return refused(err)
+	}
+	return encodeOut(report)
+}
+
+// fixtureAffected compares the pinned before table with the current table and
+// reports, fixture by fixture, whether its output changed or touched a change.
+func fixtureAffected(beforeJSON, afterJSON, fixturesJSON string) string {
+	fixtures, err := fixturesFromJSON(fixturesJSON)
+	if err != nil {
+		return refused(err)
+	}
+	report, err := mapping.AffectedFixturesJSON([]byte(beforeJSON), []byte(afterJSON), fixtures)
+	if err != nil {
+		return refused(err)
+	}
+	return encodeOut(report)
+}
+
 func main() {
 	register := func(name string, fn func(args []js.Value) any) {
 		js.Global().Set(name, js.FuncOf(func(_ js.Value, args []js.Value) any { return fn(args) }))
@@ -284,6 +590,34 @@ func main() {
 			return encode(reply{Error: "goltAffectedFixtures needs (before, after, input)"})
 		}
 		return affectedFixtures(args[0].String(), args[1].String(), args[2].String())
+	})
+
+	register("goltExplain", func(args []js.Value) any {
+		if len(args) != 1 {
+			return encode(reply{Error: "goltExplain needs (table)"})
+		}
+		return explain(args[0].String())
+	})
+
+	register("goltFixtureRun", func(args []js.Value) any {
+		if len(args) != 2 {
+			return encode(reply{Error: "goltFixtureRun needs (spec, fixtures)"})
+		}
+		return fixtureRun(args[0].String(), args[1].String())
+	})
+
+	register("goltFixtureWitnesses", func(args []js.Value) any {
+		if len(args) != 2 {
+			return encode(reply{Error: "goltFixtureWitnesses needs (table, fixtures)"})
+		}
+		return fixtureWitnesses(args[0].String(), args[1].String())
+	})
+
+	register("goltFixtureAffected", func(args []js.Value) any {
+		if len(args) != 3 {
+			return encode(reply{Error: "goltFixtureAffected needs (before, after, fixtures)"})
+		}
+		return fixtureAffected(args[0].String(), args[1].String(), args[2].String())
 	})
 
 	js.Global().Set("goltVersion", version)

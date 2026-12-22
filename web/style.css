@@ -167,7 +167,7 @@ kbd {
 
 .hint { color: var(--muted); font-size: 11px; }
 
-.tabs { display: inline-flex; gap: 2px; margin-right: 8px; }
+.tabs { display: inline-flex; flex-wrap: wrap; gap: 2px; margin-right: 8px; }
 
 .tab {
 	background: none;
@@ -264,9 +264,9 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 /* — trace view — */
 
-.trace, .review { display: flex; flex-direction: column; gap: 10px; }
+.trace, .review, .fixtures, .explain { display: flex; flex-direction: column; gap: 10px; }
 
-.trace h3, .review h3 {
+.trace h3, .review h3, .fixtures h3, .explain h3 {
 	margin: 6px 0 0;
 	font-size: 11px;
 	letter-spacing: 0.06em;
@@ -292,6 +292,11 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 .stat.error {
 	color: var(--error);
 	border-color: color-mix(in srgb, var(--error) 40%, var(--line));
+}
+
+.stat.ok {
+	color: var(--ok);
+	border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
 }
 
 .gaps { display: flex; flex-direction: column; gap: 2px; }
@@ -343,7 +348,7 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 /* — review view — */
 
-.review .line { flex-wrap: wrap; align-items: center; }
+.review .line, .fixtures .line, .explain .line { flex-wrap: wrap; align-items: center; }
 
 .review ul { margin: 0 0 4px; padding-left: 20px; }
 
@@ -359,7 +364,9 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 .baseline { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
 
-.baseline pre {
+.fixture, .lookup, .template { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+
+.baseline pre, .fixtures pre, .explain pre {
 	margin: 4px 0 2px;
 	max-height: 12rem;
 	overflow: auto;
@@ -367,6 +374,8 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 	word-break: break-word;
 	font: 12px/1.5 var(--code);
 }
+
+.fixtures pre[data-tone="warn"] { color: var(--warn); }
 
 .kind.status-changed { color: var(--error); }
 .kind.status-candidate { color: var(--warn); }
