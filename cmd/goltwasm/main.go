@@ -4,7 +4,7 @@
 // playground in web/, compiled to WebAssembly so that a spec and a document
 // never leave the page.
 //
-// It exports fifteen globals and nothing else:
+// It exports eighteen globals and nothing else:
 //
 //	goltCompile(spec)                       -> {"ok":true} | {"ok":false,"error":"..."}
 //	goltRun(spec, input)                    -> {"ok":true,"out":...} | {"ok":false,"error":"..."}
@@ -20,6 +20,9 @@
 //	goltFixtureRun(spec, fixtures)          -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltFixtureWitnesses(table, fixtures)   -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltFixtureAffected(before, after, fixtures) -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltVerify(before, after, fixtures)     -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltOptimize(spec, fixtures)            -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltLift(spec, fixtures)                -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
 //	goltVersion                             -> the build the page is running
 //
 // A mapping table goes through goltCompileTable first: the page hands the
@@ -45,6 +48,17 @@
 // goltDiff compares the pinned before table with the current table and renders
 // every changed value as text for the same reason, alongside the library's
 // diff summary.
+// goltVerify, goltOptimize and goltLift run the verify, optimize and lift
+// packages the CLI uses, with the same fixture list and the same proposals,
+// comparisons and gates goltverify writes, adding text fields for the page.
+// goltOptimize and goltLift pair the proposal with the
+// strict comparison of the original spec against the candidate; a proposal
+// without a candidate still reports a comparison (the unchanged spec for
+// optimize, an unverified gate with no fixtures for lift). The candidate comes
+// back as canonical JSON text in candidateText and every fixture output as
+// text in outputText, so the page never parses a number literal through
+// JavaScript. Passing the gate means the two programs agreed on the fixtures
+// supplied, not that they are equivalent.
 //
 // Every answer is a string, and every argument is a string: the page hands over
 // the raw text it displays and gets raw text back. Parsing in JavaScript first
@@ -60,8 +74,11 @@ import (
 	"syscall/js"
 
 	"github.com/emmansun/golt"
+	"github.com/emmansun/golt/lift"
 	"github.com/emmansun/golt/lint"
 	"github.com/emmansun/golt/mapping"
+	"github.com/emmansun/golt/optimize"
+	"github.com/emmansun/golt/verify"
 )
 
 // version is set by the build: -ldflags "-X main.version=<commit>".
@@ -710,6 +727,201 @@ func fixtureAffected(beforeJSON, afterJSON, fixturesJSON string) string {
 	return encodeOut(report)
 }
 
+// comparisonResultView is one fixture result with the output kept as canonical
+// JSON text. The library embeds it as raw JSON, which the page would parse in
+// JavaScript and so round a literal such as 9007199254740993; outputText keeps
+// the literal.
+type comparisonResultView struct {
+	Name        string              `json:"name"`
+	Status      string              `json:"status"`
+	OutputText  string              `json:"outputText,omitempty"`
+	Differences []verify.Difference `json:"differences,omitempty"`
+	Error       *verify.SideError   `json:"error,omitempty"`
+	Errors      []verify.SideError  `json:"errors,omitempty"`
+	Trace       *verify.TraceReport `json:"trace,omitempty"`
+}
+
+// comparisonView is the comparison the page displays: the same gate, hashes and
+// results the verify package reports, with each result's output as text and
+// the text summary beside them.
+type comparisonView struct {
+	SchemaVersion int                    `json:"schemaVersion"`
+	Gate          string                 `json:"gate"`
+	BeforeHash    string                 `json:"beforeHash"`
+	AfterHash     string                 `json:"afterHash"`
+	FixturesHash  string                 `json:"fixturesHash"`
+	Fixtures      int                    `json:"fixtures"`
+	Results       []comparisonResultView `json:"results"`
+	Text          string                 `json:"text"`
+}
+
+func comparisonViewOf(comparison *verify.Comparison) comparisonView {
+	view := comparisonView{
+		SchemaVersion: comparison.SchemaVersion,
+		Gate:          comparison.Gate,
+		BeforeHash:    comparison.BeforeHash,
+		AfterHash:     comparison.AfterHash,
+		FixturesHash:  comparison.FixturesHash,
+		Fixtures:      comparison.Fixtures,
+		Results:       make([]comparisonResultView, 0, len(comparison.Results)),
+		Text:          comparison.Text(),
+	}
+	for _, result := range comparison.Results {
+		view.Results = append(view.Results, comparisonResultView{
+			Name:        result.Name,
+			Status:      result.Status,
+			OutputText:  string(result.Output),
+			Differences: result.Differences,
+			Error:       result.Error,
+			Errors:      result.Errors,
+			Trace:       result.Trace,
+		})
+	}
+	return view
+}
+
+// verifyPrograms compares two programs, each by JSON shape, on the fixture list
+// and returns the comparison.
+func verifyPrograms(beforeJSON, afterJSON, fixturesJSON string) string {
+	fixtures, err := fixturesFromJSON(fixturesJSON)
+	if err != nil {
+		return refused(err)
+	}
+	comparison, err := verify.CompareJSON([]byte(beforeJSON), []byte(afterJSON), fixtures)
+	if err != nil {
+		return refused(err)
+	}
+	return encodeOut(comparisonViewOf(comparison))
+}
+
+// optimizeProposalView is an optimize proposal with the candidate as canonical
+// JSON text instead of an embedded JSON value, for the same reason as
+// comparisonResultView, plus the text summary.
+type optimizeProposalView struct {
+	SchemaVersion int                   `json:"schemaVersion"`
+	Before        optimize.Stats        `json:"before"`
+	After         optimize.Stats        `json:"after"`
+	Passes        []optimize.PassResult `json:"passes"`
+	CandidateText string                `json:"candidateText,omitempty"`
+	Text          string                `json:"text"`
+}
+
+type optimizeView struct {
+	SchemaVersion int                  `json:"schemaVersion"`
+	Proposal      optimizeProposalView `json:"proposal"`
+	Verification  comparisonView       `json:"verification"`
+}
+
+// optimizeSpec proposes conservative rewrites for one chainr spec and verifies
+// the candidate against the original on the fixtures, the way goltverify
+// -optimize does: a proposal without a candidate is compared with itself.
+func optimizeSpec(specJSON, fixturesJSON string) string {
+	fixtures, err := fixturesFromJSON(fixturesJSON)
+	if err != nil {
+		return refused(err)
+	}
+	proposal, err := optimize.ProposeJSON([]byte(specJSON), optimize.Options{})
+	if err != nil {
+		return refused(err)
+	}
+	after := []byte(specJSON)
+	var candidateText string
+	if proposal.Candidate != nil {
+		encoded, err := golt.CanonicalJSON(proposal.Candidate)
+		if err != nil {
+			return refused(err)
+		}
+		after = encoded
+		candidateText = string(encoded)
+	}
+	comparison, err := verify.CompareJSON([]byte(specJSON), after, fixtures)
+	if err != nil {
+		return refused(err)
+	}
+	return encodeOut(optimizeView{
+		SchemaVersion: optimize.SchemaVersion,
+		Proposal: optimizeProposalView{
+			SchemaVersion: proposal.SchemaVersion,
+			Before:        proposal.Before,
+			After:         proposal.After,
+			Passes:        proposal.Passes,
+			CandidateText: candidateText,
+			Text:          proposal.Text(),
+		},
+		Verification: comparisonViewOf(comparison),
+	})
+}
+
+// liftProposalView is a lift proposal with the candidate table as canonical
+// JSON text and the text summary beside the typed fields.
+type liftProposalView struct {
+	SchemaVersion int                 `json:"schemaVersion"`
+	Liftable      bool                `json:"liftable"`
+	Steps         []lift.StepReport   `json:"steps"`
+	Rejections    []lift.Rejection    `json:"rejections,omitempty"`
+	CandidateText string              `json:"candidateText,omitempty"`
+	Metadata      lift.Metadata       `json:"metadata"`
+	AdoptionBlock *lift.AdoptionBlock `json:"adoptionBlock,omitempty"`
+	Text          string              `json:"text"`
+}
+
+type liftView struct {
+	SchemaVersion int              `json:"schemaVersion"`
+	Proposal      liftProposalView `json:"proposal"`
+	Verification  comparisonView   `json:"verification"`
+}
+
+// liftSpec proposes a mapping table for one chainr spec and verifies the
+// candidate table against the original on the fixtures, the way goltverify
+// -lift does: a spec that is not liftable has no candidate and keeps the
+// unverified gate because there is nothing to compare.
+func liftSpec(specJSON, fixturesJSON string) string {
+	fixtures, err := fixturesFromJSON(fixturesJSON)
+	if err != nil {
+		return refused(err)
+	}
+	proposal, err := lift.ProposeJSON([]byte(specJSON), lift.Options{})
+	if err != nil {
+		return refused(err)
+	}
+	var candidateText string
+	var comparison *verify.Comparison
+	if proposal.Candidate != nil {
+		encoded, err := golt.CanonicalJSON(proposal.Candidate)
+		if err != nil {
+			return refused(err)
+		}
+		candidateText = string(encoded)
+		comparison, err = verify.CompareJSON([]byte(specJSON), encoded, fixtures)
+		if err != nil {
+			return refused(err)
+		}
+	} else {
+		program, err := verify.CompileSpecJSON([]byte(specJSON))
+		if err != nil {
+			return refused(err)
+		}
+		comparison, err = verify.Compare(program, program, nil)
+		if err != nil {
+			return refused(err)
+		}
+	}
+	return encodeOut(liftView{
+		SchemaVersion: lift.SchemaVersion,
+		Proposal: liftProposalView{
+			SchemaVersion: proposal.SchemaVersion,
+			Liftable:      proposal.Liftable,
+			Steps:         proposal.Steps,
+			Rejections:    proposal.Rejections,
+			CandidateText: candidateText,
+			Metadata:      proposal.Metadata,
+			AdoptionBlock: proposal.AdoptionBlock,
+			Text:          proposal.Text(),
+		},
+		Verification: comparisonViewOf(comparison),
+	})
+}
+
 func main() {
 	register := func(name string, fn func(args []js.Value) any) {
 		js.Global().Set(name, js.FuncOf(func(_ js.Value, args []js.Value) any { return fn(args) }))
@@ -811,6 +1023,27 @@ func main() {
 			return encode(reply{Error: "goltFixtureAffected needs (before, after, fixtures)"})
 		}
 		return fixtureAffected(args[0].String(), args[1].String(), args[2].String())
+	})
+
+	register("goltVerify", func(args []js.Value) any {
+		if len(args) != 3 {
+			return encode(reply{Error: "goltVerify needs (before, after, fixtures)"})
+		}
+		return verifyPrograms(args[0].String(), args[1].String(), args[2].String())
+	})
+
+	register("goltOptimize", func(args []js.Value) any {
+		if len(args) != 2 {
+			return encode(reply{Error: "goltOptimize needs (spec, fixtures)"})
+		}
+		return optimizeSpec(args[0].String(), args[1].String())
+	})
+
+	register("goltLift", func(args []js.Value) any {
+		if len(args) != 2 {
+			return encode(reply{Error: "goltLift needs (spec, fixtures)"})
+		}
+		return liftSpec(args[0].String(), args[1].String())
 	})
 
 	js.Global().Set("goltVersion", version)

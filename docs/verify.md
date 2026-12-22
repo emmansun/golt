@@ -7,7 +7,10 @@ programs over the same fixtures and comparing their outputs strictly. It is a
 behaviour check, not a rule diff: `mapping.Diff` reads the table, `verify`
 runs it.
 
-`cmd/goltverify` is a thin command line wrapper around the package.
+`cmd/goltverify` is a thin command line wrapper around the package. The browser
+playground uses the same comparison for its Optimize and Lift tabs, which show
+the gate and per-fixture results for the proposed candidate on the current
+fixtures.
 
 ## API
 
@@ -107,7 +110,9 @@ are walked in member order, so a report is deterministic.
 ## Gates
 
 A comparison ends in one of four gates, and a gate is the answer to "may this
-change be adopted on this evidence":
+change be adopted on this evidence". A caller can still have an independent
+known-behaviour caveat — `lift` reports one as an `adoptionBlock` — and that
+block overrides a `verified` gate; the gate itself is only the fixture result.
 
 | Gate | When | Meaning |
 | --- | --- | --- |

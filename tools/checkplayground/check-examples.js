@@ -7,10 +7,11 @@
 // paths the examples never reach: a lint finding, witness coverage, all three
 // affected-fixture statuses, batch fixture runs, fixture name checks, the
 // explanation of rules, lookups and templates, the relation graph with its
-// Mermaid and DOT text, rule-level table diffs and their text reports, and the
-// raw text of values beyond JavaScript's safe number range. It is a build
-// step, not a test of the library: the corpus in
-// testdata/ is what holds the transform behaviour.
+// Mermaid and DOT text, rule-level table diffs and their text reports, the
+// verification, optimization and lift exports with their gates, rejections and
+// raw text of values beyond JavaScript's safe number range. Spec examples also
+// go through goltOptimize and goltLift. It is a build step, not a test of the
+// library: the corpus in testdata/ is what holds the transform behaviour.
 //
 // Usage: node tools/checkplayground/check-examples.js web/golt.wasm
 const fs = require("fs");
@@ -412,6 +413,84 @@ globalThis.goltReady = () => markReady();
 	if (!exact || !exactRule || exactRule.defaultText !== exactDigits || !exactArg || !exactArg.argsText || exactArg.argsText[0] !== exactDigits || !exactLookup || exactLookup.entries[0].valueText !== exactDigits || !exactTemplate || !exactTemplate.rulesText.includes(exactDigits)) {
 		reviewFail("keep number literals beyond JavaScript's safe range as raw text", exactReply.ok ? `got ${JSON.stringify(exact)}` : exactReply.error);
 	}
+	const verifyBefore = '[{"operation":"shift","spec":{"a":"b"}}]';
+	const verifyAfter = '[{"operation":"shift","spec":{"a":"c"}}]';
+	const verifyFixtures = JSON.stringify([{ name: "one", input: '{"a":9007199254740993}' }]);
+	const verifyMismatchReply = JSON.parse(globalThis.goltVerify(verifyBefore, verifyAfter, verifyFixtures));
+	const verifyMismatchReport = verifyMismatchReply.ok ? JSON.parse(verifyMismatchReply.out) : null;
+	const verifyMismatchResult = verifyMismatchReport && verifyMismatchReport.results && verifyMismatchReport.results[0];
+	if (!verifyMismatchReport || verifyMismatchReport.gate !== "mismatch" || verifyMismatchReport.fixtures !== 1 || !verifyMismatchResult || verifyMismatchResult.status !== "different" || !(verifyMismatchResult.differences || []).length) {
+		reviewFail("verify a mismatch between two specs", verifyMismatchReply.ok ? `got ${JSON.stringify(verifyMismatchReport)}` : verifyMismatchReply.error);
+	}
+	const verifyCompiled = JSON.parse(globalThis.goltCompileTable('{"rules":[{"from":"a","to":"b"},{"to":"v","default":9007199254740993}]}'));
+	const verifyTable = '{"rules":[{"from":"a","to":"b"},{"to":"v","default":9007199254740993}]}';
+	const verifyEqualReply = JSON.parse(globalThis.goltVerify(verifyCompiled.out, verifyTable, verifyFixtures));
+	const verifyEqualReport = verifyEqualReply.ok ? JSON.parse(verifyEqualReply.out) : null;
+	const verifyEqualResult = verifyEqualReport && verifyEqualReport.results && verifyEqualReport.results[0];
+	if (!verifyEqualReport || verifyEqualReport.gate !== "verified" || verifyEqualReport.fixtures !== 1 || !verifyEqualResult || verifyEqualResult.status !== "equal" || verifyEqualResult.outputText !== '{"b":9007199254740993,"v":9007199254740993}') {
+		reviewFail("verify a spec against a mapping table and keep the output literal", verifyEqualReply.ok ? `got ${JSON.stringify(verifyEqualReport && verifyEqualReport.results)}` : verifyEqualReply.error);
+	}
+	const verifyEmptyReply = JSON.parse(globalThis.goltVerify(verifyBefore, verifyBefore, ""));
+	const verifyEmptyReport = verifyEmptyReply.ok ? JSON.parse(verifyEmptyReply.out) : null;
+	if (!verifyEmptyReport || verifyEmptyReport.gate !== "unverified" || verifyEmptyReport.fixtures !== 0 || verifyEmptyReport.results.length !== 0) {
+		reviewFail("keep the verification gate unverified without fixtures", verifyEmptyReply.ok ? `got ${JSON.stringify(verifyEmptyReport)}` : verifyEmptyReply.error);
+	}
+	const verifyBroken = JSON.parse(globalThis.goltVerify("{", "{}", verifyFixtures));
+	if (verifyBroken.ok || !verifyBroken.error) {
+		reviewFail("refuse verification of a malformed program", "goltVerify returned a comparison for a malformed program");
+	}
+
+	const optimizeSpec = '[{"operation":"default","spec":{"a":9007199254740993}},{"operation":"default","spec":{"b":2.0}}]';
+	const optimizeFixtures = JSON.stringify([{ name: "input", input: "{}" }]);
+	const optimizeReply = JSON.parse(globalThis.goltOptimize(optimizeSpec, optimizeFixtures));
+	const optimizeReport = optimizeReply.ok ? JSON.parse(optimizeReply.out) : null;
+	const optimizeProposal = optimizeReport && optimizeReport.proposal;
+	const optimizeResult = optimizeReport && optimizeReport.verification && optimizeReport.verification.results && optimizeReport.verification.results[0];
+	if (!optimizeReport || !optimizeProposal || optimizeProposal.before.steps !== 2 || optimizeProposal.after.steps !== 1 || !Array.isArray(optimizeProposal.passes) || optimizeProposal.candidateText !== '[{"operation":"default","spec":{"a":9007199254740993,"b":2.0}}]' || optimizeReport.verification.gate !== "verified" || !optimizeResult || optimizeResult.outputText !== '{"a":9007199254740993,"b":2.0}') {
+		reviewFail("optimize a spec and keep candidate literals as text", optimizeReply.ok ? `got ${JSON.stringify(optimizeReport && optimizeReport.proposal)}` : optimizeReply.error);
+	}
+	const optimizeUnverifiedReply = JSON.parse(globalThis.goltOptimize(optimizeSpec, ""));
+	const optimizeUnverifiedReport = optimizeUnverifiedReply.ok ? JSON.parse(optimizeUnverifiedReply.out) : null;
+	if (!optimizeUnverifiedReport || !optimizeUnverifiedReport.proposal.candidateText || optimizeUnverifiedReport.verification.gate !== "unverified" || optimizeUnverifiedReport.verification.fixtures !== 0) {
+		reviewFail("leave an optimize candidate unverified without fixtures", optimizeUnverifiedReply.ok ? `got ${JSON.stringify(optimizeUnverifiedReport && optimizeUnverifiedReport.verification)}` : optimizeUnverifiedReply.error);
+	}
+	const optimizeNoneReply = JSON.parse(globalThis.goltOptimize(verifyBefore, JSON.stringify([{ name: "input", input: '{"a":1}' }])));
+	const optimizeNoneReport = optimizeNoneReply.ok ? JSON.parse(optimizeNoneReply.out) : null;
+	if (!optimizeNoneReport || optimizeNoneReport.proposal.candidateText || optimizeNoneReport.verification.gate !== "verified") {
+		reviewFail("report an optimize proposal without a candidate", optimizeNoneReply.ok ? `got ${JSON.stringify(optimizeNoneReport && optimizeNoneReport.proposal)}` : optimizeNoneReply.error);
+	}
+	const optimizeBroken = JSON.parse(globalThis.goltOptimize("{", optimizeFixtures));
+	if (optimizeBroken.ok || !optimizeBroken.error) {
+		reviewFail("refuse optimization of a malformed spec", "goltOptimize returned a proposal for a malformed spec");
+	}
+
+	const liftReply = JSON.parse(globalThis.goltLift(verifyCompiled.out, verifyFixtures));
+	const liftReport = liftReply.ok ? JSON.parse(liftReply.out) : null;
+	const liftProposal = liftReport && liftReport.proposal;
+	if (!liftReport || !liftProposal || !liftProposal.liftable || liftProposal.candidateText !== verifyTable || liftReport.verification.gate !== "verified" || liftReport.verification.results[0].outputText !== '{"b":9007199254740993,"v":9007199254740993}') {
+		reviewFail("lift a compiled spec to a table and keep literals as text", liftReply.ok ? `got ${JSON.stringify(liftReport && liftReport.proposal)}` : liftReply.error);
+	}
+	const liftUnverifiedReply = JSON.parse(globalThis.goltLift(verifyCompiled.out, ""));
+	const liftUnverifiedReport = liftUnverifiedReply.ok ? JSON.parse(liftUnverifiedReply.out) : null;
+	if (!liftUnverifiedReport || !liftUnverifiedReport.proposal.liftable || liftUnverifiedReport.verification.gate !== "unverified" || liftUnverifiedReport.verification.fixtures !== 0) {
+		reviewFail("leave a lifted table unverified without fixtures", liftUnverifiedReply.ok ? `got ${JSON.stringify(liftUnverifiedReport && liftUnverifiedReport.verification)}` : liftUnverifiedReply.error);
+	}
+	const liftRejectReply = JSON.parse(globalThis.goltLift('[{"operation":"shift","spec":{"a":"b"}},{"operation":"remove","spec":{"b":""}}]', verifyFixtures));
+	const liftRejectReport = liftRejectReply.ok ? JSON.parse(liftRejectReply.out) : null;
+	const liftRejectProposal = liftRejectReport && liftRejectReport.proposal;
+	if (!liftRejectReport || !liftRejectProposal || liftRejectProposal.liftable || liftRejectProposal.candidateText || !(liftRejectProposal.rejections || []).some((rejection) => rejection.code === "remove-step") || liftRejectReport.verification.gate !== "unverified" || liftRejectReport.verification.fixtures !== 0) {
+		reviewFail("reject a spec that cannot be lifted and keep the unverified gate", liftRejectReply.ok ? `got ${JSON.stringify(liftRejectReport && liftRejectReport.proposal)}` : liftRejectReply.error);
+	}
+	const liftLegacyReply = JSON.parse(globalThis.goltLift('[{"operation":"shift","spec":{"status":{"Issued":{"#NEW":"action"}}}}]', JSON.stringify([{ name: "matched", input: '{"status":"Issued"}' }])));
+	const liftLegacyReport = liftLegacyReply.ok ? JSON.parse(liftLegacyReply.out) : null;
+	const liftLegacyProposal = liftLegacyReport && liftLegacyReport.proposal;
+	if (!liftLegacyReport || !liftLegacyProposal || !liftLegacyProposal.liftable || !liftLegacyProposal.adoptionBlock || liftLegacyProposal.adoptionBlock.code !== "placeholder-container-seeding" || !liftLegacyProposal.adoptionBlock.reason || liftLegacyReport.verification.gate !== "verified") {
+		reviewFail("report a lift adoption block even when matched fixtures verify", liftLegacyReply.ok ? `got ${JSON.stringify(liftLegacyReport && liftLegacyReport.proposal)}` : liftLegacyReply.error);
+	}
+	const liftBroken = JSON.parse(globalThis.goltLift("{", verifyFixtures));
+	if (liftBroken.ok || !liftBroken.error) {
+		reviewFail("refuse lifting a malformed spec", "goltLift returned a proposal for a malformed spec");
+	}
 	for (const example of examples) {
 		const label = `${example.group} / ${example.name}`;
 		let spec = example.spec;
@@ -478,9 +557,32 @@ globalThis.goltReady = () => markReady();
 			}
 			witnessLine = `, ${witnessReport.witnesses.length} witness(es), ${graphingReport.nodes.length} graph nodes`;
 		}
+		let proposalLine = "";
+		if (example.mode !== "mapping") {
+			const fixtures = JSON.stringify([{ name: "input", input: example.input }]);
+			const optimized = JSON.parse(globalThis.goltOptimize(example.spec, fixtures));
+			const lifted = JSON.parse(globalThis.goltLift(example.spec, fixtures));
+			if (!optimized.ok || !lifted.ok) {
+				failedExamples++;
+				console.log(`FAIL  ${label}`);
+				console.log(`      proposal: ${optimized.error || lifted.error}`);
+				continue;
+			}
+			const optimizeReport = JSON.parse(optimized.out);
+			const liftReport = JSON.parse(lifted.out);
+			const optimizeValid = optimizeReport.proposal && Array.isArray(optimizeReport.proposal.passes) && optimizeReport.verification && (!optimizeReport.proposal.candidateText || optimizeReport.verification.gate === "verified");
+			const liftValid = liftReport.proposal && Array.isArray(liftReport.proposal.steps) && liftReport.verification && (!liftReport.proposal.liftable || (liftReport.proposal.candidateText && liftReport.verification.gate === "verified"));
+			if (!optimizeValid || !liftValid) {
+				failedExamples++;
+				console.log(`FAIL  ${label}`);
+				console.log("      the optimize or lift report disagrees with the example");
+				continue;
+			}
+			proposalLine = `, optimize ${optimizeReport.proposal.candidateText ? "candidate verified" : "no candidate"}, lift ${liftReport.proposal.liftable ? "liftable" : "not liftable"}`;
+		}
 		console.log(`ok    ${label}`);
 		console.log(`      ${reply.out}`);
-		console.log(`      trace: ${report.steps.length} ${report.steps.length === 1 ? "step" : "steps"}, ${report.coverage.rules.length} ${report.coverage.rules.length === 1 ? "rule" : "rules"}${witnessLine}`);
+		console.log(`      trace: ${report.steps.length} ${report.steps.length === 1 ? "step" : "steps"}, ${report.coverage.rules.length} ${report.coverage.rules.length === 1 ? "rule" : "rules"}${witnessLine}${proposalLine}`);
 	}
 	console.log(`\n${examples.length - failedExamples} of ${examples.length} examples run`);
 	if (reviewFailures > 0) {

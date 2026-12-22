@@ -236,12 +236,13 @@ type recognizer struct {
 	pendingRuleEdges [][2]int
 	expectedChecks   map[string]bool
 
-	hasCopy     bool
-	hasDrop     bool
-	hasDefault  bool
-	hasFunction bool
-	hasLookup   bool
-	hasDedupe   bool
+	hasCopy           bool
+	hasDrop           bool
+	hasDefault        bool
+	hasFunction       bool
+	hasLookup         bool
+	hasDedupe         bool
+	hasLegacyDispatch bool
 
 	modifyCheckable    bool
 	observedChecks     map[string]bool
@@ -635,6 +636,9 @@ func (r *recognizer) parseShiftTree(value any, tokens []string, step int, path s
 		if isExpansionObject(typed) {
 			return r.parseExpansion(typed, tokens, step, path, dedupeRules)
 		}
+		if len(tokens) > 0 && dedupeRules == nil && isLegacyDispatchObject(typed) {
+			return r.parseLegacyDispatch(typed, tokens, step, path)
+		}
 		var first, previous *artifact
 		for _, key := range typed.Keys() {
 			child, _ := typed.Get(key)
@@ -754,6 +758,32 @@ func isExpansionObject(object *doc.Object) bool {
 	for _, key := range object.Keys() {
 		if _, ok := parsePlaceholderKey(key); ok {
 			return true
+		}
+	}
+	return false
+}
+
+// isLegacyDispatchObject reports whether a shift node is a legacy literal to
+// constant dispatch: at least one member maps a literal key to an object whose
+// only key is a "#" constant. The generated stock expansion has a placeholder
+// member and is recognized before this check.
+func isLegacyDispatchObject(object *doc.Object) bool {
+	for _, key := range object.Keys() {
+		if key == "*" {
+			continue
+		}
+		value, _ := object.Get(key)
+		entry, ok := value.(*doc.Object)
+		if !ok || entry.Len() != 1 {
+			continue
+		}
+		if _, ok := decodeLegacyLiteralKey(key); !ok {
+			continue
+		}
+		for _, valueKey := range entry.Keys() {
+			if _, ok := decodeLegacyHashKey(valueKey); ok {
+				return true
+			}
 		}
 	}
 	return false
@@ -1154,6 +1184,169 @@ func (r *recognizer) parseExpansion(object *doc.Object, tokens []string, step in
 		}
 	}
 	return firstArtifact
+}
+
+// parseLegacyDispatch reads one legacy literal to constant dispatch node: every
+// literal member maps exactly one "#" constant writer, all writers name the
+// same target path, and an optional "*" member holds a single @(1) keep or "#"
+// default writer. It becomes a stock lookup rule.
+func (r *recognizer) parseLegacyDispatch(object *doc.Object, tokens []string, step int, path string) *artifact {
+	from, err := shiftTokensPath(tokens)
+	if err != nil {
+		r.rejectErr(step, path, err)
+		return nil
+	}
+	nodeOK := true
+	var entries []entryPair
+	sawEntry := make(map[string]bool)
+	var toPath tablePath
+	haveTarget := false
+	keepPresent := false
+	defaultPresent := false
+	defaultValue := ""
+	setTarget := func(target tablePath, at string) bool {
+		if !haveTarget {
+			toPath = target
+			haveTarget = true
+			return true
+		}
+		if target.raw != toPath.raw {
+			r.reject(step, at, CodeAmbiguousShape, fmt.Sprintf("legacy constant dispatch writes both %q and %q", toPath.raw, target.raw))
+			nodeOK = false
+			return false
+		}
+		return true
+	}
+	decodeDispatchWriter := func(writer string, at string) {
+		if match := matchTempWriter(writer); match.kind != tempNone {
+			r.reject(step, at, CodeAmbiguousShape, fmt.Sprintf("legacy constant dispatch writer %q is a temporary path", writer))
+			nodeOK = false
+			return
+		}
+		target, err := decodeWriter(writer, from, 2, false)
+		if err != nil {
+			r.rejectErr(step, at, err)
+			nodeOK = false
+			return
+		}
+		setTarget(target, at)
+	}
+	for _, key := range object.Keys() {
+		value, _ := object.Get(key)
+		childPath := jsonPathMember(path, key)
+		if key == "*" {
+			fallback, ok := value.(*doc.Object)
+			if !ok || fallback.Len() != 1 {
+				r.reject(step, childPath, CodeAmbiguousShape, "a legacy dispatch fallback must be an object with one key")
+				nodeOK = false
+				continue
+			}
+			for _, fbKey := range fallback.Keys() {
+				fbValue, _ := fallback.Get(fbKey)
+				fbPath := jsonPathMember(childPath, fbKey)
+				writer, ok := fbValue.(string)
+				if !ok {
+					r.reject(step, fbPath, CodeAmbiguousShape, "a legacy dispatch fallback writer must be a single string")
+					nodeOK = false
+					continue
+				}
+				switch {
+				case fbKey == "@(1)":
+					keepPresent = true
+					decodeDispatchWriter(writer, fbPath)
+				default:
+					decoded, ok := decodeLegacyHashKey(fbKey)
+					if !ok {
+						r.reject(step, fbPath, CodeAmbiguousShape, fmt.Sprintf("legacy dispatch fallback key %q is not @(1) or a # constant", fbKey))
+						nodeOK = false
+						continue
+					}
+					if defaultPresent {
+						r.reject(step, fbPath, CodeAmbiguousShape, "the legacy dispatch fallback has more than one default value")
+						nodeOK = false
+						continue
+					}
+					defaultPresent = true
+					defaultValue = decoded
+					decodeDispatchWriter(writer, fbPath)
+				}
+			}
+			continue
+		}
+		decodedKey, ok := decodeLegacyLiteralKey(key)
+		if !ok {
+			r.reject(step, childPath, CodeAmbiguousShape, fmt.Sprintf("legacy constant dispatch key %q is not a literal key", key))
+			nodeOK = false
+			continue
+		}
+		if sawEntry[decodedKey] {
+			r.reject(step, childPath, CodeAmbiguousShape, fmt.Sprintf("legacy constant dispatch key %q appears twice", decodedKey))
+			nodeOK = false
+			continue
+		}
+		entryObject, ok := value.(*doc.Object)
+		if !ok || entryObject.Len() != 1 {
+			r.reject(step, childPath, CodeAmbiguousShape, "a legacy constant dispatch entry must map exactly one # constant key")
+			nodeOK = false
+			continue
+		}
+		sawEntry[decodedKey] = true
+		for _, valueKey := range entryObject.Keys() {
+			valueRaw, _ := entryObject.Get(valueKey)
+			valuePath := jsonPathMember(childPath, valueKey)
+			decodedValue, ok := decodeLegacyHashKey(valueKey)
+			if !ok {
+				r.reject(step, valuePath, CodeAmbiguousShape, fmt.Sprintf("legacy constant dispatch value key %q is not a # constant", valueKey))
+				nodeOK = false
+				continue
+			}
+			writer, ok := valueRaw.(string)
+			if !ok {
+				r.reject(step, valuePath, CodeAmbiguousShape, "a legacy constant dispatch writer must be a single string")
+				nodeOK = false
+				continue
+			}
+			decodeDispatchWriter(writer, valuePath)
+			entries = append(entries, entryPair{key: decodedKey, value: decodedValue})
+		}
+	}
+	if len(entries) == 0 {
+		r.reject(step, path, CodeAmbiguousShape, "a legacy constant dispatch has no entries")
+		return nil
+	}
+	if !nodeOK || !haveTarget {
+		return nil
+	}
+	if toPath.segments[len(toPath.segments)-1].wildcard {
+		r.reject(step, path, CodeAmbiguousShape, fmt.Sprintf("lookup target %q must end in a literal key", toPath.raw))
+		return nil
+	}
+	if keepPresent && defaultPresent {
+		r.reject(step, path, CodeAmbiguousShape, "a lookup fallback cannot be both keep and default")
+		return nil
+	}
+	unknown := "drop"
+	var lookupDefault any
+	if keepPresent {
+		unknown = "keep"
+	} else if defaultPresent {
+		unknown = "default"
+		lookupDefault = defaultValue
+	}
+	artifact := r.newArtifact(step, path)
+	candidate := r.newCandidate("lookup", step, path)
+	candidate.from = from.raw
+	candidate.to = toPath.raw
+	candidate.entries = entries
+	candidate.unknown = unknown
+	if unknown == "default" {
+		candidate.defaultValue = lookupDefault
+	}
+	r.bind(artifact, candidate)
+	r.hasLookup = true
+	r.hasLegacyDispatch = true
+	r.addConstruct(step, true)
+	return artifact
 }
 
 // suppressPlaceholders marks the placeholder records of rejected rules resolved
@@ -2669,6 +2862,9 @@ func (r *recognizer) recoverMetadata() Metadata {
 		"template definitions and expand rules are not part of the compiled spec",
 		"original rule indices, template provenance and rule comments are not part of the compiled spec",
 	}
+	if r.hasLegacyDispatch {
+		unrecoverable = append(unrecoverable, "placeholder container seeding: "+placeholderContainerSeedingReason)
+	}
 	return Metadata{Recoverable: recoverable, Unrecoverable: unrecoverable}
 }
 
@@ -2708,6 +2904,12 @@ func (r *recognizer) proposal() *Proposal {
 	if len(all) == 0 && candidate != nil {
 		proposal.Liftable = true
 		proposal.Candidate = candidate
+		if r.hasLegacyDispatch {
+			proposal.AdoptionBlock = &AdoptionBlock{
+				Code:   BlockPlaceholderContainerSeeding,
+				Reason: placeholderContainerSeedingReason,
+			}
+		}
 	} else {
 		proposal.Rejections = all
 	}

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/emmansun/golt/internal/pathelement"
 )
 
 // forbiddenPathChars mirrors the characters mapping table path segments may
@@ -722,4 +724,45 @@ func parseExpressionArg(text string, position int, to tablePath) (parsedArg, err
 		return parsedArg{value: json.Number(text)}, nil
 	}
 	return parsedArg{}, errAt(CodeUnsupportedExpression, "argument %d (%s) is not a scalar constant or source path", position, text)
+}
+
+// decodeLegacyLiteralKey decodes one left hand side key of a legacy shift node
+// when the shift parser reads it as a plain literal. Keys with an alternation
+// bar are refused because shift splits them into several children first.
+func decodeLegacyLiteralKey(raw string) (string, bool) {
+	if raw == "" || strings.Contains(raw, "|") {
+		return "", false
+	}
+	element, err := pathelement.ParseMatchable(raw)
+	if err != nil {
+		return "", false
+	}
+	if _, ok := element.(pathelement.Literal); !ok {
+		return "", false
+	}
+	decoded := element.RawKey()
+	if decoded == "" {
+		return "", false
+	}
+	return decoded, true
+}
+
+// decodeLegacyHashKey decodes a "#VALUE" or "#(VALUE)" constant key the way
+// the shift parser reads it.
+func decodeLegacyHashKey(raw string) (string, bool) {
+	if !strings.HasPrefix(raw, "#") {
+		return "", false
+	}
+	element, err := pathelement.ParseMatchable(raw)
+	if err != nil {
+		return "", false
+	}
+	if _, ok := element.(pathelement.KeyData); !ok {
+		return "", false
+	}
+	canonical := element.CanonicalForm()
+	if !strings.HasPrefix(canonical, "#(") || !strings.HasSuffix(canonical, ")") {
+		return "", false
+	}
+	return canonical[2 : len(canonical)-1], true
 }

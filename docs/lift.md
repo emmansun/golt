@@ -8,8 +8,10 @@ recognized; the same shapes are what legacy specs are matched against.
 
 Lifting is a strict subset. The recognizer accepts shift copies, literal keys,
 wildcard alignment and aggregation, null writers for drops, default steps,
-modify-overwrite-beta expressions with function names and arguments, and stock
-literal lookup dispatch with keep, drop and default fallbacks. Every other
+modify-overwrite-beta expressions with function names and arguments, stock
+literal lookup dispatch with keep, drop and default fallbacks, and legacy
+constant dispatch nodes written as literal keys whose entries hold a `#VALUE`
+writer. Every other
 construct is rejected with a stable reason code. A single rejection makes the
 whole proposal non-liftable: there is no partial lift and no raw pass-through,
 because a candidate table must express every rule through the mapping table
@@ -19,6 +21,13 @@ language rather than smuggling an unparsed step into it.
 pairs the proposal with a strict behaviour comparison of the original spec and
 the candidate table on fixtures, so a lifted candidate is a reviewed
 suggestion that still has to be verified on the caller's inputs.
+
+The browser playground's Lift tab calls the same proposal and strict comparison
+on the current chainr spec and fixtures. It shows the steps, rejections and
+metadata, shows the gate and each fixture result, and offers to open a
+candidate table as the editable mapping table only when the gate is `verified`
+and the proposal has no `adoptionBlock`; `verified` there is verification on
+those fixtures, not an equivalence proof.
 
 ## API
 
@@ -55,6 +64,12 @@ const (
 	CodeInvalidCandidate      = "invalid-candidate"
 )
 
+// Adoption block codes explain why a candidate must not be adopted even when
+// the fixture comparison returns verified.
+const (
+	BlockPlaceholderContainerSeeding = "placeholder-container-seeding"
+)
+
 type Options struct{} // reserved; the zero value lifts every supported construct
 
 type Rejection struct {
@@ -79,13 +94,21 @@ type Metadata struct {
 	Unrecoverable []string `json:"unrecoverable"`
 }
 
+// AdoptionBlock records a known behaviour difference between a candidate and
+// the original spec that the lift discovered.
+type AdoptionBlock struct {
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+}
+
 type Proposal struct {
-	SchemaVersion int          `json:"schemaVersion"`
-	Liftable      bool         `json:"liftable"`
-	Steps         []StepReport `json:"steps"`
-	Rejections    []Rejection  `json:"rejections,omitempty"`
-	Candidate     any          `json:"candidate,omitempty"`
-	Metadata      Metadata     `json:"metadata"`
+	SchemaVersion int            `json:"schemaVersion"`
+	Liftable      bool           `json:"liftable"`
+	Steps         []StepReport   `json:"steps"`
+	Rejections    []Rejection    `json:"rejections,omitempty"`
+	Candidate     any            `json:"candidate,omitempty"`
+	Metadata      Metadata       `json:"metadata"`
+	AdoptionBlock *AdoptionBlock `json:"adoptionBlock,omitempty"`
 }
 ```
 
@@ -100,6 +123,13 @@ A liftable proposal is checked by compiling the candidate table with
 caller must still compare the original spec with the candidate table on
 fixtures with the `verify` package before adopting it.
 
+A liftable candidate can also carry an adoption block: a known behaviour
+difference between the original spec and the candidate that the lift found.
+Because any fixture exposing the difference compares differently, a verified
+gate on other fixtures is necessary but not sufficient to adopt a blocked
+candidate; `cmd/goltverify -lift -out` and the playground refuse adoption while
+the block is present.
+
 ## Supported and rejected constructs
 
 The table below is the support matrix. A spec is liftable only when every step
@@ -112,6 +142,7 @@ the report lists all reasons.
 | `shift` null writer (`{"src":null}`) | drop rule |
 | `shift` literal keys, escaped literal keys and `[]` wildcards | copy and function paths, including `[]` alignment and aggregation |
 | `shift` stock literal lookup dispatch (`#(value)` entry writers, optional `*` fallback with `@(1)` keep or `#(default)`) | lookup rule with `unknown` and optional `default` |
+| legacy constant dispatch node (`{"literal": {"#VALUE": "target"}}` or `#(VALUE)`, optional `*` fallback `@(1)` keep or `#DEFAULT`) | lookup rule with `unknown` and optional `default`, candidate `mode: stock`, with a placeholder caveat and an `adoptionBlock` |
 | `shift` dedupe gather, dictionary and scatter layout | shared lookup tables, lookup rules, `mode: stock` and `dedupe: true` |
 | `default` step with literal targets and string, number or boolean defaults | default rules |
 | `modify-overwrite-beta` function expressions (`=fn` and `=fn(...)` with source arguments and scalar constants), including aligned wildcard targets and constant-only functions | function rules with `fn`, `from` and `args` |
@@ -154,7 +185,8 @@ their own, so they are not merged accidentally.
 - `unrecoverable` lists what the spec does not carry and the lift therefore
   cannot restore: original lookup table names, table metadata such as titles
   and descriptions, template definitions, and original rule indices, comment
-  text and template provenance.
+  text and template provenance. For a legacy constant dispatch node it also
+  lists the placeholder container seeding caveat described below.
 
 It never speculates about the author's intent.
 
@@ -172,11 +204,14 @@ It never speculates about the author's intent.
 - `candidate`: the reconstructed mapping table value only when liftable;
   number literals are kept as `json.Number`, and the candidate always compiles
   with `mapping.Compile`;
-- `metadata`: the recoverable and unrecoverable lists.
+- `metadata`: the recoverable and unrecoverable lists;
+- `adoptionBlock`: omitted unless a liftable candidate has a known behaviour
+  difference that fixtures alone cannot clear; it carries a `code` and a
+  `reason` and refuses automatic adoption.
 
 `Proposal.Text` renders a compact review summary: whether the spec is
-liftable, one line per step with its counts and rejection reasons, and whether
-a candidate table was produced.
+liftable, one line per step with its counts and rejection reasons, whether a
+candidate table was produced, and any adoption block.
 
 ## Stock, dedupe and runtime lookup limits
 
@@ -188,6 +223,21 @@ restrictions of `docs/mapping.md` still apply: stock lookup entries and defaults
 are strings, `normalize` and `reverseOf` are not reconstructed because a
 compiled spec no longer carries them, and dedupe grouping is recovered only in
 the gather, dictionary and scatter layout the compiler emits.
+
+A legacy constant dispatch is a shift node whose literal entry keys each hold a
+single `#VALUE` or `#(VALUE)` writer to one common target, optionally with one
+`*` fallback that is either an `@(1)` keep or a single `#DEFAULT` writer to that
+same target. Alternations, multi-key entries, several targets or several
+fallback writers are rejected, and a node with only a `*` fallback is not a
+dispatch. The candidate is a stock lookup rule, so it carries no placeholder
+writer while the compiler still seeds the lookup target through a placeholder.
+On a null source, or on an unmatched source without a keep or default fallback
+writing the target, the legacy spec produces no target (or null) while the
+candidate can leave an empty object. The lift records this in
+`metadata.unrecoverable` as a placeholder container seeding note and sets
+`adoptionBlock` (`placeholder-container-seeding`): any fixture that exposes
+the difference produces `mismatch`, so a `verified` gate on matched fixtures
+alone cannot clear the known difference.
 
 A runtime lookup rule is rejected as `lookup-runtime`, not lifted: its
 expression only names an identifier, and the actual entries live in the table
@@ -205,7 +255,11 @@ language cannot express, which defeats the point of lifting.
 2. the candidate compiles (`mapping.Compile`, which `Propose` already checks);
 3. a strict behaviour comparison of the original spec against the candidate
    table over a non-empty set of fixtures returns the `verified` gate from
-   `verify`.
+   `verify`;
+4. the proposal has no `adoptionBlock`. An adoption block records a known
+   difference that any fixture exposing it would report as `mismatch`, so a
+   `verified` gate on the remaining fixtures cannot authorize automatic
+   adoption. `verify` itself still reports only the fixture gate.
 
 A non-liftable proposal is not a claim that the spec is wrong: a legacy spec
 may simply use operations or path syntax a mapping table does not model. Keep
@@ -226,7 +280,7 @@ goltverify -lift -spec spec.json -text
 | `-spec` | the chainr spec file to lift (`-lift` only) |
 | `-fixtures` | a fixture file or a directory of `*.json` fixture files (optional) |
 | `-text` | write the proposal and verification summaries instead of JSON |
-| `-out` | write the candidate table to this file only when liftable and the verification gate is `verified`; refuses to name the input spec |
+| `-out` | write the candidate table to this file only when liftable, the verification gate is `verified` and the proposal has no `adoptionBlock`; refuses to name the input spec |
 | `-fail-on-unverified` | exit 1 when the verification gate is not `verified`, after writing the report |
 | `-error-format` | `text` (default) or `json` for failures |
 | `-version` | print the command version and exit |
@@ -263,8 +317,10 @@ the spec is not liftable there is no candidate: `-out` writes nothing and the
 command fails with the `no-candidate` code and exit 1 after printing the
 report. When a candidate exists but the gate is not `verified` (no fixtures, a
 fixture error or a mismatch), `-out` writes nothing and the command fails with
-the `unverified-candidate` code and exit 1 after printing the report; a
-candidate table must be verified before it is written out.
+the `unverified-candidate` code and exit 1 after printing the report. When the
+gate is `verified` but the proposal carries an `adoptionBlock`, `-out` writes
+nothing and fails with the `blocked-candidate` code and exit 1 after printing
+the report; a known difference is not cleared by matched fixtures.
 
 `-fail-on-unverified` exits 1 when the verification gate is not `verified`,
 after the report has been written.
@@ -272,7 +328,7 @@ after the report has been written.
 | exit | meaning |
 |---|---|
 | 0 | the report was written and the gate is not being enforced, or `-fail-on-unverified` saw `verified` (`-h` included) |
-| 1 | the spec was refused or failed to decode, a fixture failed to decode or transform, a non-liftable spec was given with `-out`, `-out` saw a gate other than `verified`, or `-fail-on-unverified` saw a gate other than `verified` |
+| 1 | the spec was refused or failed to decode, a fixture failed to decode or transform, a non-liftable spec was given with `-out`, `-out` saw a gate other than `verified` or an `adoptionBlock`, or `-fail-on-unverified` saw a gate other than `verified` |
 | 2 | the arguments are wrong, or a file cannot be read or written |
 
 ## What a proposal does not prove
@@ -281,5 +337,7 @@ A verified candidate table is verified on the N fixtures supplied, not proven
 equivalent to the original spec. The lift is a structural reconstruction of the
 shapes a mapping table compiles to, and the fixture comparison is the evidence
 that it preserves behaviour on those inputs. Report it as "verified on N
-fixtures", never as "equivalent". The text summary of a proposal is descriptive
-only.
+fixtures", never as "equivalent". A verified gate also does not override an
+`adoptionBlock`: that block states a difference the lift already knows, and
+adoption stays refused until the candidate or the fixtures resolve it. The text
+summary of a proposal is descriptive only.

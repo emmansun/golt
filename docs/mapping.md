@@ -604,16 +604,21 @@ as `&`.
 ## Lifting a legacy chainr spec to a table
 
 A legacy chainr spec — hand-written or inherited — can be proposed as a mapping
-table with the `lift` package when it uses the shapes the compiler emits:
-shift copies, literal keys, wildcard alignment and aggregation, null writers
-for drops, default steps, modify-overwrite-beta expressions and stock literal
-lookup dispatch, including the dedupe layout. A spec generated from a mapping
-table is the canonical case and is always recognized. Everything else is
+table with the `lift` package when it uses the shapes the compiler emits or the
+legacy constant dispatch form: shift copies, literal keys, wildcard alignment
+and aggregation, null writers for drops, default steps, modify-overwrite-beta
+expressions, stock literal lookup dispatch, and literal entry keys whose values
+hold `#VALUE` writers, including the dedupe layout. A spec generated from a
+mapping table is the canonical case and is always recognized. Everything else is
 rejected with a reason code: lifting is a strict subset with no partial lift
 and no raw pass-through, and a lifted candidate must still be verified on
-fixtures before adoption. `goltverify -lift -spec spec.json -fixtures
-fixtures/` pairs the proposal with the strict `verify` comparison; see
-[lift.md](lift.md).
+fixtures before adoption. A lifted legacy constant dispatch becomes a stock
+lookup whose placeholder can leave an empty container on a null input or an
+unmatched input without a keep or default fallback; the lift records that known
+difference as an `adoptionBlock`, so a verified fixture gate on other inputs
+still does not authorize automatic adoption. `goltverify -lift
+-spec spec.json -fixtures fixtures/` pairs the proposal with the strict `verify`
+comparison; see [lift.md](lift.md).
 
 ## Provenance
 
@@ -837,7 +842,7 @@ write a failure to stderr as one compact line:
 Fields that do not apply are omitted; `rule` is present for rule 0. Failures
 outside the mapping package use a fallback code: `usage`, `io-error`,
 `mapping-error`, `decode-error`, `invalid-spec`, `no-candidate`,
-`unverified-candidate`, `transform-error` or
+`unverified-candidate`, `blocked-candidate`, `transform-error` or
 `internal-error`. `-error-format text` is the default and prints the same
 `command: message` line the commands always printed for failures after flag
 parsing. A flag parse error keeps the standard flag error and usage text on

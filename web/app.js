@@ -33,6 +33,8 @@
 		tabOutput: document.getElementById("tabOutput"),
 		tabTrace: document.getElementById("tabTrace"),
 		tabReview: document.getElementById("tabReview"),
+		tabOptimize: document.getElementById("tabOptimize"),
+		tabLift: document.getElementById("tabLift"),
 		tabFixtures: document.getElementById("tabFixtures"),
 		tabExplain: document.getElementById("tabExplain"),
 		tabGraph: document.getElementById("tabGraph"),
@@ -64,6 +66,9 @@
 		explainRaw: "",
 		diffRaw: "",
 		diffStale: false,
+		optimizeRaw: "",
+		liftRaw: "",
+		proposalStale: false,
 		graphReport: null,
 		graphFormat: "diagram",
 		graphKinds: { input: true, rule: true, lookup: true, template: true, output: true },
@@ -125,7 +130,10 @@
 			diff: globalThis.goltDiff,
 			fixtureRun: globalThis.goltFixtureRun,
 			fixtureWitnesses: globalThis.goltFixtureWitnesses,
-			fixtureAffected: globalThis.goltFixtureAffected
+			fixtureAffected: globalThis.goltFixtureAffected,
+			verify: globalThis.goltVerify,
+			optimize: globalThis.goltOptimize,
+			lift: globalThis.goltLift
 		};
 		els.version.textContent = globalThis.goltVersion || "dev";
 		els.run.disabled = false;
@@ -148,7 +156,12 @@
 		els.tabExplain.hidden = !mapping;
 		els.tabGraph.hidden = !mapping;
 		els.tabDiff.hidden = !mapping;
+		els.tabOptimize.hidden = mapping;
+		els.tabLift.hidden = mapping;
 		if (!mapping && (state.tab === "spec" || state.tab === "explain" || state.tab === "graph" || state.tab === "diff")) {
+			state.tab = "output";
+		}
+		if (mapping && (state.tab === "optimize" || state.tab === "lift")) {
 			state.tab = "output";
 		}
 		renderTabs();
@@ -170,6 +183,7 @@
 		if (!state.engine) return;
 		clearTimeout(state.gate);
 		state.diffStale = false;
+		state.proposalStale = false;
 		const started = performance.now();
 		let specText = els.spec.value;
 		const table = mode() === "mapping";
@@ -301,6 +315,15 @@
 			state.diffRaw = "";
 			render();
 		}
+		// The Optimize and Lift tabs show a report computed from the spec and
+		// the fixtures, so an edit makes the shown report stale until validate
+		// runs. Drop the report and show the pending state meanwhile.
+		if (state.tab === "optimize" || state.tab === "lift") {
+			state.proposalStale = true;
+			state.optimizeRaw = "";
+			state.liftRaw = "";
+			render();
+		}
 		// The compiled spec is derived from the table, so it is stale as soon
 		// as the table changes, whichever tab is open; drop the old text and
 		// the old error so switching to Compiled spec shows the pending state
@@ -316,12 +339,13 @@
 	function validate() {
 		if (!state.engine) return;
 		state.diffStale = false;
+		state.proposalStale = false;
 		const table = mode() === "mapping";
 		const full = state.tab === "review" || state.tab === "fixtures" || state.tab === "diff";
 		// The explain and graph views read the current table on every render, so a
 		// table edit while either is open needs a render just like review and
 		// fixtures.
-		const visible = full || state.tab === "explain" || state.tab === "graph" || state.tab === "spec";
+		const visible = full || state.tab === "explain" || state.tab === "graph" || state.tab === "spec" || state.tab === "optimize" || state.tab === "lift";
 		if (table) {
 			const reply = parse(state.engine.compileTable(els.spec.value));
 			if (!reply.ok) {
@@ -364,6 +388,8 @@
 		els.tabOutput.setAttribute("aria-pressed", String(state.tab === "output"));
 		els.tabTrace.setAttribute("aria-pressed", String(state.tab === "trace"));
 		els.tabReview.setAttribute("aria-pressed", String(state.tab === "review"));
+		els.tabOptimize.setAttribute("aria-pressed", String(state.tab === "optimize"));
+		els.tabLift.setAttribute("aria-pressed", String(state.tab === "lift"));
 		els.tabFixtures.setAttribute("aria-pressed", String(state.tab === "fixtures"));
 		els.tabExplain.setAttribute("aria-pressed", String(state.tab === "explain"));
 		els.tabGraph.setAttribute("aria-pressed", String(state.tab === "graph"));
@@ -383,6 +409,14 @@
 		}
 		if (state.tab === "review") {
 			renderReview();
+			return;
+		}
+		if (state.tab === "optimize") {
+			renderOptimize();
+			return;
+		}
+		if (state.tab === "lift") {
+			renderLift();
 			return;
 		}
 		if (state.tab === "fixtures") {
@@ -1055,6 +1089,318 @@
 		text.textContent = report.text || "";
 		details.append(text);
 		wrap.append(details);
+		els.output.append(wrap);
+	}
+
+	// — optimize and lift views —
+
+	function gateChip(gate) {
+		const className = gate === "verified" ? "stat ok" : gate === "mismatch" ? "stat error" : "stat warn";
+		return chip(className, "gate " + gate);
+	}
+
+	// Passing the gate means the two programs agreed on the fixtures supplied,
+	// which is evidence about those inputs and not an equivalence proof.
+	function gateNote(gate) {
+		if (gate === "verified") {
+			return "The gate is verified on the fixtures supplied: both programs produced equal outputs on those inputs, which is not an equivalence proof.";
+		}
+		if (gate === "mismatch") {
+			return "The gate is mismatch: at least one fixture produced different outputs, so the candidate must not be adopted.";
+		}
+		return "The gate is unverified: no fixture produced equal outputs on both sides, so the candidate must not be adopted.";
+	}
+
+	function copyCandidate(candidateText, kindLabel) {
+		if (candidateText === "") {
+			setStatus("There is no candidate " + kindLabel + " to copy yet.", "error");
+			return;
+		}
+		navigator.clipboard.writeText(candidateText).then(
+			() => setStatus("Copied the candidate " + kindLabel + " to the clipboard.", "ok"),
+			() => setStatus("The clipboard refused the copy; select the text in the pane instead.", "error")
+		);
+	}
+
+	function appendProposalCandidate(wrap, candidateText, kindLabel, gate, adoptionBlock, useText, useHandler) {
+		wrap.append(heading("Candidate " + kindLabel));
+		if (candidateText === "") {
+			wrap.append(gapLine("No candidate was proposed.", ""));
+			return;
+		}
+		const actions = document.createElement("div");
+		actions.className = "line actions";
+		const use = actionButton(useText, useHandler);
+		use.disabled = gate !== "verified" || Boolean(adoptionBlock);
+		use.title = gate !== "verified"
+			? "The candidate can be adopted only when the verification gate is verified on the fixtures supplied."
+			: adoptionBlock
+				? "The candidate cannot be adopted [" + adoptionBlock.code + "]: " + adoptionBlock.reason
+				: "";
+		actions.append(actionButton("Copy candidate", () => copyCandidate(candidateText, kindLabel)), use);
+		wrap.append(actions);
+		if (adoptionBlock) {
+			wrap.append(gapLine("Adoption is blocked [" + adoptionBlock.code + "]: " + adoptionBlock.reason, "warn"));
+		}
+		const details = document.createElement("details");
+		details.className = "baseline";
+		const summary = document.createElement("summary");
+		summary.append(chip("count", candidateText.length + " characters"));
+		details.append(summary);
+		const pre = document.createElement("pre");
+		pre.textContent = candidateText;
+		details.append(pre);
+		wrap.append(details);
+	}
+
+	function appendVerification(wrap, verification) {
+		wrap.append(heading("Verification"));
+		const results = verification.results || [];
+		wrap.append(statRow(
+			gateChip(verification.gate),
+			chip("stat", verification.fixtures + (verification.fixtures === 1 ? " fixture" : " fixtures")),
+			chip("count", "before " + (verification.beforeHash || "")),
+			chip("count", "after " + (verification.afterHash || ""))
+		));
+		wrap.append(gapLine(gateNote(verification.gate), verification.gate === "verified" ? "ok" : verification.gate === "mismatch" ? "error" : "warn"));
+		if (verification.fixtures === 0) {
+			wrap.append(gapLine("No fixtures were supplied. Enter an Input document or save a fixture to verify the candidate.", "warn"));
+			return;
+		}
+		for (const result of results) {
+			const line = document.createElement("div");
+			line.className = "line";
+			const className = result.status === "equal" ? "stat ok" : result.status === "different" ? "stat error" : "stat warn";
+			line.append(chip("path", result.name), chip(className, result.status));
+			wrap.append(line);
+			for (const difference of result.differences || []) {
+				const detail = document.createElement("div");
+				detail.className = "line";
+				let text = difference.path + ": " + difference.kind;
+				if (difference.before) text += " before " + difference.before;
+				if (difference.after) text += " after " + difference.after;
+				detail.append(chip("delta", text));
+				wrap.append(detail);
+			}
+			const failures = (result.errors || []).length > 0 ? result.errors : result.error ? [result.error] : [];
+			for (const failure of failures) {
+				const detail = document.createElement("div");
+				detail.className = "line";
+				detail.append(chip("kind error", failure.side + " " + failure.phase), chip("delta", failure.message));
+				wrap.append(detail);
+			}
+			if (result.outputText) {
+				const details = document.createElement("details");
+				details.className = "fixture";
+				const summary = document.createElement("summary");
+				summary.append(chip("count", "output"));
+				details.append(summary);
+				details.append(textBlock("output", result.outputText));
+				wrap.append(details);
+			}
+		}
+	}
+
+	function appendTextReport(wrap, text) {
+		const details = document.createElement("details");
+		details.className = "baseline";
+		const summary = document.createElement("summary");
+		summary.append(chip("count", "text report"));
+		details.append(summary);
+		const pre = document.createElement("pre");
+		pre.textContent = text || "";
+		details.append(pre);
+		wrap.append(details);
+	}
+
+	function useOptimizeCandidate(text) {
+		if (!text) return;
+		els.spec.value = reformatJSON(text, true);
+		els.example.value = "";
+		save();
+		runNow();
+		setStatus("Loaded the verified candidate spec into the Spec pane.", "ok");
+	}
+
+	function useLiftCandidate(text) {
+		if (!text) return;
+		els.mode.value = "mapping";
+		applyMode();
+		fillExamples();
+		els.example.value = "";
+		els.spec.value = reformatJSON(text, true);
+		save();
+		runNow();
+		setStatus("Opened the verified lifted table in Mapping table mode.", "ok");
+	}
+
+	function renderOptimize() {
+		const wrap = document.createElement("div");
+		wrap.className = "optimize";
+		if (mode() !== "spec") {
+			state.optimizeRaw = "";
+			els.outputNote.textContent = "Optimize works on a chainr spec.";
+			wrap.append(gapLine("Switch Rules to Chainr spec to propose rewrites.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		if (!state.engine || typeof state.engine.optimize !== "function") {
+			state.optimizeRaw = "";
+			els.outputNote.textContent = "This engine build has no optimize export.";
+			wrap.append(gapLine("No optimize proposal is available from this engine build.", "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		els.outputNote.textContent = "Conservative rewrites of the chainr spec, each verified against the original on the Input pane and saved fixtures. A verified gate means equal outputs on those fixtures, not an equivalence proof.";
+		if (state.proposalStale) {
+			state.optimizeRaw = "";
+			els.outputNote.textContent = "The spec or a fixture changed. The proposal refreshes once typing pauses.";
+			wrap.append(gapLine("Waiting for the edits to settle before proposing rewrites.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		const reply = engineReport(state.engine.optimize(els.spec.value, fixturePayload(true)));
+		state.optimizeRaw = reply.ok ? reply.out : "";
+		if (!reply.ok) {
+			wrap.append(gapLine(reply.error, "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		const report = reply.report;
+		const proposal = report.proposal || {};
+		const before = proposal.before || {};
+		const after = proposal.after || {};
+		const gate = report.verification ? report.verification.gate : "unverified";
+		wrap.append(statRow(
+			chip("stat", (before.steps || 0) + " → " + (after.steps || 0) + " steps"),
+			chip("stat", (before.compactBytes || 0) + " → " + (after.compactBytes || 0) + " bytes"),
+			chip(proposal.candidateText ? "stat ok" : "stat", proposal.candidateText ? "candidate proposed" : "no candidate"),
+			gateChip(gate)
+		));
+		if (before.sourceBytes) {
+			wrap.append(explainedLine("source bytes", String(before.sourceBytes)));
+		}
+		appendProposalCandidate(wrap, proposal.candidateText || "", "spec", gate, null, "Use candidate as spec", () => {
+			useOptimizeCandidate(proposal.candidateText);
+		});
+		wrap.append(heading("Passes"));
+		const passes = proposal.passes || [];
+		if (passes.length === 0) {
+			wrap.append(gapLine("The proposal reported no pass results.", ""));
+		}
+		for (const pass of passes) {
+			const block = document.createElement("div");
+			block.className = "finding";
+			const line = document.createElement("div");
+			line.className = "line";
+			const statusClass = pass.status === "applied" ? "stat ok" : pass.status === "candidate" ? "stat warn" : "stat";
+			line.append(chip(statusClass, pass.status), chip("count", pass.name + " v" + pass.version), chip("path", pass.location));
+			if (pass.rewrite) line.append(chip("delta", pass.rewrite));
+			if (pass.reason) line.append(chip("delta", pass.reason));
+			block.append(line);
+			for (const condition of pass.conditions || []) {
+				const row = document.createElement("div");
+				row.className = "line";
+				row.append(chip("count", "condition"), chip("delta", condition));
+				block.append(row);
+			}
+			wrap.append(block);
+		}
+		appendVerification(wrap, report.verification || { gate: "unverified", fixtures: 0, results: [] });
+		appendTextReport(wrap, proposal.text);
+		els.output.append(wrap);
+	}
+
+	function renderLift() {
+		const wrap = document.createElement("div");
+		wrap.className = "lift";
+		if (mode() !== "spec") {
+			state.liftRaw = "";
+			els.outputNote.textContent = "Lift works on a chainr spec.";
+			wrap.append(gapLine("Switch Rules to Chainr spec to propose a mapping table.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		if (!state.engine || typeof state.engine.lift !== "function") {
+			state.liftRaw = "";
+			els.outputNote.textContent = "This engine build has no lift export.";
+			wrap.append(gapLine("No lift proposal is available from this engine build.", "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		els.outputNote.textContent = "A mapping table proposed for a chainr spec made of table-generated shapes, verified against the original on the Input pane and saved fixtures. A rejection means the spec stays a chainr spec; a verified gate is agreement on those fixtures, not an equivalence proof.";
+		if (state.proposalStale) {
+			state.liftRaw = "";
+			els.outputNote.textContent = "The spec or a fixture changed. The proposal refreshes once typing pauses.";
+			wrap.append(gapLine("Waiting for the edits to settle before proposing a table.", ""));
+			els.output.append(wrap);
+			return;
+		}
+		const reply = engineReport(state.engine.lift(els.spec.value, fixturePayload(true)));
+		state.liftRaw = reply.ok ? reply.out : "";
+		if (!reply.ok) {
+			wrap.append(gapLine(reply.error, "warn"));
+			els.output.append(wrap);
+			return;
+		}
+		const report = reply.report;
+		const proposal = report.proposal || {};
+		const steps = proposal.steps || [];
+		const rejections = proposal.rejections || [];
+		const gate = report.verification ? report.verification.gate : "unverified";
+		wrap.append(statRow(
+			chip(proposal.liftable ? "stat ok" : "stat warn", proposal.liftable ? "liftable" : "not liftable"),
+			chip("stat", steps.length + (steps.length === 1 ? " step" : " steps")),
+			chip(rejections.length > 0 ? "stat warn" : "stat", rejections.length + (rejections.length === 1 ? " rejection" : " rejections")),
+			gateChip(gate)
+		));
+		appendProposalCandidate(wrap, proposal.candidateText || "", "table", gate, proposal.adoptionBlock || null, "Open as mapping table", () => {
+			useLiftCandidate(proposal.candidateText);
+		});
+		wrap.append(heading("Steps"));
+		if (steps.length === 0) {
+			wrap.append(gapLine("The spec has no steps.", ""));
+		}
+		for (const step of steps) {
+			const block = document.createElement("div");
+			block.className = "finding";
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(
+				chip("count", "step " + step.step),
+				chip("operation", step.operation),
+				chip(step.status === "lifted" ? "stat ok" : "stat warn", step.status),
+				chip("count", step.rules + (step.rules === 1 ? " rule" : " rules") + ", " + step.mappedRules + " mapped")
+			);
+			block.append(line);
+			for (const rejection of step.rejections || []) {
+				const row = document.createElement("div");
+				row.className = "line";
+				row.append(chip("kind", rejection.code), chip("path", rejection.path), chip("delta", rejection.reason));
+				block.append(row);
+			}
+			wrap.append(block);
+		}
+		const metadata = proposal.metadata || {};
+		const recoverable = metadata.recoverable || [];
+		const unrecoverable = metadata.unrecoverable || [];
+		if (recoverable.length > 0 || unrecoverable.length > 0) {
+			wrap.append(heading("Metadata"));
+			for (const item of recoverable) {
+				const row = document.createElement("div");
+				row.className = "line";
+				row.append(chip("count", "recoverable"), chip("delta", item));
+				wrap.append(row);
+			}
+			for (const item of unrecoverable) {
+				const row = document.createElement("div");
+				row.className = "line";
+				row.append(chip("count", "unrecoverable"), chip("delta", item));
+				wrap.append(row);
+			}
+		}
+		appendVerification(wrap, report.verification || { gate: "unverified", fixtures: 0, results: [] });
+		appendTextReport(wrap, proposal.text);
 		els.output.append(wrap);
 	}
 
@@ -2347,6 +2693,8 @@
 		if (state.tab === "trace") return state.traceRaw;
 		if (state.tab === "explain") return state.explainRaw;
 		if (state.tab === "diff") return state.diffRaw;
+		if (state.tab === "optimize") return state.optimizeRaw;
+		if (state.tab === "lift") return state.liftRaw;
 		if (state.tab === "graph" && state.graphReport) {
 			if (state.graphFormat === "mermaid") return state.graphReport.mermaid || "";
 			if (state.graphFormat === "dot") return state.graphReport.dot || "";
@@ -2359,6 +2707,8 @@
 		if (state.tab === "trace") return "trace report";
 		if (state.tab === "explain") return "explain report";
 		if (state.tab === "diff") return "table diff report";
+		if (state.tab === "optimize") return "optimize report";
+		if (state.tab === "lift") return "lift report";
 		if (state.tab === "graph") return state.graphFormat === "dot" ? "DOT graph" : "Mermaid graph";
 		return "output";
 	}
@@ -2461,6 +2811,9 @@
 			runNow();
 			return;
 		}
+		if ((tab === "optimize" || tab === "lift") && state.engine) {
+			state.proposalStale = false;
+		}
 		render();
 	}
 
@@ -2475,6 +2828,8 @@
 		els.tabOutput.addEventListener("click", () => selectTab("output"));
 		els.tabTrace.addEventListener("click", () => selectTab("trace"));
 		els.tabReview.addEventListener("click", () => selectTab("review"));
+		els.tabOptimize.addEventListener("click", () => selectTab("optimize"));
+		els.tabLift.addEventListener("click", () => selectTab("lift"));
 		els.tabFixtures.addEventListener("click", () => selectTab("fixtures"));
 		els.tabExplain.addEventListener("click", () => selectTab("explain"));
 		els.tabGraph.addEventListener("click", () => selectTab("graph"));
@@ -2521,10 +2876,10 @@
 		});
 		els.input.addEventListener("input", () => {
 			save();
-			// The Review, Fixtures and Diff tabs replay the input pane, so editing
-			// the input must refresh witnesses, affected fixtures and run status like
-			// editing the spec does.
-			if (state.tab === "review" || state.tab === "fixtures" || state.tab === "diff") validateSoon();
+			// The Review, Fixtures, Diff, Optimize and Lift tabs replay the input
+			// pane, so editing the input must refresh witnesses, affected fixtures,
+			// run status and verification like editing the spec does.
+			if (state.tab === "review" || state.tab === "fixtures" || state.tab === "diff" || state.tab === "optimize" || state.tab === "lift") validateSoon();
 		});
 	}
 

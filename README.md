@@ -32,7 +32,10 @@ Explain to read every business rule with the spec rules it generates, Graph to d
 relations between input paths, rules, lookups, templates and outputs as a diagram with kind
 filters and neighbour highlighting (or switch to Mermaid or DOT text), Diff to compare the
 pinned baseline with the current table by rule, lookup, template, option and compiled chain
-alongside the affected fixtures, or show the spec a table compiles to. The pane
+alongside the affected fixtures, Optimize to propose conservative rewrites of a hand-written
+spec and see the strict verification gate on the current fixtures, Lift to propose a mapping
+table for a legacy spec (with its rejections when a shape is not supported) and adopt a
+verified candidate as the table, or show the spec a table compiles to. The pane
 headers also format or compact JSON without changing member order or number
 literals, copy the exact text of the current view, share the whole
 workspace (rules, input, mode, fixtures and pinned baseline) as a link, and export or

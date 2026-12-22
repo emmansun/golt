@@ -51,6 +51,27 @@ func candidateTableJSON(t *testing.T, proposal *Proposal) []byte {
 	return data
 }
 
+// decodedFixtures turns plain Go fixture inputs into golt documents. A
+// transform only walks *golt.Object and *golt.Array values, so a raw map is
+// an opaque scalar that every shift leaves unmatched; decoding it through
+// JSON keeps the comparison from passing on two identical empty outputs.
+func decodedFixtures(t *testing.T, fixtures []verify.Fixture) []verify.Fixture {
+	t.Helper()
+	decoded := make([]verify.Fixture, len(fixtures))
+	for index, fixture := range fixtures {
+		data, err := json.Marshal(fixture.Input)
+		if err != nil {
+			t.Fatalf("marshaling fixture %q: %v", fixture.Name, err)
+		}
+		value, err := golt.Decode(data)
+		if err != nil {
+			t.Fatalf("decoding fixture %q: %v", fixture.Name, err)
+		}
+		decoded[index] = verify.Fixture{Name: fixture.Name, Input: value}
+	}
+	return decoded
+}
+
 func requireVerified(t *testing.T, specData, tableData []byte, fixtures []verify.Fixture) {
 	t.Helper()
 	comparison, err := verify.CompareJSON(specData, tableData, fixtures)
@@ -234,11 +255,14 @@ func TestProposeLiftsCompiledTables(t *testing.T) {
 			if len(proposal.Rejections) != 0 {
 				t.Fatalf("liftable proposal carries rejections: %+v", proposal.Rejections)
 			}
+			if proposal.AdoptionBlock != nil {
+				t.Errorf("compiled table lift must not carry an adoption block: %+v", proposal.AdoptionBlock)
+			}
 			candidate := candidateTableJSON(t, proposal)
 			if _, err := mapping.CompileJSON(candidate); err != nil {
 				t.Fatalf("candidate table did not compile: %v\ntable: %s", err, candidate)
 			}
-			requireVerified(t, spec, candidate, tc.fixtures)
+			requireVerified(t, spec, candidate, decodedFixtures(t, tc.fixtures))
 			recompiled, err := mapping.CompileJSON(candidate)
 			if err != nil {
 				t.Fatalf("recompiling candidate: %v", err)
@@ -254,6 +278,238 @@ func TestProposeLiftsCompiledTables(t *testing.T) {
 			if proposal.Text() == "" || !strings.Contains(proposal.Text(), "liftable: true") {
 				t.Fatalf("unexpected text output: %q", proposal.Text())
 			}
+		})
+	}
+}
+
+func TestProposeLiftsLegacyConstantDispatch(t *testing.T) {
+	cases := []struct {
+		name     string
+		spec     string
+		unknown  string
+		fixtures []verify.Fixture
+	}{
+		{
+			name: "drop",
+			spec: `[{"operation": "shift", "spec": {
+				"status": {
+					"Issued": {"#NEW": "action"},
+					"Voided": {"#Withdraw": "action"}
+				}
+			}}]`,
+			unknown: "drop",
+			fixtures: []verify.Fixture{
+				{Name: "issued", Input: map[string]any{"status": "Issued"}},
+				{Name: "voided", Input: map[string]any{"status": "Voided"}},
+			},
+		},
+		{
+			name: "keep-fallback",
+			spec: `[{"operation": "shift", "spec": {
+				"status": {
+					"Active": {"#(A)": "out.code"},
+					"*": {"@(1)": "out.code"}
+				}
+			}}]`,
+			unknown: "keep",
+			fixtures: []verify.Fixture{
+				{Name: "active", Input: map[string]any{"status": "Active"}},
+				{Name: "other", Input: map[string]any{"status": "Other"}},
+				{Name: "empty", Input: map[string]any{}},
+			},
+		},
+		{
+			name: "default-fallback",
+			spec: `[{"operation": "shift", "spec": {
+				"status": {
+					"Active": {"#A": "out.code"},
+					"*": {"#UNKNOWN": "out.code"}
+				}
+			}}]`,
+			unknown: "default",
+			fixtures: []verify.Fixture{
+				{Name: "active", Input: map[string]any{"status": "Active"}},
+				{Name: "other", Input: map[string]any{"status": "Other"}},
+				{Name: "empty", Input: map[string]any{}},
+			},
+		},
+		{
+			name: "wildcard-source",
+			spec: `[{"operation": "shift", "spec": {
+				"items": {
+					"*": {
+						"code": {
+							"A": {"#X": "lines[&3].label"},
+							"B": {"#Y": "lines[&3].label"}
+						}
+					}
+				}
+			}}]`,
+			unknown: "drop",
+			fixtures: []verify.Fixture{
+				{Name: "items", Input: map[string]any{"items": []any{
+					map[string]any{"code": "A"},
+					map[string]any{"code": "B"},
+				}}},
+				{Name: "empty", Input: map[string]any{}},
+			},
+		},
+		{
+			name: "literal-entry-keys",
+			spec: `[{"operation": "shift", "spec": {
+				"status": {
+					"a.b": {"#V": "out.code"},
+					"United States": {"#U": "out.code"}
+				}
+			}}]`,
+			unknown: "drop",
+			fixtures: []verify.Fixture{
+				{Name: "dot", Input: map[string]any{"status": "a.b"}},
+				{Name: "space", Input: map[string]any{"status": "United States"}},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := []byte(tc.spec)
+			proposal := proposeJSON(t, spec)
+			if !proposal.Liftable {
+				t.Fatalf("legacy dispatch did not lift:\n%s", proposal.Text())
+			}
+			if len(proposal.Rejections) != 0 {
+				t.Fatalf("liftable proposal carries rejections: %+v", proposal.Rejections)
+			}
+			candidate := candidateTableJSON(t, proposal)
+			var table map[string]any
+			if err := json.Unmarshal(candidate, &table); err != nil {
+				t.Fatalf("decoding candidate table: %v", err)
+			}
+			if table["mode"] != "stock" {
+				t.Errorf("candidate mode = %v, want stock", table["mode"])
+			}
+			rules, _ := table["rules"].([]any)
+			if len(rules) != 1 {
+				t.Fatalf("candidate has %d rules, want 1: %s", len(rules), candidate)
+			}
+			rule, _ := rules[0].(map[string]any)
+			if rule["lookup"] == nil || rule["unknown"] != tc.unknown {
+				t.Errorf("candidate rule = %v, want a lookup with unknown %q", rule, tc.unknown)
+			}
+			if _, err := mapping.CompileJSON(candidate); err != nil {
+				t.Fatalf("candidate table did not compile: %v\ntable: %s", err, candidate)
+			}
+			requireVerified(t, spec, candidate, decodedFixtures(t, tc.fixtures))
+			recompiled, err := mapping.CompileJSON(candidate)
+			if err != nil {
+				t.Fatalf("recompiling candidate: %v", err)
+			}
+			recompiledData, err := json.Marshal(recompiled)
+			if err != nil {
+				t.Fatalf("marshaling recompiled spec: %v", err)
+			}
+			again := proposeJSON(t, recompiledData)
+			if !again.Liftable {
+				t.Fatalf("second lift of candidate spec failed:\n%s", again.Text())
+			}
+			found := false
+			for _, item := range proposal.Metadata.Unrecoverable {
+				if strings.HasPrefix(item, "placeholder container seeding:") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("legacy dispatch metadata must state the placeholder caveat: %+v", proposal.Metadata.Unrecoverable)
+			}
+			if proposal.AdoptionBlock == nil || proposal.AdoptionBlock.Code != BlockPlaceholderContainerSeeding || proposal.AdoptionBlock.Reason == "" {
+				t.Errorf("legacy dispatch must carry the placeholder adoption block: %+v", proposal.AdoptionBlock)
+			}
+			if !strings.Contains(proposal.Text(), "adoption blocked [placeholder-container-seeding]:") {
+				t.Errorf("legacy dispatch text must state the adoption block:\n%s", proposal.Text())
+			}
+		})
+	}
+}
+
+func TestLegacyDispatchPlaceholderCaveat(t *testing.T) {
+	spec := []byte(`[{"operation": "shift", "spec": {"status": {
+		"Issued": {"#NEW": "action"}
+	}}}]`)
+	proposal := proposeJSON(t, spec)
+	if proposal.AdoptionBlock == nil || proposal.AdoptionBlock.Code != BlockPlaceholderContainerSeeding {
+		t.Fatalf("proposal must carry the placeholder adoption block: %+v", proposal.AdoptionBlock)
+	}
+	candidate := candidateTableJSON(t, proposal)
+	fixtures := decodedFixtures(t, []verify.Fixture{
+		{Name: "matched", Input: map[string]any{"status": "Issued"}},
+		{Name: "unmatched", Input: map[string]any{"status": "Other"}},
+		{Name: "null", Input: map[string]any{"status": nil}},
+	})
+	requireVerified(t, spec, candidate, fixtures[:1])
+	comparison, err := verify.CompareJSON(spec, candidate, fixtures)
+	if err != nil {
+		t.Fatalf("verify.CompareJSON: %v", err)
+	}
+	if comparison.Gate != verify.GateMismatch {
+		t.Fatalf("gate = %q, want mismatch: the stock lookup placeholder seeds a container the legacy dispatch leaves absent\n%s", comparison.Gate, comparison.Text())
+	}
+}
+
+func TestProposeRejectsMalformedLegacyDispatch(t *testing.T) {
+	cases := []struct {
+		name string
+		spec string
+		code string
+	}{
+		{
+			name: "different-targets",
+			spec: `[{"operation": "shift", "spec": {"status": {
+				"A": {"#X": "one"},
+				"B": {"#Y": "two"}
+			}}}]`,
+			code: CodeAmbiguousShape,
+		},
+		{
+			name: "multi-key-entry",
+			spec: `[{"operation": "shift", "spec": {"status": {
+				"A": {"#X": "out"},
+				"B": {"#Y": "out", "#Z": "out"}
+			}}}]`,
+			code: CodeAmbiguousShape,
+		},
+		{
+			name: "writer-array",
+			spec: `[{"operation": "shift", "spec": {"status": {
+				"A": {"#X": ["out", "other"]}
+			}}}]`,
+			code: CodeAmbiguousShape,
+		},
+		{
+			name: "multi-key-fallback",
+			spec: `[{"operation": "shift", "spec": {"status": {
+				"A": {"#X": "out"},
+				"*": {"@(1)": "out", "#D": "out"}
+			}}}]`,
+			code: CodeAmbiguousShape,
+		},
+		{
+			name: "temporary-writer",
+			spec: `[{"operation": "shift", "spec": {"status": {
+				"A": {"#X": "_golt_mapping.r0.a0"}
+			}}}]`,
+			code: CodeAmbiguousShape,
+		},
+		{
+			name: "fallback-only",
+			spec: `[{"operation": "shift", "spec": {"status": {
+				"*": {"#D": "out"}
+			}}}]`,
+			code: CodeUnsupportedPath,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			proposal := proposeJSON(t, []byte(tc.spec))
+			requireNotLiftable(t, proposal, tc.code)
 		})
 	}
 }
@@ -701,7 +957,7 @@ func TestProposeLiftsNumberLiteralsAndEscapedKeys(t *testing.T) {
 		{Name: "value", Input: map[string]any{"v": "Ab"}},
 		{Name: "empty", Input: map[string]any{}},
 	}
-	requireVerified(t, spec, candidate, fixtures)
+	requireVerified(t, spec, candidate, decodedFixtures(t, fixtures))
 	encoded, err := golt.Decode(candidate)
 	if err != nil {
 		t.Fatalf("decoding candidate: %v", err)

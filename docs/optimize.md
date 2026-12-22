@@ -14,6 +14,12 @@ It pairs the proposal with a strict behaviour comparison of the original spec
 and the candidate on fixtures, so a proposal is a reviewed suggestion that
 still has to be verified on the caller's inputs.
 
+The browser playground's Optimize tab calls the same proposal and strict
+comparison on the current chainr spec and fixtures. It shows the gate and each
+fixture result and offers to adopt the candidate as the spec only when the gate
+is `verified`; `verified` there has the same meaning as in
+[verify.md](verify.md): verified on those fixtures, not an equivalence proof.
+
 ## API
 
 ```go

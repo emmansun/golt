@@ -26,10 +26,12 @@
 // original spec against the candidate table on the fixtures. The report
 // carries the lift proposal and the verification; a spec that is not liftable
 // has no candidate and the verification stays unverified. -out writes the
-// candidate table only when the spec is liftable and the gate is verified, and
-// the input spec is never overwritten in place. Passing the gate means the
-// original spec and the candidate table produced equal outputs on the N
-// fixtures supplied, not that they are equivalent.
+// candidate table only when the spec is liftable, the gate is verified and the
+// proposal carries no adoption block, and the input spec is never overwritten
+// in place. Passing the gate means the original spec and the candidate table
+// produced equal outputs on the N fixtures supplied, not that they are
+// equivalent; a known difference recorded as an adoption block refuses -out
+// with blocked-candidate even on a verified gate.
 //
 // The JSON report goes to stdout unless -out names a file; -text writes a
 // compact summary instead. With -error-format json a failure is written to
@@ -44,8 +46,9 @@
 // Exit status is 0 when the comparison completed, 1 when a program is rejected
 // or cannot be decoded, a fixture source cannot be decoded,
 // -fail-on-mismatch or -fail-on-unverified sees a gate other than verified,
-// -optimize or -lift has no candidate or a gate other than verified for -out,
-// and 2 when the arguments are wrong or a file cannot be read or written.
+// -optimize or -lift has no candidate for -out, or -lift -out sees a gate other
+// than verified or an adoption block, and 2 when the arguments are wrong or a
+// file cannot be read or written.
 package main
 
 import (
@@ -347,6 +350,9 @@ func runLift(specPath, fixturesPath, outPath string, text, failOnUnverified bool
 	if outPath != "" {
 		if proposal.Candidate == nil {
 			return fail(errorreport.CodeNoCandidate, errors.New("no candidate to write: the spec is not liftable"), 1)
+		}
+		if proposal.AdoptionBlock != nil && comparison.Gate == verify.GateVerified {
+			return fail(errorreport.CodeBlockedCandidate, fmt.Errorf("no candidate written: adoption is blocked [%s]: %s", proposal.AdoptionBlock.Code, proposal.AdoptionBlock.Reason), 1)
 		}
 		if code, err, status := writeVerifiedCandidate(outPath, candidateJSON, comparison.Gate); err != nil {
 			return fail(code, err, status)

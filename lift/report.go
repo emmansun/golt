@@ -8,17 +8,25 @@
 // Lifting is a strict subset: it recognizes the step shapes the mapping
 // compiler produces (shift copies, literal keys, wildcard alignment and
 // aggregation, null writers for drops, default steps, modify-overwrite-beta
-// expressions with function names and arguments, and stock literal lookup
-// dispatch with keep, drop and default fallbacks) and rejects everything else
-// with a reason code. A single rejected construct makes the whole proposal
-// non-liftable: there is no partial lift and no raw pass-through, because a
-// candidate table must express every rule through the mapping table language.
+// expressions with function names and arguments, stock literal lookup
+// dispatch with keep, drop and default fallbacks, and legacy constant
+// dispatch nodes whose literal entries hold #VALUE writers) and rejects
+// everything else with a reason code. A single rejected construct makes the
+// whole proposal non-liftable: there is no partial lift and no raw
+// pass-through, because a candidate table must express every rule through the
+// mapping table language.
 //
 // A liftable proposal is checked by compiling the candidate table with
 // mapping.Compile before it is returned. That compile check is structural; the
 // caller must still compare the original spec with the candidate table on
 // fixtures with the verify package before adopting it. Passing on N fixtures is
 // verified on N fixtures, not an equivalence proof.
+//
+// A liftable candidate can also carry an [AdoptionBlock]: a known behaviour
+// difference between the legacy spec and the candidate that no fixture set can
+// clear, because any fixture that exposes it produces a mismatch. A verified
+// fixture comparison is necessary but not sufficient to adopt a blocked
+// candidate.
 package lift
 
 import (
@@ -64,6 +72,20 @@ const (
 	CodeInvalidCandidate = "invalid-candidate"
 )
 
+// Adoption block codes explain why a candidate must not be adopted even when
+// the fixture comparison returns verified.
+const (
+	// BlockPlaceholderContainerSeeding: a legacy constant dispatch has no
+	// placeholder writer while the stock lookup candidate seeds its target
+	// container, so a null source, or an unmatched source without a keep or
+	// default fallback, can produce an empty container instead of no output.
+	BlockPlaceholderContainerSeeding = "placeholder-container-seeding"
+)
+
+// placeholderContainerSeedingReason is shared by the metadata note and the
+// adoption block so both describe the same known difference.
+const placeholderContainerSeedingReason = "a legacy constant dispatch has no placeholder writer, while a stock lookup candidate seeds its target container: a null source, or an unmatched source without a keep or default fallback, produces an empty container instead of no output"
+
 // Options controls a proposal. The zero value lifts every supported construct.
 // The field is currently empty so that future options can be added without
 // breaking the signature; [Propose] ignores it.
@@ -102,19 +124,31 @@ type Metadata struct {
 	Unrecoverable []string `json:"unrecoverable"`
 }
 
+// AdoptionBlock records a known behaviour difference between a candidate and
+// the original spec that the lift discovered. Because any fixture exposing
+// the difference compares differently, a verified gate on other fixtures must
+// not authorize adoption while an adoption block is present.
+type AdoptionBlock struct {
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+}
+
 // Proposal is the report [Propose] returns.
 //
 // Liftable is true only when every step lifted and the candidate table compiled
 // with mapping.Compile. Candidate is the reconstructed mapping table value only
 // then; number literals are kept as json.Number. Rejections aggregates every
 // step's rejections in step order and is omitted when Liftable is true.
+// AdoptionBlock is present only when a liftable candidate has a known
+// behaviour difference that the fixture gate alone cannot rule out.
 type Proposal struct {
-	SchemaVersion int          `json:"schemaVersion"`
-	Liftable      bool         `json:"liftable"`
-	Steps         []StepReport `json:"steps"`
-	Rejections    []Rejection  `json:"rejections,omitempty"`
-	Candidate     any          `json:"candidate,omitempty"`
-	Metadata      Metadata     `json:"metadata"`
+	SchemaVersion int            `json:"schemaVersion"`
+	Liftable      bool           `json:"liftable"`
+	Steps         []StepReport   `json:"steps"`
+	Rejections    []Rejection    `json:"rejections,omitempty"`
+	Candidate     any            `json:"candidate,omitempty"`
+	Metadata      Metadata       `json:"metadata"`
+	AdoptionBlock *AdoptionBlock `json:"adoptionBlock,omitempty"`
 }
 
 // Text renders the proposal as a compact review summary: whether the spec is
@@ -139,6 +173,9 @@ func (p *Proposal) Text() string {
 		builder.WriteString("candidate: none\n")
 	} else {
 		builder.WriteString("candidate: table\n")
+	}
+	if p.AdoptionBlock != nil {
+		fmt.Fprintf(&builder, "adoption blocked [%s]: %s\n", p.AdoptionBlock.Code, p.AdoptionBlock.Reason)
 	}
 	return builder.String()
 }

@@ -34,7 +34,8 @@ Key entry points:
 - `lift`: strict lift of legacy chainr specs to mapping tables (`Propose`, `ProposeJSON`),
   recognizing the shapes the mapping compiler emits (a spec generated from a table is
   always recognized) and rejecting everything else with reason codes; no partial lift and
-  no raw pass-through, adoption is gated by `verify` over fixtures
+  no raw pass-through, adoption is gated by `verify` over fixtures and can be refused by an
+  `adoptionBlock` for a known behaviour difference
 - `cmd/goltmap`: compile a mapping table, compose fragments, run over a document,
   or review or replay a table (`-explain`, `-graph`, `-before`/`-after`,
   `-witness`, `-fixtures`)
@@ -49,7 +50,8 @@ Key entry points:
   (`-fixtures`, `-out`, `-fail-on-unverified`); `-lift -spec S` proposes a mapping
   table for a compiled chainr spec and verifies the candidate table
 - `cmd/goltdiff`: differential corpus runner over `testdata/`
-- `cmd/goltwasm` and `web/`: browser playground
+- `cmd/goltwasm` and `web/`: browser playground; its Optimize and Lift tabs call the
+  same `verify`, `optimize` and `lift` wrappers as `goltverify`
 - `internal/`: operations, document model, modifier functions, path elements,
   trace recorder, shared fixture loading (`internal/fixtureio`) and the golden
   harness
@@ -101,7 +103,10 @@ node tools/checkplayground/check-examples.js web/golt.wasm
 ```
 
 Every example in `web/examples.js` must run. Mapping examples go through
-`goltCompileTable` first, and every trace must agree with the transform.
+`goltCompileTable` first, and every trace must agree with the transform. Spec
+examples also go through `goltOptimize` and `goltLift`, and the check asserts
+that the verify, optimize and lift exports keep number literals as text and
+gate candidates on the fixtures.
 
 ## Writing transformations
 

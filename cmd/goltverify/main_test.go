@@ -543,6 +543,10 @@ type liftReportResult struct {
 			Recoverable   []string `json:"recoverable"`
 			Unrecoverable []string `json:"unrecoverable"`
 		} `json:"metadata"`
+		AdoptionBlock *struct {
+			Code   string `json:"code"`
+			Reason string `json:"reason"`
+		} `json:"adoptionBlock"`
 	} `json:"proposal"`
 	Verification comparisonReport `json:"verification"`
 }
@@ -869,6 +873,62 @@ func TestVerifyLiftOutRequiresVerifiedGate(t *testing.T) {
 	}
 	if _, err := os.Stat(out); err != nil {
 		t.Fatalf("-out did not write a verified table: %v", err)
+	}
+}
+
+func TestVerifyLiftAdoptionBlockPreventsWrite(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"shift","spec":{"status":{"Issued":{"#NEW":"action"}}}}]`)
+	matched := writeFile(t, dir, "matched.json", `[{"name":"matched","input":{"status":"Issued"}}]`)
+	mismatch := writeFile(t, dir, "mismatch.json", `[{"name":"null","input":{"status":null}}]`)
+	out := filepath.Join(dir, "table.json")
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-lift", "-spec", spec, "-fixtures", matched}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+	}
+	report := decodeLiftReport(t, stdout.Bytes())
+	if !report.Proposal.Liftable || len(report.Proposal.Candidate) == 0 {
+		t.Fatalf("proposal is %+v, want liftable with a candidate", report.Proposal)
+	}
+	if report.Verification.Gate != "verified" {
+		t.Fatalf("verification is %+v, want verified on the matched fixture", report.Verification)
+	}
+	if report.Proposal.AdoptionBlock == nil || report.Proposal.AdoptionBlock.Code != "placeholder-container-seeding" || report.Proposal.AdoptionBlock.Reason == "" {
+		t.Fatalf("adoption block is %+v, want placeholder-container-seeding with a reason", report.Proposal.AdoptionBlock)
+	}
+
+	var blockedOut, blockedErr bytes.Buffer
+	if code := run([]string{"-lift", "-spec", spec, "-fixtures", matched, "-out", out, "-error-format", "json"}, &blockedOut, &blockedErr); code != 1 {
+		t.Fatalf("blocked -out exit is %d, want 1: %s", code, blockedErr.String())
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("-out wrote a candidate with an adoption block: %v", err)
+	}
+	var payload struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(blockedErr.Bytes(), &payload); err != nil {
+		t.Fatalf("stderr %q is not one JSON object: %v", blockedErr.String(), err)
+	}
+	if payload.Error.Code != "blocked-candidate" {
+		t.Errorf("error code is %q, want blocked-candidate", payload.Error.Code)
+	}
+
+	var mismatchOut, mismatchErr bytes.Buffer
+	if code := run([]string{"-lift", "-spec", spec, "-fixtures", mismatch, "-out", out, "-error-format", "json"}, &mismatchOut, &mismatchErr); code != 1 {
+		t.Fatalf("mismatch -out exit is %d, want 1: %s", code, mismatchErr.String())
+	}
+	if report := decodeLiftReport(t, mismatchOut.Bytes()); report.Verification.Gate != "mismatch" {
+		t.Fatalf("verification is %+v, want mismatch on the null fixture", report.Verification)
+	}
+	if err := json.Unmarshal(mismatchErr.Bytes(), &payload); err != nil {
+		t.Fatalf("stderr %q is not one JSON object: %v", mismatchErr.String(), err)
+	}
+	if payload.Error.Code != "unverified-candidate" {
+		t.Errorf("mismatch error code is %q, want unverified-candidate", payload.Error.Code)
 	}
 }
 

@@ -28,6 +28,7 @@ const (
 	CodeInvalidSpec         = "invalid-spec"
 	CodeNoCandidate         = "no-candidate"
 	CodeUnverifiedCandidate = "unverified-candidate"
+	CodeBlockedCandidate    = "blocked-candidate"
 	CodeTransform           = "transform-error"
 	CodeInternal            = "internal-error"
 )
