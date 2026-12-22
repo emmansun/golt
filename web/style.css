@@ -264,9 +264,9 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 
 /* — trace view — */
 
-.trace { display: flex; flex-direction: column; gap: 10px; }
+.trace, .review { display: flex; flex-direction: column; gap: 10px; }
 
-.trace h3 {
+.trace h3, .review h3 {
 	margin: 6px 0 0;
 	font-size: 11px;
 	letter-spacing: 0.06em;
@@ -287,6 +287,11 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 .stat.warn {
 	color: var(--warn);
 	border-color: color-mix(in srgb, var(--warn) 40%, var(--line));
+}
+
+.stat.error {
+	color: var(--error);
+	border-color: color-mix(in srgb, var(--error) 40%, var(--line));
 }
 
 .gaps { display: flex; flex-direction: column; gap: 2px; }
@@ -335,6 +340,37 @@ details > summary:hover { background: color-mix(in srgb, var(--accent) 10%, tran
 }
 
 .trace .line { flex-wrap: wrap; }
+
+/* — review view — */
+
+.review .line { flex-wrap: wrap; align-items: center; }
+
+.review ul { margin: 0 0 4px; padding-left: 20px; }
+
+.finding {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding: 3px 0;
+	border-bottom: 1px solid var(--line);
+}
+
+.actions { gap: 8px; padding: 2px 4px; }
+
+.baseline { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+
+.baseline pre {
+	margin: 4px 0 2px;
+	max-height: 12rem;
+	overflow: auto;
+	white-space: pre-wrap;
+	word-break: break-word;
+	font: 12px/1.5 var(--code);
+}
+
+.kind.status-changed { color: var(--error); }
+.kind.status-candidate { color: var(--warn); }
+.kind.status-unaffected { color: var(--ok); }
 
 .operation { font-weight: 600; }
 

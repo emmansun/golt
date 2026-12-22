@@ -1,8 +1,8 @@
-// The page talks to the wasm build through five globals and never parses a
-// document on its way in or out: the spec, a mapping table and the input are
-// handed over as the text the user typed, and the result comes back as text.
-// Anything else would discard the two properties this library is about — member
-// order, and the literal a number was written with.
+// The page talks to the wasm build through its exported globals and never
+// parses a document on its way in or out: the spec, a mapping table and the
+// input are handed over as the text the user typed, and the result comes back
+// as text. Anything else would discard the two properties this library is
+// about — member order, and the literal a number was written with.
 "use strict";
 
 (function () {
@@ -24,14 +24,31 @@
 		view: document.getElementById("view"),
 		tabOutput: document.getElementById("tabOutput"),
 		tabTrace: document.getElementById("tabTrace"),
+		tabReview: document.getElementById("tabReview"),
 		tabSpec: document.getElementById("tabSpec"),
 		version: document.getElementById("version")
 	};
 
-	const keys = { spec: "golt.spec", input: "golt.input", mode: "golt.mode", theme: "golt.theme" };
+	const keys = {
+		spec: "golt.spec",
+		input: "golt.input",
+		mode: "golt.mode",
+		theme: "golt.theme",
+		baseline: "golt.baseline"
+	};
 	const themes = ["auto", "light", "dark"];
 	const modes = ["spec", "mapping"];
-	const state = { engine: null, raw: "", spec: "", report: null, view: "tree", tab: "output", gate: 0 };
+	const state = {
+		engine: null,
+		raw: "",
+		spec: "",
+		report: null,
+		view: "tree",
+		tab: "output",
+		gate: 0,
+		baseline: "",
+		review: emptyReview()
+	};
 
 	// — engine —
 
@@ -70,7 +87,11 @@
 			compile: globalThis.goltCompile,
 			run: globalThis.goltRun,
 			compileTable: globalThis.goltCompileTable,
-			trace: globalThis.goltTrace
+			trace: globalThis.goltTrace,
+			lintSpec: globalThis.goltLintSpec,
+			lintTable: globalThis.goltLintTable,
+			witnesses: globalThis.goltWitnesses,
+			affectedFixtures: globalThis.goltAffectedFixtures
 		};
 		els.version.textContent = globalThis.goltVersion || "dev";
 		els.run.disabled = false;
@@ -112,12 +133,15 @@
 		if (!state.engine) return;
 		const started = performance.now();
 		let specText = els.spec.value;
+		const table = mode() === "mapping";
 		state.raw = "";
 		state.spec = "";
 		state.report = null;
-		if (mode() === "mapping") {
+		state.review = emptyReview();
+		if (table) {
 			const compiled = parse(state.engine.compileTable(specText));
 			if (!compiled.ok) {
+				computeReview(true, compiled.error, true);
 				render();
 				setNote(els.inputNote, "");
 				setNote(els.specNote, compiled.error, "error");
@@ -127,12 +151,13 @@
 			state.spec = compiled.out;
 			specText = compiled.out;
 		}
+		computeReview(table, "", true);
 		const reply = parse(state.engine.run(specText, els.input.value));
 		if (!reply.ok) {
 			state.view = "tree";
 			render();
 			setNote(els.inputNote, reply.error, "error");
-			setNote(els.specNote, mode() === "mapping" ? "Table compiles." : "");
+			setNote(els.specNote, table ? "Table compiles." : "");
 			setStatus("The transform was refused in " + elapsedSince(started) + " ms.", "error");
 			return;
 		}
@@ -147,8 +172,44 @@
 		state.raw = reply.out;
 		render();
 		setNote(els.inputNote, "");
-		setNote(els.specNote, mode() === "mapping" ? "Table compiles." : "Spec loads.", "ok");
+		setNote(els.specNote, table ? "Table compiles." : "Spec loads.", "ok");
 		setStatus("Transformed and traced in " + elapsedSince(started) + " ms.", "ok");
+	}
+
+	// The Review tab is computed from the same replies the other views use, so
+	// it never runs a rule the rest of the page would refuse. Witnesses and
+	// affected fixtures need a mapping table that compiles; a chainr spec only
+	// gets lint findings.
+	function emptyReview() {
+		return { lint: null, witnesses: null, affected: null, tableError: "" };
+	}
+
+	// The review calls answer like the rest of the engine: a string reply whose
+	// out member is the encoded report. Parse both layers here so the renderers
+	// only deal with a report or a refusal.
+	function engineReport(text) {
+		const reply = parse(text);
+		if (!reply.ok) return reply;
+		try {
+			reply.report = JSON.parse(reply.out);
+		} catch (err) {
+			return { ok: false, error: "the engine answered with something that is not JSON" };
+		}
+		return reply;
+	}
+
+	function computeReview(table, tableError, full) {
+		const review = emptyReview();
+		state.review = review;
+		if (!state.engine || typeof state.engine.lintTable !== "function") return;
+		review.lint = engineReport(table ? state.engine.lintTable(els.spec.value) : state.engine.lintSpec(els.spec.value));
+		if (!table || !full) return;
+		review.tableError = tableError;
+		if (tableError !== "") return;
+		review.witnesses = engineReport(state.engine.witnesses(els.spec.value, els.input.value));
+		if (state.baseline !== "") {
+			review.affected = engineReport(state.engine.affectedFixtures(state.baseline, els.spec.value, els.input.value));
+		}
 	}
 
 	function validateSoon() {
@@ -158,10 +219,14 @@
 
 	function validate() {
 		if (!state.engine) return;
-		if (mode() === "mapping") {
+		const table = mode() === "mapping";
+		const full = state.tab === "review";
+		if (table) {
 			const reply = parse(state.engine.compileTable(els.spec.value));
 			if (!reply.ok) {
+				computeReview(true, reply.error, full);
 				setNote(els.specNote, reply.error, "error");
+				if (full) render();
 				return;
 			}
 			let count = "";
@@ -172,15 +237,19 @@
 				// The compiler only ever answers with a JSON array; showing the
 				// note without a count beats hiding a successful compile.
 			}
+			computeReview(true, "", full);
 			setNote(els.specNote, "Table compiles" + count + ".", "ok");
+			if (full) render();
 			return;
 		}
 		const reply = parse(state.engine.compile(els.spec.value));
+		computeReview(false, "", full);
 		if (reply.ok) {
 			setNote(els.specNote, "Spec loads.", "ok");
 		} else {
 			setNote(els.specNote, reply.error, "error");
 		}
+		if (full) render();
 	}
 
 	// — rendering —
@@ -188,6 +257,7 @@
 	function renderTabs() {
 		els.tabOutput.setAttribute("aria-pressed", String(state.tab === "output"));
 		els.tabTrace.setAttribute("aria-pressed", String(state.tab === "trace"));
+		els.tabReview.setAttribute("aria-pressed", String(state.tab === "review"));
 		els.tabSpec.setAttribute("aria-pressed", String(state.tab === "spec"));
 		els.view.hidden = state.tab !== "output";
 		els.view.textContent = state.view === "tree" ? "show raw" : "show tree";
@@ -198,6 +268,10 @@
 		els.output.textContent = "";
 		if (state.tab === "trace") {
 			renderTrace();
+			return;
+		}
+		if (state.tab === "review") {
+			renderReview();
 			return;
 		}
 		if (state.tab === "spec") {
@@ -385,6 +459,256 @@
 			wrap.append(details);
 		});
 		els.output.append(wrap);
+	}
+
+	// — review view —
+
+	function renderReview() {
+		const review = state.review;
+		els.outputNote.textContent = "Lint, witness candidates and affected fixtures come from the same engine that runs the transform; nothing leaves this tab.";
+		const wrap = document.createElement("div");
+		wrap.className = "review";
+		if (!review || !review.lint) {
+			const pre = document.createElement("pre");
+			pre.textContent = "No review yet.";
+			wrap.append(pre);
+			els.output.append(wrap);
+			return;
+		}
+		appendLint(wrap, review);
+		appendWitnesses(wrap, review);
+		appendAffected(wrap, review);
+		els.output.append(wrap);
+	}
+
+	function appendLint(wrap, review) {
+		wrap.append(heading("Lint findings"));
+		const reply = review.lint;
+		if (!reply.ok) {
+			wrap.append(gapLine(reply.error, "warn"));
+			return;
+		}
+		const report = reply.report;
+		const findings = report.findings || [];
+		const duplicates = report.duplicates || [];
+		const errors = findings.filter((finding) => finding.severity === "error").length;
+		const warnings = findings.length - errors;
+		wrap.append(statRow(
+			chip(errors > 0 ? "stat error" : "stat", errors + (errors === 1 ? " error" : " errors")),
+			chip(warnings > 0 ? "stat warn" : "stat", warnings + (warnings === 1 ? " warning" : " warnings")),
+			chip(duplicates.length > 0 ? "stat warn" : "stat", duplicates.length + (duplicates.length === 1 ? " duplicate group" : " duplicate groups"))
+		));
+		if (findings.length === 0 && duplicates.length === 0) {
+			wrap.append(gapLine("No lint findings.", "ok"));
+			return;
+		}
+		for (const finding of findings) {
+			const block = document.createElement("div");
+			block.className = "finding";
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(
+				chip("stat " + (finding.severity === "error" ? "error" : "warn"), finding.severity),
+				chip("kind", finding.code),
+				chip("delta", finding.message)
+			);
+			block.append(line);
+			const where = finding.source ? finding.source + ":" + finding.path : finding.path;
+			if (where) {
+				const location = document.createElement("div");
+				location.className = "line";
+				location.append(chip("path", where));
+				block.append(location);
+			}
+			for (const suggestion of finding.suggestions || []) {
+				const row = document.createElement("div");
+				row.className = "line";
+				row.append(chip("count", "suggestion"), chip("delta", suggestion.message + (suggestion.path ? " at " + suggestion.path : "")));
+				block.append(row);
+			}
+			wrap.append(block);
+		}
+		if (duplicates.length > 0) {
+			wrap.append(subheading("duplicate subtrees"));
+			for (const duplicate of duplicates) {
+				const line = document.createElement("div");
+				line.className = "line";
+				line.append(chip("kind", duplicate.kind), chip("count", duplicate.size + " bytes"));
+				if (duplicate.intentional) {
+					line.append(chip("count", "intentional"));
+				}
+				const paths = (duplicate.paths || []).map((location) => (location.source ? location.source + ":" + location.path : location.path));
+				line.append(chip("delta", paths.join(" = ")));
+				wrap.append(line);
+			}
+		}
+	}
+
+	function statRow(...chips) {
+		const row = document.createElement("div");
+		row.className = "stats";
+		row.append(...chips);
+		return row;
+	}
+
+	function appendWitnesses(wrap, review) {
+		wrap.append(heading("Witness candidates"));
+		if (mode() !== "mapping") {
+			wrap.append(gapLine("Witness candidates need a mapping table; switch Rules to Mapping table to see them.", ""));
+			return;
+		}
+		if (review.tableError !== "") {
+			wrap.append(gapLine("The table does not compile yet, so there are no witnesses.", "warn"));
+			return;
+		}
+		const reply = review.witnesses;
+		if (!reply) {
+			wrap.append(gapLine("No witness report yet.", ""));
+			return;
+		}
+		if (!reply.ok) {
+			wrap.append(gapLine(reply.error, "warn"));
+			return;
+		}
+		const witnesses = reply.report.witnesses || [];
+		const gaps = reply.report.gaps || [];
+		const hasFixture = els.input.value.trim() !== "";
+		wrap.append(statRow(
+			chip(witnesses.length > 0 ? "stat warn" : "stat", witnesses.length + (witnesses.length === 1 ? " witness" : " witnesses")),
+			chip(gaps.length > 0 ? "stat warn" : "stat", gaps.length + " without witness")
+		));
+		if (!hasFixture) {
+			wrap.append(gapLine("The Input pane is empty, so every reachable rule and lookup entry is a candidate.", ""));
+		}
+		if (witnesses.length === 0 && gaps.length === 0) {
+			wrap.append(gapLine(hasFixture ? "No coverage gaps — the input covers every reachable rule and lookup entry." : "No coverage gaps.", "ok"));
+			return;
+		}
+		for (const witness of witnesses) {
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(chip("kind", witnessTarget(witness)), chip("delta", compact(witness.input)));
+			const use = document.createElement("button");
+			use.type = "button";
+			use.className = "link";
+			use.textContent = "use as input";
+			use.addEventListener("click", () => useWitness(witness.input));
+			line.append(use);
+			wrap.append(line);
+		}
+		if (gaps.length > 0) {
+			wrap.append(subheading("without a witness"));
+			const list = document.createElement("ul");
+			for (const gap of gaps) {
+				const item = document.createElement("li");
+				item.textContent = witnessTarget(gap) + " — " + gap.reason;
+				list.append(item);
+			}
+			wrap.append(list);
+		}
+	}
+
+	function witnessTarget(target) {
+		if (target.kind === "table-entry") {
+			return 'entry "' + target.table + '" "' + target.entry + '"';
+		}
+		return "rule " + target.rule;
+	}
+
+	function useWitness(input) {
+		els.input.value = JSON.stringify(input, null, 2);
+		save();
+		runNow();
+		setStatus("Witness input loaded into the Input pane and run again.", "ok");
+	}
+
+	function appendAffected(wrap, review) {
+		wrap.append(heading("Affected fixtures"));
+		if (mode() !== "mapping") {
+			wrap.append(gapLine("Affected fixtures need a mapping table; pin a baseline to compare changes.", ""));
+			return;
+		}
+		const actions = document.createElement("div");
+		actions.className = "line actions";
+		if (state.baseline === "") {
+			wrap.append(gapLine("Pin the current table as the before snapshot, then edit the table to see which rules and entries changed and whether the input still gives the same output.", ""));
+			if (review.tableError !== "") {
+				wrap.append(gapLine("The table does not compile yet, so it cannot be pinned.", "warn"));
+				return;
+			}
+			actions.append(actionButton("Pin current table as baseline", pinBaseline));
+			wrap.append(actions);
+			return;
+		}
+		const preview = document.createElement("details");
+		preview.className = "baseline";
+		const summary = document.createElement("summary");
+		summary.append(chip("count", "baseline pinned"), chip("count", state.baseline.length + " characters"));
+		preview.append(summary);
+		const pre = document.createElement("pre");
+		pre.textContent = state.baseline;
+		preview.append(pre);
+		wrap.append(preview);
+		if (review.tableError !== "") {
+			actions.append(actionButton("Clear baseline", clearBaseline));
+			wrap.append(actions);
+			wrap.append(gapLine("The table does not compile yet, so it cannot be compared with the baseline.", "warn"));
+			return;
+		}
+		actions.append(
+			actionButton("Re-pin to current table", pinBaseline),
+			actionButton("Clear baseline", clearBaseline)
+		);
+		wrap.append(actions);
+		const reply = review.affected;
+		if (!reply) {
+			wrap.append(gapLine("No comparison yet.", ""));
+			return;
+		}
+		if (!reply.ok) {
+			wrap.append(gapLine(reply.error, "warn"));
+			return;
+		}
+		const report = reply.report;
+		const fixtures = report.fixtures || [];
+		const changed = fixtures.filter((fixture) => fixture.status === "changed").length;
+		const candidates = fixtures.filter((fixture) => fixture.status === "candidate").length;
+		wrap.append(statRow(
+			chip(report.equal ? "stat" : "stat warn", report.equal ? "tables equal" : "tables differ"),
+			chip(changed > 0 ? "stat error" : "stat", changed + " changed"),
+			chip(candidates > 0 ? "stat warn" : "stat", candidates + " candidate" + (candidates === 1 ? "" : "s"))
+		));
+		if (fixtures.length === 0) {
+			wrap.append(gapLine("Enter an Input document to replay it against both tables.", ""));
+			return;
+		}
+		for (const fixture of fixtures) {
+			const line = document.createElement("div");
+			line.className = "line";
+			line.append(chip("path", fixture.name), chip("kind status-" + fixture.status, fixture.status));
+			const reasons = (fixture.matches || []).map(matchText);
+			const untouched = fixture.status === "changed" ? "output differs; no traced rule or lookup entry reported" : "no changed rule or lookup entry touched";
+			line.append(chip("delta", reasons.length > 0 ? reasons.join(", ") : untouched));
+			wrap.append(line);
+		}
+	}
+
+	function actionButton(text, handler) {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.textContent = text;
+		button.addEventListener("click", handler);
+		return button;
+	}
+
+	function matchText(match) {
+		if (match.kind === "rule") {
+			return "changed rule " + match.rule + " (" + match.side + ")";
+		}
+		if (match.kind === "lookup") {
+			return 'changed lookup "' + match.table + '" (' + match.side + ")";
+		}
+		return 'changed entry "' + match.table + '" "' + match.entry + '" (' + match.side + ")";
 	}
 
 	function heading(text) {
@@ -617,6 +941,35 @@
 		}
 	}
 
+	function writeBaseline(text) {
+		try {
+			if (text === "") {
+				localStorage.removeItem(keys.baseline);
+			} else {
+				localStorage.setItem(keys.baseline, text);
+			}
+		} catch (err) {
+			// Private mode refuses the write; the pin still holds for this tab.
+		}
+	}
+
+	function pinBaseline() {
+		state.baseline = els.spec.value;
+		writeBaseline(state.baseline);
+		if (state.engine) {
+			runNow();
+		}
+		setStatus("Pinned the current table as the before snapshot. Edit the table to compare.", "ok");
+	}
+
+	function clearBaseline() {
+		state.baseline = "";
+		writeBaseline("");
+		state.review.affected = null;
+		if (state.tab === "review") render();
+		setStatus("Baseline cleared.", "ok");
+	}
+
 	function restore() {
 		try {
 			if (localStorage.getItem(keys.spec) !== null) els.spec.value = localStorage.getItem(keys.spec);
@@ -625,6 +978,8 @@
 			if (modes.includes(savedMode)) els.mode.value = savedMode;
 			const theme = localStorage.getItem(keys.theme);
 			if (themes.includes(theme)) document.documentElement.dataset.theme = theme;
+			const baseline = localStorage.getItem(keys.baseline);
+			if (baseline !== null) state.baseline = baseline;
 		} catch (err) {
 			// Nothing stored yet, or storage is unavailable.
 		}
@@ -653,6 +1008,10 @@
 
 	function selectTab(tab) {
 		state.tab = tab;
+		if (tab === "review" && state.engine) {
+			runNow();
+			return;
+		}
 		render();
 	}
 
@@ -670,6 +1029,7 @@
 		});
 		els.tabOutput.addEventListener("click", () => selectTab("output"));
 		els.tabTrace.addEventListener("click", () => selectTab("trace"));
+		els.tabReview.addEventListener("click", () => selectTab("review"));
 		els.tabSpec.addEventListener("click", () => selectTab("spec"));
 		els.example.addEventListener("change", () => {
 			if (els.example.value === "") return;
@@ -697,7 +1057,12 @@
 			validateSoon();
 			save();
 		});
-		els.input.addEventListener("input", save);
+		els.input.addEventListener("input", () => {
+			save();
+			// The Review tab replays the input pane, so editing the input must
+			// refresh witnesses and affected fixtures like editing the spec does.
+			if (state.tab === "review") validateSoon();
+		});
 	}
 
 	async function start() {

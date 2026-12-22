@@ -4,17 +4,26 @@
 // playground in web/, compiled to WebAssembly so that a spec and a document
 // never leave the page.
 //
-// It exports five globals and nothing else:
+// It exports nine globals and nothing else:
 //
-//	goltCompile(spec)        -> {"ok":true} | {"ok":false,"error":"..."}
-//	goltRun(spec, input)     -> {"ok":true,"out":...} | {"ok":false,"error":"..."}
-//	goltCompileTable(table)  -> {"ok":true,"out":"[...]"} | {"ok":false,"error":"..."}
-//	goltTrace(spec, input)   -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
-//	goltVersion              -> the build the page is running
+//	goltCompile(spec)                       -> {"ok":true} | {"ok":false,"error":"..."}
+//	goltRun(spec, input)                    -> {"ok":true,"out":...} | {"ok":false,"error":"..."}
+//	goltCompileTable(table)                 -> {"ok":true,"out":"[...]"} | {"ok":false,"error":"..."}
+//	goltTrace(spec, input)                  -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltLintSpec(spec)                      -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltLintTable(table)                    -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltWitnesses(table, input)             -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltAffectedFixtures(before, after, input) -> {"ok":true,"out":"{...}"} | {"ok":false,"error":"..."}
+//	goltVersion                             -> the build the page is running
 //
 // A mapping table goes through goltCompileTable first: the page hands the
 // compiled chainr spec to goltRun or goltTrace like any other spec, so the
 // mapping compiler and the trace report have no separate path of their own.
+// The review calls follow the same split: goltLintSpec greets a hand written
+// chainr spec, goltLintTable a mapping table, and goltWitnesses and
+// goltAffectedFixtures replay the input pane text as one fixture named
+// "input". Empty input means no fixtures, so every reachable target is a
+// witness candidate.
 //
 // Every answer is a string, and every argument is a string: the page hands over
 // the raw text it displays and gets raw text back. Parsing in JavaScript first
@@ -25,9 +34,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"syscall/js"
 
 	"github.com/emmansun/golt"
+	"github.com/emmansun/golt/lint"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -143,6 +154,77 @@ func trace(specJSON, inputJSON string) string {
 	return encode(reply{OK: true, Out: string(encoded)})
 }
 
+func encodeOut(value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return refused(err)
+	}
+	return encode(reply{OK: true, Out: string(encoded)})
+}
+
+// lintSpec checks a hand written chainr spec the way goltlint does and returns
+// the report as JSON.
+func lintSpec(specJSON string) string {
+	spec, err := golt.Decode([]byte(specJSON))
+	if err != nil {
+		return refused(fmt.Errorf("spec is not JSON: %w", err))
+	}
+	return encodeOut(lint.CheckSpec(lint.Spec{Name: "spec", Value: spec}, lint.Options{}))
+}
+
+// lintTable checks a mapping table the way goltlint does and returns the
+// report as JSON. A malformed table is a finding in the report rather than a
+// refused call, which is what the editor wants while a table is half typed.
+func lintTable(tableJSON string) string {
+	table, err := golt.Decode([]byte(tableJSON))
+	if err != nil {
+		return refused(fmt.Errorf("table is not JSON: %w", err))
+	}
+	return encodeOut(lint.CheckTable(lint.Table{Name: "table", Value: table}, lint.Options{}))
+}
+
+// fixtureFromInput turns the input pane text into the single fixture a review
+// replays. Empty text means no fixtures, so witnesses cover everything
+// reachable and an affected fixture report has no fixtures to list.
+func fixtureFromInput(inputJSON string) ([]mapping.Fixture, error) {
+	if strings.TrimSpace(inputJSON) == "" {
+		return nil, nil
+	}
+	input, err := golt.Decode([]byte(inputJSON))
+	if err != nil {
+		return nil, fmt.Errorf("input is not JSON: %w", err)
+	}
+	return []mapping.Fixture{{Name: "input", Input: input}}, nil
+}
+
+// witnesses reports minimal inputs for the rules and lookup entries the input
+// fixture did not exercise.
+func witnesses(tableJSON, inputJSON string) string {
+	fixtures, err := fixtureFromInput(inputJSON)
+	if err != nil {
+		return refused(err)
+	}
+	report, err := mapping.WitnessesJSON([]byte(tableJSON), fixtures)
+	if err != nil {
+		return refused(err)
+	}
+	return encodeOut(report)
+}
+
+// affectedFixtures compares the pinned before table with the current table and
+// replays the input fixture through both chains.
+func affectedFixtures(beforeJSON, afterJSON, inputJSON string) string {
+	fixtures, err := fixtureFromInput(inputJSON)
+	if err != nil {
+		return refused(err)
+	}
+	report, err := mapping.AffectedFixturesJSON([]byte(beforeJSON), []byte(afterJSON), fixtures)
+	if err != nil {
+		return refused(err)
+	}
+	return encodeOut(report)
+}
+
 func main() {
 	register := func(name string, fn func(args []js.Value) any) {
 		js.Global().Set(name, js.FuncOf(func(_ js.Value, args []js.Value) any { return fn(args) }))
@@ -174,6 +256,34 @@ func main() {
 			return encode(reply{Error: "goltTrace needs (spec, input)"})
 		}
 		return trace(args[0].String(), args[1].String())
+	})
+
+	register("goltLintSpec", func(args []js.Value) any {
+		if len(args) != 1 {
+			return encode(reply{Error: "goltLintSpec needs (spec)"})
+		}
+		return lintSpec(args[0].String())
+	})
+
+	register("goltLintTable", func(args []js.Value) any {
+		if len(args) != 1 {
+			return encode(reply{Error: "goltLintTable needs (table)"})
+		}
+		return lintTable(args[0].String())
+	})
+
+	register("goltWitnesses", func(args []js.Value) any {
+		if len(args) != 2 {
+			return encode(reply{Error: "goltWitnesses needs (table, input)"})
+		}
+		return witnesses(args[0].String(), args[1].String())
+	})
+
+	register("goltAffectedFixtures", func(args []js.Value) any {
+		if len(args) != 3 {
+			return encode(reply{Error: "goltAffectedFixtures needs (before, after, input)"})
+		}
+		return affectedFixtures(args[0].String(), args[1].String(), args[2].String())
 	})
 
 	js.Global().Set("goltVersion", version)
