@@ -22,6 +22,19 @@ function tempDirectory(t) {
   return directory;
 }
 
+function hardLink(t, existingPath, linkPath) {
+  try {
+    fs.linkSync(existingPath, linkPath);
+    return true;
+  } catch (err) {
+    if (["EPERM", "ENOTSUP", "EXDEV", "EINVAL"].includes(err && err.code)) {
+      t.skip(`hard links are unavailable: ${err.code}`);
+      return false;
+    }
+    throw err;
+  }
+}
+
 // findExecutable only checks that the binary exists; the injected runner below
 // answers -version and candidate calls, so empty placeholder files are enough.
 function fakeCliDirectory(t) {
@@ -179,6 +192,16 @@ test("ensureSafeTargetPath refuses overwriting the source and unsafe targets", (
 
   const safe = path.join(directory, "spec.lifted.json");
   assert.equal(ensureSafeTargetPath(source, safe), path.resolve(safe));
+  const existing = path.join(directory, "existing.json");
+  fs.writeFileSync(existing, "{}", "utf8");
+  assert.equal(ensureSafeTargetPath(source, existing), path.resolve(existing));
+  const hardLinked = path.join(directory, "spec-hardlink.json");
+  if (hardLink(t, source, hardLinked)) {
+    assert.throws(
+      () => ensureSafeTargetPath(source, hardLinked),
+      (err) => err instanceof AdoptionError && err.code === "overwrite-source"
+    );
+  }
 
   assert.throws(
     () => ensureSafeTargetPath(source, source),
@@ -258,6 +281,40 @@ test("adoptCandidate refuses blocked reports and source overwrite without runnin
   );
   assert.equal(runner.calls.length, 0);
   assert.equal(fs.readFileSync(source, "utf8"), "[]");
+});
+
+test("adoptCandidate refuses a hard-link target for a wrapped spec before staging the CLI", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "rule.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const target = path.join(directory, "alias.json");
+  const wrapper = '{"conversionRules":[{"operation":"shift","spec":{"a":"b"}}]}';
+  fs.writeFileSync(source, wrapper, "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  if (!hardLink(t, source, target)) {
+    return;
+  }
+  const runner = fakeRunner();
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: fixtures,
+        targetPath: target,
+        report: optimizeReport(),
+        cliDirectory,
+        runCommand: runner.run,
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "overwrite-source" &&
+      /hard link/.test(err.message)
+  );
+  assert.equal(runner.calls.length, 0, "goltverify must not run for a hard-link target");
+  assert.equal(fs.readFileSync(source, "utf8"), wrapper);
+  assert.equal(fs.readFileSync(target, "utf8"), wrapper);
 });
 
 test("adoptCandidate writes through goltverify -out and surfaces CLI failures", async (t) => {

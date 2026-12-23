@@ -110,6 +110,21 @@ function pathKey(value, platform) {
   return platform === "win32" ? value.toLowerCase() : value;
 }
 
+function sameFileIdentity(first, second) {
+  if (!first || !second) {
+    return false;
+  }
+  if (first.dev === undefined || first.ino === undefined || second.dev === undefined || second.ino === undefined) {
+    return false;
+  }
+  // Some filesystems do not report a usable inode and return zero for every
+  // file; treating two such zeroes as equal would reject unrelated targets.
+  if (first.ino === 0 || first.ino === 0n) {
+    return false;
+  }
+  return first.dev === second.dev && first.ino === second.ino;
+}
+
 function ensureSafeTargetPath(sourcePath, targetPath, options = {}) {
   if (!sourcePath || !targetPath) {
     throw new AdoptionError("invalid-path", "Both the source and target paths are required.");
@@ -124,11 +139,12 @@ function ensureSafeTargetPath(sourcePath, targetPath, options = {}) {
   }
 
   let targetExists = false;
+  let targetStat = null;
   try {
     if (fsImpl.existsSync(targetAbs)) {
       targetExists = true;
-      const stat = fsImpl.statSync(targetAbs);
-      if (stat.isDirectory()) {
+      targetStat = fsImpl.statSync(targetAbs, { bigint: true });
+      if (targetStat.isDirectory()) {
         throw new AdoptionError("target-is-directory", `The candidate target is a directory: ${targetAbs}`);
       }
     }
@@ -143,6 +159,22 @@ function ensureSafeTargetPath(sourcePath, targetPath, options = {}) {
     const targetReal = realpathOrNull(fsImpl, targetAbs) || targetAbs;
     if (pathKey(targetReal, platform) === pathKey(sourceReal, platform)) {
       throw new AdoptionError("overwrite-source", "The candidate output must not name the source transformation file.");
+    }
+    // Path comparison does not catch a hard link: both names resolve to their
+    // own path but stat to the same device and inode. A wrapped spec is staged
+    // before goltverify runs, so the CLI cannot see that the caller's target
+    // aliases the original wrapper; reject it here before any file is staged.
+    let sourceStat;
+    try {
+      sourceStat = fsImpl.statSync(sourceAbs, { bigint: true });
+    } catch (err) {
+      throw new AdoptionError("source-missing", `Cannot inspect the source transformation ${sourceAbs}: ${err.message}`);
+    }
+    if (sameFileIdentity(sourceStat, targetStat)) {
+      throw new AdoptionError(
+        "overwrite-source",
+        "The candidate output must not be a hard link to the source transformation file."
+      );
     }
     return targetAbs;
   }

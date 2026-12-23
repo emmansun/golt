@@ -131,8 +131,8 @@ Adopt asks for a new file path and a modal confirmation, then runs
 `goltverify -optimize|-lift -out <new path>`. The extension never overwrites
 the source transformation, never re-encodes the candidate in JavaScript, and
 never writes files itself; `goltverify -out` performs the gate check and the
-write. A target path that resolves to the source file is refused before the
-CLI runs.
+write. A target path that resolves to, or is a hard link to, the source file is
+refused before the CLI runs.
 
 ## Agent skills
 
