@@ -30,6 +30,10 @@ to P20, with the playground, the rewritten README and the portable agent skill.
 `v0.6.0` turns the playground into a review workspace, ships the mapping table JSON
 Schema, applies `reverseOf` normalization to derived lookup keys and publishes prebuilt
 CLI archives with `-version` reporting.
+`v0.7.0` adds the `verify`, `optimize` and `lift` packages and the `goltverify`
+command, turns lint suggestions into guarded text edits, adds path-scoped trace reports
+and chainr spec witnesses, shares report schema versions and structured CLI errors, and
+brings Optimize and Lift into the playground.
 
 ## Operations
 
