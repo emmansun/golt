@@ -55,7 +55,7 @@ test("the packaged VSIX is checked for required runtime files and no test or dep
     "extension/src/diff.js",
     "extension/media/report.js",
     "extension/media/report.css",
-    "extension/README.md",
+    "extension/readme.md",
   ]) {
     assert.equal(vsixWorkflow.includes(`"${required}"`), true, `${required} must be verified in the VSIX`);
   }
