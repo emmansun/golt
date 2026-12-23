@@ -66,19 +66,19 @@ function fakeChild({ stdout = "", stderr = "", exitCode = 0, signal = null, hang
 }
 
 test("parseVersion and compareVersions order semantic versions", () => {
-  assert.deepEqual(parseVersion("goltverify 0.7.0\n"), {
+  assert.deepEqual(parseVersion("goltverify 0.8.0\n"), {
     major: 0,
-    minor: 7,
+    minor: 8,
     patch: 0,
-    text: "0.7.0",
+    text: "0.8.0",
   });
   assert.equal(parseVersion("goltverify dev\n"), null);
   assert.equal(parseVersion(""), null);
-  assert.equal(compareVersions("0.7.0", "0.7.0"), 0);
-  assert.equal(compareVersions("0.6.9", "0.7.0"), -1);
-  assert.equal(compareVersions("0.10.0", "0.7.0"), 1);
+  assert.equal(compareVersions("0.8.0", "0.8.0"), 0);
+  assert.equal(compareVersions("0.7.9", "0.8.0"), -1);
+  assert.equal(compareVersions("0.10.0", "0.8.0"), 1);
   assert.throws(
-    () => compareVersions("dev", "0.7.0"),
+    () => compareVersions("dev", "0.8.0"),
     (err) => err instanceof CliError && err.code === "invalid-version"
   );
 });
@@ -99,7 +99,7 @@ test("findExecutable resolves cliDirectory and PATH and fails closed when missin
   );
   assert.throws(
     () => findExecutable("goltverify", { cliDirectory: directory, platform: "linux" }),
-    (err) => err instanceof CliError && err.code === "cli-not-found" && /v0\.7\.0/.test(err.message)
+    (err) => err instanceof CliError && err.code === "cli-not-found" && /v0\.8\.0/.test(err.message)
   );
   assert.throws(
     () => findExecutable("goltlint", { platform: "linux", pathEnv: emptyDirectory }),
@@ -136,14 +136,14 @@ test("runCommand captures output and rejects timeouts, oversize output and spawn
     binary: "/fake/goltverify",
     spawnImpl: (binary, args, options) => {
       captured.push({ binary, args, options });
-      return fakeChild({ stdout: "goltverify 0.7.0\n", exitCode: 0 });
+      return fakeChild({ stdout: "goltverify 0.8.0\n", exitCode: 0 });
     },
   });
   assert.equal(captured[0].binary, "/fake/goltverify");
   assert.deepEqual(captured[0].args, ["-version"]);
   assert.equal(captured[0].options.shell, false);
   assert.equal(result.exitCode, 0);
-  assert.equal(result.stdout, "goltverify 0.7.0\n");
+  assert.equal(result.stdout, "goltverify 0.8.0\n");
 
   await assert.rejects(
     () =>
@@ -241,19 +241,27 @@ test("runJsonReport enforces exit codes, JSON shape and schemaVersion", async ()
   );
 });
 
-test("checkCommand requires a semantic version at least v0.7.0", async () => {
+test("checkCommand requires a semantic version at least v0.8.0", async () => {
   const answering = (line) => async (command, args) => fakeResult({ command, args, stdout: line });
 
   const ok = await checkCommand("goltverify", {
     binary: "/fake/goltverify",
-    run: answering("goltverify 0.7.0\n"),
+    run: answering("goltverify 0.8.0\n"),
   });
-  assert.equal(ok.version, "0.7.0");
+  assert.equal(ok.version, "0.8.0");
   assert.equal(ok.binary, "/fake/goltverify");
 
   await assert.rejects(
     () => checkCommand("goltverify", { binary: "/fake/goltverify", run: answering("goltverify dev\n") }),
     (err) => err instanceof CliError && err.code === "cli-version-unknown"
+  );
+  await assert.rejects(
+    () => checkCommand("goltverify", { binary: "/fake/goltverify", run: answering("goltverify 0.7.1\n") }),
+    (err) =>
+      err instanceof CliError &&
+      err.code === "cli-version-too-old" &&
+      err.version === "0.7.1" &&
+      /required golt v0\.8\.0/.test(err.message)
   );
   await assert.rejects(
     () => checkCommand("goltverify", { binary: "/fake/goltverify", run: answering("goltverify 0.6.9\n") }),

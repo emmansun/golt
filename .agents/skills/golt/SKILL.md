@@ -287,7 +287,17 @@ Inside a golt checkout without the commands installed, use
    and reports the candidate with the same strict gate; review every pass
    result, adopt only a verified candidate, never adopt on byte savings alone,
    and note that adding lookup staging can add steps even when the spec gets
-   smaller. `-out` writes nothing unless the verification gate is `verified`.
+   smaller. `-out` writes nothing unless the verification gate is `verified`
+   and refuses to name the input spec or a symlink or hard-link alias of it.
+   When a report supplies canonical `beforeHash`, `afterHash` and `fixturesHash`,
+   pass them with `-out` as the all-or-none group `-expect-before-hash`,
+   `-expect-after-hash` and `-expect-fixtures-hash`; the flags are accepted
+   only with exactly one of `-optimize` or `-lift` and `-out`, and any other
+   combination is the `usage` error (exit 2, including JSON error mode). A
+   mismatch returns `stale-preview` (exit 1, including JSON error mode) and
+   writes no candidate, while formatting or comment-only edits that preserve
+   the canonical documents do not stale it; on `stale-preview`, rerun the
+   comparison, show the refreshed candidate and confirm again before writing.
    When a legacy hand-written chainr spec uses only the shapes a
    mapping table compiles to (a spec generated from a table is the canonical
    case), `goltverify -lift -spec spec.json -fixtures fixtures/ -out
@@ -357,7 +367,9 @@ Inside a golt checkout without the commands installed, use
   same strict verification; a spec outside the strict subset reports its
   rejections, has no candidate and keeps the gate `unverified`, and `-out
   table.json` writes only a liftable candidate whose gate is `verified`,
-  without touching the input. A lifted candidate is reported as verified on
+  without touching the input. An existing independent output file may be
+  replaced only after the hash checks pass, while input spec aliases stay
+  refused. A lifted candidate is reported as verified on
   those fixtures, never as equivalent.
 
 ## References

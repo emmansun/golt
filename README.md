@@ -157,7 +157,7 @@ uses the installed CLI and does not need the VS Code extension.
 The VS Code-compatible extension in [plugins/vscode-golt](plugins/vscode-golt/README.md) renders the
 same reports in a local Webview. Tagged GitHub Releases include its `.vsix`; it can be
 installed in VS Code or Qoder IDE from that archive (or a locally packaged build). It
-requires golt CLI `v0.7.0` or later on `PATH` (or configured with `golt.cliDirectory`); it
+requires golt CLI `v0.8.0` or later on `PATH` (or configured with `golt.cliDirectory`); it
 does not bundle or download the CLI. Reports are read-only and
 adoption writes a new file only through `goltverify -out` after explicit confirmation, with
 at least one fixture and a `verified` gate, and never overwrites the source transformation.

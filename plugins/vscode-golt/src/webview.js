@@ -390,19 +390,90 @@ function renderLineDiff(lineDiff) {
   return `<div class="line-diff">${rows}</div>`;
 }
 
+function formatCellLimit(limit) {
+  return String(limit).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function renderLineDiffFallback(preview) {
+  const limit = Number.isInteger(preview.lineDiffCellLimit) ? preview.lineDiffCellLimit : 4000000;
+  return `<p class="notice">${badge("whole-file replacement", "warn")} The line diff exceeded the ${escapeHtml(formatCellLimit(limit))} line-pair cell limit, so this view falls back to listing every source line as removed and every candidate line as added instead of computing a minimal diff.</p>`;
+}
+
+// Lift previews compare a chainr spec to a mapping table. The structural
+// diff of those roots is a single unhelpful type-changed entry, so the preview
+// presents the proposal summary and the cross-format line diff instead.
+function renderLiftPreviewSummary(report) {
+  const comparison = report.comparison && report.comparison.ok ? report.comparison.report : null;
+  const proposal = (comparison && comparison.proposal) || {};
+  const steps = Array.isArray(proposal.steps) ? proposal.steps : [];
+  const rejections = Array.isArray(proposal.rejections) ? proposal.rejections : [];
+  const metadata = proposal.metadata || {};
+  const totalRules = steps.reduce((sum, step) => sum + (Number.isInteger(step.rules) ? step.rules : 0), 0);
+  const mappedRules = steps.reduce((sum, step) => sum + (Number.isInteger(step.mappedRules) ? step.mappedRules : 0), 0);
+  const stepsHtml = renderItems(
+    steps,
+    (step) => `<span>step ${escapeHtml(step.step)}</span> ${badge(step.status || "unknown", statusTone(step.status))} <strong>${escapeHtml(step.operation || "")}</strong> — mapped ${escapeHtml(step.mappedRules)} of ${escapeHtml(step.rules)} rule(s)`,
+    "No steps were reported."
+  );
+  const rejectionsHtml = rejections.length === 0
+    ? `<p class="muted">No lift rejections were reported.</p>`
+    : `<ul class="plain-list">${rejections
+        .map((rejection) => `<li>${badge(rejection.code || "rejected", "bad")} step ${escapeHtml(rejection.step)} ${escapeHtml(rejection.operation)} <code>${escapeHtml(rejection.path || "")}</code> — ${escapeHtml(rejection.reason || "")}</li>`)
+        .join("")}</ul>`;
+  const blockHtml = proposal.adoptionBlock
+    ? `<div class="error-box"><p>${badge("adoptionBlock", "bad")} <code>${escapeHtml(proposal.adoptionBlock.code || "")}</code> ${escapeHtml(proposal.adoptionBlock.reason || "")}</p></div>`
+    : `<p class="muted">No adoption block was reported.</p>`;
+  const recoverable = Array.isArray(metadata.recoverable) ? metadata.recoverable : [];
+  const unrecoverable = Array.isArray(metadata.unrecoverable) ? metadata.unrecoverable : [];
+  return `<div class="lift-summary">
+    <p>${badge("cross-format rewrite", "neutral")} ${escapeHtml(steps.length)} step(s), ${escapeHtml(totalRules)} rule(s) total, ${escapeHtml(mappedRules)} rule(s) mapped.</p>
+    <h4>Step statuses</h4>
+    ${stepsHtml}
+    <h4>Rule count</h4>
+    <p>${escapeHtml(totalRules)} rule(s) across ${escapeHtml(steps.length)} step(s); ${escapeHtml(mappedRules)} rule(s) mapped into the candidate mapping table.</p>
+    <h4>Rejections</h4>
+    ${rejectionsHtml}
+    <h4>Metadata</h4>
+    <p>Recoverable: ${recoverable.length === 0 ? "none reported" : recoverable.map((item) => escapeHtml(item)).join(", ")}</p>
+    <p>Unrecoverable: ${unrecoverable.length === 0 ? "none reported" : unrecoverable.map((item) => escapeHtml(item)).join(", ")}</p>
+    <h4>Adoption block</h4>
+    ${blockHtml}
+  </div>`;
+}
+
 function renderCandidatePreview(report, preview) {
   const mode = report.mode;
+  const lift = mode === "lift";
   const changes = Array.isArray(preview.changes) ? preview.changes : [];
   const lineDiff = Array.isArray(preview.lineDiff) ? preview.lineDiff : [];
   const candidateText = typeof preview.candidateText === "string" ? preview.candidateText : "";
+  const wrapped = preview.wrapped === true || Boolean(report.source && report.source.wrapped);
+  const headerBadge = lift
+    ? badge("cross-format rewrite", "neutral")
+    : badge(`${changes.length} change(s)`, changes.length > 0 ? "warn" : "neutral");
+  const wrappedHtml = wrapped
+    ? `<p>${badge("wrapped source", "neutral")} Rules extracted from the wrapper: only the top-level <code>conversionRules</code> array is compared as the original-spec side, never the wrapper object.</p>`
+    : "";
+  const summaryHtml = lift
+    ? `<h3>Lift proposal summary</h3>
+    ${renderLiftPreviewSummary(report)}`
+    : `<h3>Changed locations</h3>
+    ${renderPreviewChanges(changes)}`;
+  const diffHeading = lift ? "Cross-format line diff" : "Diff";
+  const diffNote = lift
+    ? `<p class="muted">This compares a chainr spec with a mapping table. The line view is a cross-format rewrite and does not imply one-to-one rule correspondence.</p>`
+    : "";
+  const fallbackHtml = preview.lineDiffFallback === true ? renderLineDiffFallback(preview) : "";
   return `<section class="banner banner-ok" id="preview">
-    <div class="banner-head"><h2>Candidate preview</h2>${badge(`${changes.length} change(s)`, changes.length > 0 ? "warn" : "neutral")}</div>
+    <div class="banner-head"><h2>Candidate preview</h2>${headerBadge}</div>
     <p>Preview only: nothing has been written. <code>goltverify -${escapeHtml(mode)} -out</code> produced this candidate in a temporary location, which was read and removed after the preview was built.</p>
     <p>Confirm to choose a new file path and write the candidate; cancel to discard this preview without touching any file.</p>
+    ${wrappedHtml}
     <p class="caveat">${escapeHtml(CAVEAT)}</p>
-    <h3>Changed locations</h3>
-    ${renderPreviewChanges(changes)}
-    <h3>Diff</h3>
+    ${summaryHtml}
+    <h3>${diffHeading}</h3>
+    ${diffNote}
+    ${fallbackHtml}
     ${renderLineDiff(lineDiff)}
     <details><summary>Exact candidate JSON from goltverify</summary><pre class="candidate-json">${escapeHtml(candidateText)}</pre></details>
     <div class="preview-actions">
@@ -412,13 +483,24 @@ function renderCandidatePreview(report, preview) {
   </section>`;
 }
 
-function renderAdoption(report, preview = null) {
+function renderAdoption(report, preview = null, previewError = null) {
   const gate = gateForReport(report);
   if (!gate) {
     return "";
   }
   const mode = report.mode;
   const fixtureWord = `${gate.fixtures} fixture(s)`;
+  if (previewError && typeof previewError === "object" && previewError.message) {
+    // A preview that cannot parse ambiguous JSON is rejected as a whole: the
+    // report shows the blocking error and offers no adoption action until the
+    // duplicate member is fixed and the comparison is rerun.
+    return `<section class="banner banner-blocked" id="adoption">
+      <div class="banner-head"><h2>Preview blocked</h2>${badge(previewError.code || "preview-error", "bad")}</div>
+      ${renderErrorBox(previewError)}
+      <p>No candidate preview is available and no adoption action is offered. Fix the reported JSON error, then rerun the comparison to preview a new candidate.</p>
+      <p class="caveat">${escapeHtml(CAVEAT)}</p>
+    </section>`;
+  }
   const reasonList = Array.isArray(gate.reasons) && gate.reasons.length > 0
     ? `<ul class="plain-list">${gate.reasons
         .map((item) => `<li>${badge(item.code || "blocked", "bad")} ${escapeHtml(item.message || "")}</li>`)
@@ -457,7 +539,7 @@ function renderTools(tools) {
   return `<ul class="plain-list tool-list">${items}</ul>`;
 }
 
-function renderReportHtml(report, assets = {}, preview = null) {
+function renderReportHtml(report, assets = {}, preview = null, previewError = null) {
   const mode = report && typeof report.mode === "string" ? report.mode : "review";
   const modeTitle = mode === "optimize" ? "golt optimize" : mode === "lift" ? "golt lift" : "golt review";
   const source = (report && report.source) || {};
@@ -502,7 +584,7 @@ function renderReportHtml(report, assets = {}, preview = null) {
   </header>
   <p class="notice">Read-only review report produced by the golt CLI. Nothing is written unless you explicitly confirm writing a candidate file.</p>
   ${renderReviewBanner(report)}
-  ${renderAdoption(report, preview)}
+  ${renderAdoption(report, preview, previewError)}
   <section class="card" id="lint">
     <h2>Lint</h2>
     ${renderLint(report && report.lint)}

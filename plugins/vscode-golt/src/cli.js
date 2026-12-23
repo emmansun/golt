@@ -4,7 +4,7 @@ const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const MIN_CLI_VERSION = "0.7.0";
+const MIN_CLI_VERSION = "0.8.0";
 const REPORT_SCHEMA_VERSION = 1;
 const COMMANDS = Object.freeze(["goltmap", "goltlint", "golttrace", "goltverify"]);
 const DEFAULT_TIMEOUT_MS = 60000;

@@ -105,3 +105,112 @@ test("invalid JSON throws JsonDiffError", () => {
     (err) => err instanceof JsonDiffError && err.code === "invalid-json"
   );
 });
+
+test("duplicate object member names are rejected with a path and both offsets", () => {
+  const duplicateError = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      return err;
+    }
+    assert.fail("expected a JsonDiffError");
+  };
+
+  const topLevel = duplicateError(() => parseJsonTokens('{"a":1,"a":2}'));
+  assert.equal(topLevel instanceof JsonDiffError, true);
+  assert.equal(topLevel.code, "duplicate-key");
+  assert.equal(
+    topLevel.message,
+    'Duplicate object member name "a" at $.a (offset 7; first defined at offset 1). ' +
+      "Rename or remove the duplicate member so the JSON structure has no ambiguous keys."
+  );
+
+  const nested = duplicateError(() => parseJsonTokens('{"outer":{"inner":1,"inner":2}}'));
+  assert.equal(nested.code, "duplicate-key");
+  assert.match(nested.message, /at \$\.outer\.inner /);
+  assert.match(nested.message, /Rename or remove/);
+
+  const escaped = duplicateError(() => parseJsonTokens('{"a":1,"\\u0061":2}'));
+  assert.equal(escaped.code, "duplicate-key");
+  assert.equal(
+    escaped.message.includes('Duplicate object member name "\\u0061" at $.a (offset 7; first defined at offset 1).'),
+    true,
+    "the later escaped spelling is reported so the duplicate can be found verbatim"
+  );
+
+  const inArray = duplicateError(() => parseJsonTokens('[{"x":1,"x":2}]'));
+  assert.equal(inArray.code, "duplicate-key");
+  assert.match(inArray.message, /at \$\[0\]\.x /);
+
+  const unusualKey = duplicateError(() => parseJsonTokens('{"a.b":1,"a.b":2}'));
+  assert.equal(unusualKey.code, "duplicate-key");
+  assert.match(unusualKey.message, /at \$\["a\.b"\] /);
+
+  assert.throws(
+    () => diffJson('{"a":1}', '{"a":2,"a":3}'),
+    (err) => err instanceof JsonDiffError && err.code === "duplicate-key" && /at \$\.a /.test(err.message)
+  );
+  assert.throws(
+    () => formatJson('{"a":1,"a":2}'),
+    (err) => err instanceof JsonDiffError && err.code === "duplicate-key"
+  );
+});
+
+function itemsDocument(count, lastValue) {
+  const items = Array.from({ length: count }, (_, index) => (index === count - 1 ? lastValue : index));
+  return `{"items":[${items.join(",")}]}\n`;
+}
+
+test("line diff falls back to a whole-file replacement above the cell limit", () => {
+  // `{"items":[...1996 items]}` formats to 2000 lines: braces, key, array
+  // brackets and one line per item. 2000 x 2000 cells sits exactly on the
+  // 4,000,000 cell limit and still computes a minimal diff.
+  const atLimit = diffJson(itemsDocument(1996, 0), itemsDocument(1996, 999999));
+  assert.equal(atLimit.beforeLineCount, 2000);
+  assert.equal(atLimit.afterLineCount, 2000);
+  assert.equal(atLimit.lineDiffCellLimit, 4000000);
+  assert.equal(atLimit.lineDiffFallback, false);
+  assert.equal(atLimit.lineDiff.some((line) => line.kind === "same"), true);
+  assert.equal(atLimit.lineDiff.filter((line) => line.kind === "remove").length, 1);
+  assert.equal(atLimit.lineDiff.filter((line) => line.kind === "add").length, 1);
+
+  const overLimit = diffJson(itemsDocument(1996, 0), itemsDocument(1997, 0));
+  assert.equal(overLimit.beforeLineCount, 2000);
+  assert.equal(overLimit.afterLineCount, 2001);
+  assert.equal(2000 * 2001 > overLimit.lineDiffCellLimit, true);
+  assert.equal(overLimit.lineDiffFallback, true);
+  assert.equal(overLimit.lineDiff.length, 2000 + 2001);
+  assert.deepEqual(
+    overLimit.lineDiff.slice(0, 3),
+    [
+      { kind: "remove", text: "{", beforeLine: 1, afterLine: null },
+      { kind: "remove", text: '  "items": [', beforeLine: 2, afterLine: null },
+      { kind: "remove", text: "    0,", beforeLine: 3, afterLine: null },
+    ]
+  );
+  const removed = overLimit.lineDiff.filter((line) => line.kind === "remove");
+  const added = overLimit.lineDiff.filter((line) => line.kind === "add");
+  assert.equal(removed.length, 2000);
+  assert.equal(added.length, 2001);
+  assert.equal(overLimit.lineDiff.some((line) => line.kind === "same"), false);
+  assert.deepEqual(added[0], { kind: "add", text: "{", beforeLine: null, afterLine: 1 });
+  assert.deepEqual(added[added.length - 1], { kind: "add", text: "}", beforeLine: null, afterLine: 2001 });
+  assert.equal(removed[removed.length - 1].text, "}");
+  assert.equal(removed[removed.length - 1].beforeLine, 2000);
+});
+
+test("large documents fall back to a whole-file replacement without a quadratic line diff", () => {
+  const before = itemsDocument(12000, 0);
+  const after = itemsDocument(12000, 999999);
+  const started = Date.now();
+  const diff = diffJson(before, after);
+  const elapsed = Date.now() - started;
+
+  assert.equal(diff.lineDiffFallback, true);
+  assert.equal(diff.beforeLineCount, 12004);
+  assert.equal(diff.afterLineCount, 12004);
+  assert.equal(diff.lineDiff.length, 24008);
+  assert.equal(diff.changes.length, 1);
+  assert.deepEqual(diff.changes[0], { path: "$.items[11999]", kind: "changed", before: "0", after: "999999" });
+  assert.ok(elapsed < 5000, `fallback diff took ${elapsed}ms`);
+});

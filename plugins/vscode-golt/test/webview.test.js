@@ -84,7 +84,7 @@ function baseReport(overrides = {}) {
     mode: "optimize",
     source: { path: "/tmp/spec.json", kind: "spec" },
     inputs: { inputPath: "/tmp/input.json", fixturesPath: "/tmp/fixtures", baselinePath: null },
-    tools: { goltverify: { command: "goltverify", version: "0.7.0", binary: "/bin/goltverify" } },
+    tools: { goltverify: { command: "goltverify", version: "0.8.0", binary: "/bin/goltverify" } },
     lint: { ok: true, report: lintReport() },
     trace: null,
     comparison: { ok: true, report: optimizeReport() },
@@ -102,7 +102,7 @@ function candidatePreview(overrides = {}) {
   return {
     mode: "optimize",
     gate: { allowed: true, reasons: [], gate: "verified", fixtures: 2 },
-    tool: { command: "goltverify", version: "0.7.0" },
+    tool: { command: "goltverify", version: "0.8.0" },
     beforeText: '{"big":9007199254740993,"ratio":1.0,"x":"<old>"}\n',
     candidateText: '{"big":9007199254740993,"ratio":1.0,"x":"<new>"}\n',
     beforePretty: '{\n  "big": 9007199254740993,\n  "ratio": 1.0,\n  "x": "<old>"\n}\n',
@@ -553,4 +553,190 @@ test("candidate preview handles an unchanged candidate with muted placeholders",
   assert.equal(html.includes("The candidate JSON is unchanged from the source."), true);
   assert.equal(html.includes("No line differences."), true);
   assert.equal(html.includes('id="confirm-adopt-button"'), true);
+});
+
+test("optimize candidate preview labels the structural diff as changed locations", () => {
+  const html = renderReportHtml(baseReport(), ASSETS, candidatePreview());
+  assert.equal(html.includes("<h3>Changed locations</h3>"), true);
+  assert.match(html, /<table class="diff-changes">/);
+  assert.equal(html.includes("Lift proposal summary"), false);
+  assert.equal(html.includes("Cross-format line diff"), false);
+  assert.equal(html.includes("cross-format rewrite"), false);
+  assert.equal(html.includes("<h3>Diff</h3>"), true);
+});
+
+test("lift candidate preview shows the proposal summary and a cross-format line diff without a root type-changed row", () => {
+  const lift = liftReport({
+    steps: [
+      { step: 0, operation: "shift", status: "rejected", rules: 2, mappedRules: 1 },
+      { step: 1, operation: "modify", status: "lifted", rules: 3, mappedRules: 3 },
+    ],
+    rejections: [
+      { step: 0, operation: "shift", path: "$[0].spec.a", code: "unsupported-path", reason: "alternation" },
+    ],
+  });
+  const report = baseReport({
+    mode: "lift",
+    comparison: { ok: true, report: lift },
+  });
+  const preview = candidatePreview({
+    mode: "lift",
+    changes: [
+      { path: "$", kind: "type-changed", before: "[{\"operation\":\"shift\"}]", after: '{"rules":[]}' },
+    ],
+    lineDiff: [
+      { kind: "remove", text: '[', beforeLine: 1, afterLine: null },
+      { kind: "add", text: '{', beforeLine: null, afterLine: 1 },
+      { kind: "add", text: '  "rules": [', beforeLine: null, afterLine: 2 },
+    ],
+  });
+  const html = renderReportHtml(report, ASSETS, preview);
+
+  assert.equal(html.includes("<h2>Candidate preview</h2>"), true);
+  assert.equal(html.includes("badge-neutral\">cross-format rewrite</span>"), true);
+  assert.equal(html.includes("<h3>Lift proposal summary</h3>"), true);
+  assert.equal(
+    html.includes("2 step(s), 5 rule(s) total, 4 rule(s) mapped."),
+    true
+  );
+  assert.equal(html.includes("<h4>Step statuses</h4>"), true);
+  assert.equal(html.includes("mapped 1 of 2 rule(s)"), true);
+  assert.equal(html.includes("mapped 3 of 3 rule(s)"), true);
+  assert.equal(html.includes("badge-bad\">rejected</span>"), true);
+  assert.equal(html.includes("badge-ok\">lifted</span>"), true);
+  assert.equal(html.includes("<h4>Rule count</h4>"), true);
+  assert.equal(
+    html.includes("5 rule(s) across 2 step(s); 4 rule(s) mapped into the candidate mapping table."),
+    true
+  );
+  assert.equal(html.includes("<h4>Rejections</h4>"), true);
+  assert.equal(html.includes("unsupported-path"), true);
+  assert.equal(html.includes("alternation"), true);
+  assert.equal(html.includes("<h4>Metadata</h4>"), true);
+  assert.equal(html.includes("Recoverable: copy rules"), true);
+  assert.equal(html.includes("Unrecoverable: original lookup table names"), true);
+  assert.equal(html.includes("<h4>Adoption block</h4>"), true);
+  assert.equal(html.includes("No adoption block was reported."), true);
+
+  assert.equal(html.includes("<h3>Cross-format line diff</h3>"), true);
+  assert.equal(
+    html.includes("This compares a chainr spec with a mapping table. The line view is a cross-format rewrite and does not imply one-to-one rule correspondence."),
+    true
+  );
+  assert.equal(html.includes("<h3>Changed locations</h3>"), false);
+  assert.equal(html.includes("type-changed"), false, "the root type change of a chainr-vs-table diff is never shown");
+  assert.equal(html.includes("diff-changes"), false);
+  assert.equal(html.includes("Preview only: nothing has been written."), true);
+  assert.match(html, /<button id="confirm-adopt-button"[^>]*>/);
+  assert.match(html, /<button id="cancel-preview-button"[^>]*>/);
+});
+
+test("lift candidate preview reports missing rejections, metadata and adoption blocks explicitly", () => {
+  const report = baseReport({ mode: "lift", comparison: { ok: true, report: liftReport() } });
+  report.comparison.report.proposal.metadata = { recoverable: [], unrecoverable: [] };
+  const html = renderReportHtml(report, ASSETS, candidatePreview({ mode: "lift" }));
+  assert.equal(html.includes("0 step(s), 0 rule(s) total, 0 rule(s) mapped."), true);
+  assert.equal(html.includes("No steps were reported."), true);
+  assert.equal(html.includes("No lift rejections were reported."), true);
+  assert.equal(html.includes("Recoverable: none reported"), true);
+  assert.equal(html.includes("Unrecoverable: none reported"), true);
+  assert.equal(html.includes("No adoption block was reported."), true);
+});
+
+test("candidate preview labels a wrapped source without exposing the wrapper object", () => {
+  const fromPreview = renderReportHtml(baseReport(), ASSETS, candidatePreview({ wrapped: true }));
+  assert.equal(fromPreview.includes("Rules extracted from the wrapper"), true);
+  assert.equal(fromPreview.includes("badge-neutral\">wrapped source</span>"), true);
+  assert.equal(
+    fromPreview.includes("only the top-level <code>conversionRules</code> array is compared as the original-spec side"),
+    true
+  );
+
+  const fromReport = renderReportHtml(
+    baseReport({ source: { path: "/tmp/rule.json", kind: "spec", wrapped: true } }),
+    ASSETS,
+    candidatePreview({ wrapped: false })
+  );
+  assert.equal(fromReport.includes("Rules extracted from the wrapper"), true);
+  assert.equal(fromReport.includes("badge-neutral\">wrapped spec</span>"), true);
+
+  const plain = renderReportHtml(baseReport(), ASSETS, candidatePreview({ wrapped: false }));
+  assert.equal(plain.includes("Rules extracted from the wrapper"), false);
+});
+
+test("candidate preview discloses a whole-file replacement when the line diff fell back", () => {
+  const fallback = renderReportHtml(
+    baseReport(),
+    ASSETS,
+    candidatePreview({ lineDiffFallback: true, lineDiffCellLimit: 4000000 })
+  );
+  assert.equal(fallback.includes("badge-warn\">whole-file replacement</span>"), true);
+  assert.equal(
+    fallback.includes(
+      "The line diff exceeded the 4,000,000 line-pair cell limit, so this view falls back to listing every source line as removed and every candidate line as added instead of computing a minimal diff."
+    ),
+    true
+  );
+
+  const customLimit = renderReportHtml(
+    baseReport(),
+    ASSETS,
+    candidatePreview({ lineDiffFallback: true, lineDiffCellLimit: 2500000 })
+  );
+  assert.equal(customLimit.includes("2,500,000 line-pair cell limit"), true);
+
+  const normal = renderReportHtml(baseReport(), ASSETS, candidatePreview({ lineDiffFallback: false }));
+  assert.equal(normal.includes("whole-file replacement"), false);
+});
+
+test("a preview blocked by duplicate keys shows the error and offers no adoption action", () => {
+  const message =
+    'Duplicate object member name "a" at $.rules<0> (offset 40; first defined at offset 12). ' +
+    "Rename or remove the duplicate member so the JSON structure has no ambiguous keys. <script>alert(1)</script>";
+  const html = renderReportHtml(baseReport(), ASSETS, null, { code: "duplicate-key", message });
+  assert.equal(html.includes("<h2>Preview blocked</h2>"), true);
+  assert.equal(html.includes("badge-bad\">duplicate-key</span>"), true);
+  assert.equal(html.includes("Duplicate object member name"), true);
+  assert.equal(html.includes("Rename or remove the duplicate member"), true);
+  assert.equal(html.includes("$.rules&lt;0&gt;"), true);
+  assert.equal(html.includes("<script>alert(1)</script>"), false, "the error message is escaped");
+  assert.equal(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), true);
+  assert.equal(
+    html.includes(
+      "No candidate preview is available and no adoption action is offered. Fix the reported JSON error, then rerun the comparison to preview a new candidate."
+    ),
+    true
+  );
+  assert.equal(html.includes(CAVEAT), true);
+  assert.equal(html.includes("Candidate preview"), false);
+  assert.equal(html.includes("Preview only: nothing has been written."), false);
+  assert.equal(html.includes('id="confirm-adopt-button"'), false);
+  assert.equal(html.includes('id="adopt-button"'), false);
+  assert.equal(html.includes('id="cancel-preview-button"'), false);
+  assert.equal(html.includes("Adoption allowed"), false);
+});
+
+test("candidate preview keeps large integers and decimal literals byte-for-byte in every view", () => {
+  const html = renderReportHtml(
+    baseReport(),
+    ASSETS,
+    candidatePreview({
+      beforeText: '{"big":9007199254740993,"ratio":1.0}\n',
+      candidateText: '{"big":9007199254740993,"ratio":1.0}\n',
+      beforePretty: '{\n  "big": 9007199254740993,\n  "ratio": 1.0\n}\n',
+      afterPretty: '{\n  "big": 9007199254740993,\n  "ratio": 1.0\n}\n',
+      changes: [],
+      lineDiff: [
+        { kind: "same", text: "{", beforeLine: 1, afterLine: 1 },
+        { kind: "same", text: '  "big": 9007199254740993,', beforeLine: 2, afterLine: 2 },
+        { kind: "same", text: '  "ratio": 1.0', beforeLine: 3, afterLine: 3 },
+        { kind: "same", text: "}", beforeLine: 4, afterLine: 4 },
+      ],
+    })
+  );
+  assert.equal(html.includes("9007199254740993"), true);
+  assert.equal(html.includes("9007199254740992"), false, "the large integer must not be rounded through a JavaScript number");
+  assert.equal(html.includes("&quot;big&quot;: 9007199254740993"), true);
+  assert.equal(html.includes("&quot;ratio&quot;: 1.0"), true);
+  assert.equal(html.includes("&quot;ratio&quot;:1.0"), true);
 });

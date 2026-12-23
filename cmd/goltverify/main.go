@@ -33,6 +33,13 @@
 // equivalent; a known difference recorded as an adoption block refuses -out
 // with blocked-candidate even on a verified gate.
 //
+// With -optimize or -lift and -out, the optional -expect-before-hash,
+// -expect-after-hash and -expect-fixtures-hash flags guard the write: they are
+// an all-or-none group that names the canonical hashes of the comparison the
+// caller previewed. The command checks them against the program and fixtures
+// it is about to compare before creating or modifying the output, and returns
+// stale-preview (exit 1) without writing a candidate when any hash differs.
+//
 // The JSON report goes to stdout unless -out names a file; -text writes a
 // compact summary instead. With -error-format json a failure is written to
 // stderr as one JSON object carrying a stable code and the location of the
@@ -46,9 +53,10 @@
 // Exit status is 0 when the comparison completed, 1 when a program is rejected
 // or cannot be decoded, a fixture source cannot be decoded,
 // -fail-on-mismatch or -fail-on-unverified sees a gate other than verified,
-// -optimize or -lift has no candidate for -out, or -lift -out sees a gate other
-// than verified or an adoption block, and 2 when the arguments are wrong or a
-// file cannot be read or written.
+// -optimize or -lift has no candidate for -out, -lift -out sees a gate other
+// than verified or an adoption block, or -out sees an expected hash that does
+// not match (stale-preview), and 2 when the arguments are wrong or a file
+// cannot be read or written.
 package main
 
 import (
@@ -60,6 +68,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/internal/buildinfo"
@@ -76,7 +85,7 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if buildinfo.Requested(args, "before", "after", "fixtures", "out", "error-format", "spec") {
+	if buildinfo.Requested(args, "before", "after", "fixtures", "out", "error-format", "spec", "expect-before-hash", "expect-after-hash", "expect-fixtures-hash") {
 		fmt.Fprintf(stdout, "goltverify %s\n", buildinfo.String())
 		return 0
 	}
@@ -98,6 +107,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	optimizeMode := flags.Bool("optimize", false, "propose conservative rewrites of the spec given with -spec and verify the candidate")
 	liftMode := flags.Bool("lift", false, "propose a mapping table for the spec given with -spec and verify the candidate")
 	failOnUnverified := flags.Bool("fail-on-unverified", false, "exit 1 when the gate is not verified; with -optimize or -lift")
+	expectBeforeHash := flags.String("expect-before-hash", "", "with -optimize or -lift and -out, require this canonical beforeHash before writing the candidate")
+	expectAfterHash := flags.String("expect-after-hash", "", "with -optimize or -lift and -out, require this canonical afterHash before writing the candidate")
+	expectFixturesHash := flags.String("expect-fixtures-hash", "", "with -optimize or -lift and -out, require this canonical fixturesHash before writing the candidate")
 	errorFormatFlag := flags.String("error-format", errorreport.FormatText, "write errors as text or as a JSON object: text or json")
 	version := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
@@ -119,9 +131,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "goltverify %s\n", buildinfo.String())
 		return 0
 	}
+	set := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	expected := expectedHashes{before: *expectBeforeHash, after: *expectAfterHash, fixtures: *expectFixturesHash}
+	expectRequested := set["expect-before-hash"] || set["expect-after-hash"] || set["expect-fixtures-hash"]
+	if expectRequested {
+		if !set["expect-before-hash"] || !set["expect-after-hash"] || !set["expect-fixtures-hash"] {
+			return fail(errorreport.CodeUsage, errors.New("-expect-before-hash, -expect-after-hash and -expect-fixtures-hash must be given together"), 2)
+		}
+		if !expected.enabled() {
+			return fail(errorreport.CodeUsage, errors.New("-expect-before-hash, -expect-after-hash and -expect-fixtures-hash must not be empty"), 2)
+		}
+	}
 	if *liftMode {
 		if *optimizeMode {
 			return fail(errorreport.CodeUsage, errors.New("-lift cannot be combined with -optimize"), 2)
+		}
+		if expectRequested && *outPath == "" {
+			return fail(errorreport.CodeUsage, errors.New("-expect-before-hash, -expect-after-hash and -expect-fixtures-hash require -out with -lift"), 2)
 		}
 		if *specPath == "" {
 			return fail(errorreport.CodeUsage, errors.New("-lift requires -spec"), 2)
@@ -135,9 +162,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if flags.NArg() != 0 {
 			return fail(errorreport.CodeUsage, fmt.Errorf("unexpected argument %q", flags.Arg(0)), 2)
 		}
-		return runLift(*specPath, *fixturesPath, *outPath, *text, *failOnUnverified, errorFormat, stdout, stderr)
+		return runLift(*specPath, *fixturesPath, *outPath, expected, *text, *failOnUnverified, errorFormat, stdout, stderr)
 	}
 	if *optimizeMode {
+		if expectRequested && *outPath == "" {
+			return fail(errorreport.CodeUsage, errors.New("-expect-before-hash, -expect-after-hash and -expect-fixtures-hash require -out with -optimize"), 2)
+		}
 		if *specPath == "" {
 			return fail(errorreport.CodeUsage, errors.New("-optimize requires -spec"), 2)
 		}
@@ -150,7 +180,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if flags.NArg() != 0 {
 			return fail(errorreport.CodeUsage, fmt.Errorf("unexpected argument %q", flags.Arg(0)), 2)
 		}
-		return runOptimize(*specPath, *fixturesPath, *outPath, *text, *failOnUnverified, errorFormat, stdout, stderr)
+		return runOptimize(*specPath, *fixturesPath, *outPath, expected, *text, *failOnUnverified, errorFormat, stdout, stderr)
+	}
+	if expectRequested {
+		return fail(errorreport.CodeUsage, errors.New("-expect-before-hash, -expect-after-hash and -expect-fixtures-hash require -optimize or -lift with -out"), 2)
 	}
 	if *specPath != "" {
 		return fail(errorreport.CodeUsage, errors.New("-spec requires -optimize or -lift"), 2)
@@ -206,12 +239,49 @@ type optimizeReport struct {
 	Verification  *verify.Comparison `json:"verification"`
 }
 
+// expectedHashes holds the optional canonical hashes a caller expects the
+// comparison behind -out to match. The flags are an all-or-none group, so
+// any enabled value means all three were supplied and are non-empty.
+type expectedHashes struct {
+	before   string
+	after    string
+	fixtures string
+}
+
+func (e expectedHashes) enabled() bool {
+	return e.before != "" && e.after != "" && e.fixtures != ""
+}
+
+// check reports a stale preview when any expected canonical hash differs from
+// the comparison the command is about to write a candidate from. Formatting or
+// comment changes that preserve the canonical hashes do not stale a preview.
+func (e expectedHashes) check(comparison *verify.Comparison) error {
+	if !e.enabled() {
+		return nil
+	}
+	var stale []string
+	if e.before != comparison.BeforeHash {
+		stale = append(stale, "-expect-before-hash")
+	}
+	if e.after != comparison.AfterHash {
+		stale = append(stale, "-expect-after-hash")
+	}
+	if e.fixtures != comparison.FixturesHash {
+		stale = append(stale, "-expect-fixtures-hash")
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	return fmt.Errorf("stale preview: %s does not match the compared program or fixtures; rerun the comparison and preview the candidate again", strings.Join(stale, ", "))
+}
+
 // runOptimize proposes conservative rewrites for one chainr spec, verifies the
 // candidate against the original on the fixtures, and writes the report to
-// stdout. -out writes the candidate spec only when the verification gate is
-// verified, and never the input path. When no pass applied a rewrite, or the
-// gate is not verified, -out writes nothing and exits 1.
-func runOptimize(specPath, fixturesPath, outPath string, text, failOnUnverified bool, errorFormat string, stdout, stderr io.Writer) int {
+// stdout. -out writes the candidate spec only when any expected hashes match
+// and the verification gate is verified, and never the input path. When no
+// pass applied a rewrite, the gate is not verified, or the hashes are stale,
+// -out writes nothing and exits 1.
+func runOptimize(specPath, fixturesPath, outPath string, expected expectedHashes, text, failOnUnverified bool, errorFormat string, stdout, stderr io.Writer) int {
 	fail := func(code string, err error, status int) int {
 		errorreport.Write(stderr, "goltverify", errorFormat, code, err)
 		return status
@@ -260,6 +330,9 @@ func runOptimize(specPath, fixturesPath, outPath string, text, failOnUnverified 
 		return fail(errorreport.CodeIO, err, 2)
 	}
 	if outPath != "" {
+		if err := expected.check(comparison); err != nil {
+			return fail(errorreport.CodeStalePreview, err, 1)
+		}
 		if proposal.Candidate == nil {
 			return fail(errorreport.CodeNoCandidate, errors.New("no candidate to write: no pass applied a rewrite"), 1)
 		}
@@ -285,11 +358,11 @@ type liftReport struct {
 
 // runLift proposes a mapping table for one chainr spec, verifies the candidate
 // table against the original on the fixtures, and writes the report to stdout.
-// -out writes the candidate table only when the spec is liftable and the
-// verification gate is verified, and never the input path. A spec that is not
-// liftable or a gate that is not verified writes no candidate, so -out writes
-// nothing and exits 1.
-func runLift(specPath, fixturesPath, outPath string, text, failOnUnverified bool, errorFormat string, stdout, stderr io.Writer) int {
+// -out writes the candidate table only when any expected hashes match, the spec
+// is liftable and the verification gate is verified, and never the input path.
+// A spec that is not liftable, a gate that is not verified or stale hashes
+// write no candidate, so -out writes nothing and exits 1.
+func runLift(specPath, fixturesPath, outPath string, expected expectedHashes, text, failOnUnverified bool, errorFormat string, stdout, stderr io.Writer) int {
 	fail := func(code string, err error, status int) int {
 		errorreport.Write(stderr, "goltverify", errorFormat, code, err)
 		return status
@@ -348,6 +421,9 @@ func runLift(specPath, fixturesPath, outPath string, text, failOnUnverified bool
 		return fail(errorreport.CodeIO, err, 2)
 	}
 	if outPath != "" {
+		if err := expected.check(comparison); err != nil {
+			return fail(errorreport.CodeStalePreview, err, 1)
+		}
 		if proposal.Candidate == nil {
 			return fail(errorreport.CodeNoCandidate, errors.New("no candidate to write: the spec is not liftable"), 1)
 		}

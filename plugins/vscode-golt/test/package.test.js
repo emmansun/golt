@@ -63,7 +63,7 @@ test("extension manifest matches the commands and settings the extension registe
   assert.ok(configuration);
   assert.equal(configuration.type, "string");
   assert.equal(configuration.default, "");
-  assert.match(configuration.markdownDescription, /v0\.7\.0/);
+  assert.match(configuration.markdownDescription, /v0\.8\.0/);
   assert.match(configuration.markdownDescription, /PATH/);
   assert.match(configuration.markdownDescription, /never downloads or bundles/);
 });

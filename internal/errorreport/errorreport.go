@@ -29,6 +29,7 @@ const (
 	CodeNoCandidate         = "no-candidate"
 	CodeUnverifiedCandidate = "unverified-candidate"
 	CodeBlockedCandidate    = "blocked-candidate"
+	CodeStalePreview        = "stale-preview"
 	CodeTransform           = "transform-error"
 	CodeInternal            = "internal-error"
 )

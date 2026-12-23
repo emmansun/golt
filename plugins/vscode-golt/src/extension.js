@@ -45,7 +45,7 @@ function ensurePanel() {
       localResourceRoots: [mediaRoot],
     }
   );
-  const state = { panel, mediaRoot, report: null, preview: null };
+  const state = { panel, mediaRoot, report: null, preview: null, previewError: null };
   reportPanel = state;
   panel.onDidDispose(() => {
     if (reportPanel === state) {
@@ -56,10 +56,11 @@ function ensurePanel() {
   return state;
 }
 
-function showReport(report, preview = null) {
+function showReport(report, preview = null, previewError = null) {
   const state = ensurePanel();
   state.report = report;
   state.preview = preview || null;
+  state.previewError = previewError || null;
   state.panel.title = `golt: ${report.mode} - ${path.basename(report.source.path)}`;
   const webview = state.panel.webview;
   const nonce = crypto.randomBytes(16).toString("base64");
@@ -73,7 +74,8 @@ function showReport(report, preview = null) {
       reportScriptUri: scriptUri.toString(),
       reportStyleUri: styleUri.toString(),
     },
-    state.preview
+    state.preview,
+    state.previewError
   );
   state.panel.reveal(vscode.ViewColumn.Beside, true);
 }
@@ -162,25 +164,85 @@ async function previewFromReport(state, report) {
       return;
     }
     gateForAdoptableReport(report);
-    const preview = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `golt: previewing ${report.mode} candidate` },
-      () => previewCandidate({
-        mode: report.mode,
-        sourcePath: report.source.path,
-        fixturesPath: report.inputs.fixturesPath || undefined,
-        fixturesSource: report.inputs.fixturesSource || undefined,
-        report: report.comparison.report,
-        cliDirectory: configuredCliDirectory(),
-      })
-    );
+    const preview = await buildCandidatePreview(report);
     showReport(report, preview);
-    vscode.window.showInformationMessage(
-      `golt: candidate preview ready (${preview.changes.length} change(s)). Nothing was written; confirm to choose a new file path.`
-    );
+    vscode.window.showInformationMessage(previewReadyMessage(preview));
   } catch (err) {
-    vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`);
+    if (err && err.code === "stale-preview") {
+      await refreshStalePreview(state, report, err);
+    } else if (err && err.code === "duplicate-key") {
+      showReport(report, null, { code: err.code, message: err.message });
+      vscode.window.showErrorMessage(`golt: ${err.message}`);
+    } else {
+      vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`);
+    }
   } finally {
     notifyEnableAdopt(state);
+  }
+}
+
+function buildCandidatePreview(report) {
+  return vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `golt: previewing ${report.mode} candidate` },
+    () => previewCandidate({
+      mode: report.mode,
+      sourcePath: report.source.path,
+      fixturesPath: report.inputs.fixturesPath || undefined,
+      fixturesSource: report.inputs.fixturesSource || undefined,
+      report: report.comparison.report,
+      cliDirectory: configuredCliDirectory(),
+    })
+  );
+}
+
+function previewReadyMessage(preview) {
+  if (preview.mode === "lift") {
+    return "golt: candidate preview ready (cross-format rewrite; see the proposal summary and cross-format line diff). Nothing was written; confirm to choose a new file path.";
+  }
+  return `golt: candidate preview ready (${preview.changes.length} change(s)). Nothing was written; confirm to choose a new file path.`;
+}
+
+// The preview was built from one comparison. When the CLI reports that the
+// program or fixtures no longer match the canonical hashes, the old preview is
+// discarded and the complete Optimize or Lift comparison is rerun before a new
+// preview is shown. The refreshed preview always requires a fresh confirmation.
+async function refreshStalePreview(state, report, cause) {
+  state.preview = null;
+  state.previewError = null;
+  showReport(report);
+  const mode = report.mode;
+  const selections = reportSelections(report);
+  let refreshed;
+  try {
+    if (!(await ensureSelectedFilesSaved(mode, selections))) {
+      return;
+    }
+    refreshed = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `golt: refreshing ${mode} comparison` },
+      () => runWorkflow({ mode, ...selections, cliDirectory: configuredCliDirectory() })
+    );
+  } catch (err) {
+    vscode.window.showErrorMessage(
+      `golt: the previous preview is stale and the ${mode} comparison could not be rerun: ${(err && err.message) || String(err)}`
+    );
+    return;
+  }
+  showReport(refreshed);
+  try {
+    gateForAdoptableReport(refreshed);
+    const preview = await buildCandidatePreview(refreshed);
+    showReport(refreshed, preview);
+    const detail = cause && cause.message ? cause.message : "The source or fixtures changed since the preview.";
+    vscode.window.showInformationMessage(
+      `golt: ${detail} The ${mode} comparison and candidate preview were refreshed; review the new preview and confirm again to write a candidate.`
+    );
+  } catch (err) {
+    if (err && err.code === "duplicate-key") {
+      showReport(refreshed, null, { code: err.code, message: err.message });
+    }
+    vscode.window.showErrorMessage(
+      `golt: the previous preview is stale and the refreshed preview is not available: ${(err && err.message) || String(err)}`
+    );
   }
 }
 
@@ -242,6 +304,10 @@ async function adoptFromReport(state, report) {
       `golt: candidate written to ${written.targetPath}. Verified on ${written.gate.fixtures} fixture(s), not an equivalence proof.`
     );
   } catch (err) {
+    if (err && err.code === "stale-preview") {
+      await refreshStalePreview(state, report, err);
+      return;
+    }
     if (err && err.code === "candidate-changed" && state.preview) {
       state.preview = null;
       showReport(report);

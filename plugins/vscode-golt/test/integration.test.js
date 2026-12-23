@@ -38,13 +38,18 @@ let rootDir;
 let binDir;
 let devDir;
 let oldDir;
+let releasedDir;
+const releasedTag = "v0.7.1";
+const hasReleasedTag =
+  spawnSync("git", ["-C", repoRoot, "rev-parse", "--verify", "--quiet", `refs/tags/${releasedTag}`], { stdio: "ignore" })
+    .status === 0;
 
-function integration(name, fn) {
+function integration(name, fn, skip) {
   if (!goReady) {
     test(name, { skip: "go toolchain is not on PATH" }, () => {});
     return;
   }
-  test(name, fn);
+  test(name, skip ? { skip } : {}, fn);
 }
 
 before(() => {
@@ -59,7 +64,7 @@ before(() => {
   fs.mkdirSync(devDir);
   fs.mkdirSync(oldDir);
 
-  const ldflags = "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.7.0";
+  const ldflags = "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.8.0";
   execFileSync(
     "go",
     [
@@ -82,7 +87,7 @@ before(() => {
     [
       "build",
       "-ldflags",
-      "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.6.0",
+      "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.7.1",
       "-o",
       oldDir + path.sep,
       "./cmd/goltlint",
@@ -103,6 +108,37 @@ before(() => {
     const destination = path.join(devDir, `${command}${executableSuffix}`);
     fs.copyFileSync(path.join(binDir, `${command}${executableSuffix}`), destination);
     fs.chmodSync(destination, 0o755);
+  }
+
+  if (hasReleasedTag) {
+    releasedDir = path.join(rootDir, `released-${releasedTag}`);
+    fs.mkdirSync(releasedDir);
+    const sourceDir = fs.mkdtempSync(path.join(rootDir, "released-source-"));
+    const archivePath = path.join(sourceDir, "source.tar");
+    const archived = spawnSync("git", ["-C", repoRoot, "archive", "--format=tar", "-o", archivePath, releasedTag], {
+      encoding: "utf8",
+    });
+    if (archived.status !== 0) {
+      throw new Error(`git archive ${releasedTag} failed: ${archived.stderr || archived.stdout}`);
+    }
+    const extracted = spawnSync("tar", ["-xf", archivePath, "-C", sourceDir], { encoding: "utf8" });
+    if (extracted.status !== 0) {
+      throw new Error(`extracting ${releasedTag} failed: ${extracted.stderr || extracted.stdout}`);
+    }
+    execFileSync(
+      "go",
+      [
+        "build",
+        "-ldflags",
+        `-X github.com/emmansun/golt/internal/buildinfo.Version=${releasedTag}`,
+        "-o",
+        releasedDir + path.sep,
+        "./cmd/goltlint",
+        "./cmd/golttrace",
+        "./cmd/goltverify",
+      ],
+      { cwd: sourceDir, stdio: "pipe" }
+    );
   }
 });
 
@@ -128,7 +164,7 @@ function reasonCodes(reasons) {
 
 integration("real CLI satisfies the version contract and refuses unstamped builds", async () => {
   const checked = await checkCommand("goltverify", { cliDirectory: binDir });
-  assert.equal(checked.version, "0.7.0");
+  assert.equal(checked.version, "0.8.0");
 
   await assert.rejects(
     () => checkCommand("goltverify", { cliDirectory: devDir }),
@@ -151,13 +187,96 @@ integration("real CLI satisfies the version contract and refuses unstamped build
   );
 });
 
+integration(
+  "released v0.7.1 CLI cannot preview candidates and is refused by the v0.8.0 contract",
+  async () => {
+    const dir = workspace({
+      "spec.json": OPTIMIZE_SPEC,
+      "fixtures.json": FIXTURE_ONE,
+      "output.json": "keep me\n",
+    });
+    const sourcePath = path.join(dir, "spec.json");
+    const fixturesPath = path.join(dir, "fixtures.json");
+    const outputPath = path.join(dir, "output.json");
+    const binary = path.join(releasedDir, `goltverify${executableSuffix}`);
+
+    const version = execFileSync(binary, ["-version"], { encoding: "utf8" });
+    assert.match(version, /0\.7\.1/);
+
+    // The released CLI has no M1 preview flags; show the usage failure the
+    // extension must prevent by refusing the version before any candidate run.
+    const direct = spawnSync(
+      binary,
+      [
+        "-optimize",
+        "-spec",
+        sourcePath,
+        "-fixtures",
+        fixturesPath,
+        "-expect-before-hash",
+        "before",
+        "-expect-after-hash",
+        "after",
+        "-expect-fixtures-hash",
+        "fixtures",
+        "-out",
+        outputPath,
+        "-error-format",
+        "json",
+      ],
+      { encoding: "utf8" }
+    );
+    assert.equal(direct.status, 2);
+    assert.match(direct.stderr, /expect-before-hash/);
+    assert.equal(fs.readFileSync(outputPath, "utf8"), "keep me\n");
+
+    await assert.rejects(
+      () => checkCommand("goltverify", { cliDirectory: releasedDir }),
+      (err) =>
+        err instanceof CliError &&
+        err.code === "cli-version-too-old" &&
+        err.version === "0.7.1" &&
+        /required golt v0\.8\.0/.test(err.message)
+    );
+
+    const report = await runWorkflow({ mode: "optimize", sourcePath, fixturesPath, cliDirectory: binDir });
+    await assert.rejects(
+      () =>
+        previewCandidate({
+          mode: "optimize",
+          sourcePath,
+          fixturesPath,
+          report: report.comparison.report,
+          cliDirectory: releasedDir,
+        }),
+      (err) =>
+        err instanceof CliError &&
+        err.code === "cli-version-too-old" &&
+        /required golt v0\.8\.0/.test(err.message)
+    );
+
+    const beforeListing = fs.readdirSync(dir).sort();
+    const cli = activateCliExtension({ cliDirectory: releasedDir, saveTarget: path.join(dir, "should-not-exist.json") });
+    await cli.handlers.get("golt.optimizeSpec")(fileUri(sourcePath));
+    await cli.handlers.get("golt.liftSpec")(fileUri(sourcePath));
+    assert.equal(cli.calls.errors.length, 2);
+    for (const args of cli.calls.errors) {
+      assert.match(args[0], /0\.7\.1 is older than the required golt v0\.8\.0/);
+    }
+    assert.equal(cli.calls.saveDialogs.length, 0);
+    assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing);
+    assert.equal(fs.readFileSync(outputPath, "utf8"), "keep me\n");
+  },
+  hasReleasedTag ? undefined : "git tag v0.7.1 is not available"
+);
+
 integration("missing binaries fail closed before any report renders", async () => {
   const dir = workspace({ "table.json": TABLE_AB });
   const empty = path.join(dir, "empty-cli");
   fs.mkdirSync(empty);
   await assert.rejects(
     () => runWorkflow({ mode: "review", sourcePath: path.join(dir, "table.json"), cliDirectory: empty }),
-    (err) => err instanceof CliError && err.code === "cli-not-found" && /v0\.7\.0/.test(err.message)
+    (err) => err instanceof CliError && err.code === "cli-not-found" && /v0\.8\.0/.test(err.message)
   );
 });
 
@@ -176,7 +295,7 @@ integration("review keeps a lint exit 1 report and records a trace error without
   assert.equal(lintReport.schemaVersion, 1);
   assert.equal(lintReport.mode, "review");
   assert.equal(lintReport.source.kind, "spec");
-  assert.equal(lintReport.tools.goltlint.version, "0.7.0");
+  assert.equal(lintReport.tools.goltlint.version, "0.8.0");
   assert.equal(lintReport.lint.ok, true, "goltlint exit 1 still carries a JSON report");
   assert.ok(lintReport.lint.report.findings.some((finding) => finding.severity === "error"));
   assert.equal(lintReport.trace, null);
@@ -607,7 +726,8 @@ integration("preview and adopt preserve exact JSON number literals and object me
 });
 
 integration("adoptCandidate re-verifies the current spec and fixtures before writing", async () => {
-  // Changing the spec after the report makes goltverify answer no-candidate.
+  // Changing the spec after the report makes the preview stale; goltverify must
+  // reject it before writing any candidate.
   const changed = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
   const changedSource = path.join(changed, "spec.json");
   const changedFixtures = path.join(changed, "fixtures.json");
@@ -637,7 +757,7 @@ integration("adoptCandidate re-verifies the current spec and fixtures before wri
         report: changedReport.comparison.report,
         cliDirectory: binDir,
       }),
-    (err) => err instanceof CliError && err.code === "no-candidate"
+    (err) => err instanceof CliError && err.code === "stale-preview" && /stale preview/i.test(err.message)
   );
   assert.equal(fs.existsSync(changedTarget), false, "a candidate refused by fresh verification is not written");
   assert.equal(fs.readFileSync(changedSource, "utf8"), SHIFT_SPEC);
@@ -761,7 +881,7 @@ integration("adoptCandidate refuses a changed candidate and any fixtures overwri
         report: report.comparison.report,
         cliDirectory: binDir,
       }),
-    (err) => err instanceof AdoptionError && err.code === "candidate-changed"
+    (err) => err instanceof CliError && err.code === "stale-preview" && /stale preview/i.test(err.message)
   );
   assert.equal(fs.existsSync(targetPath), false, "a candidate different from the preview is not written");
   assert.equal(fs.readFileSync(sourcePath, "utf8"), changedSpec);
@@ -792,7 +912,7 @@ integration("adoptCandidate refuses a changed candidate and any fixtures overwri
   assert.equal(fs.readFileSync(freshSource, "utf8"), OPTIMIZE_SPEC);
 });
 
-integration("adoptCandidate rejects written bytes that differ from the preview", async () => {
+integration("adoptCandidate rejects a stale preview before writing and a readback mismatch after writing", async () => {
   const dir = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
   const sourcePath = path.join(dir, "spec.json");
   const fixturesPath = path.join(dir, "fixtures.json");
@@ -812,7 +932,7 @@ integration("adoptCandidate rejects written bytes that differ from the preview",
       candidateRuns += 1;
       if (candidateRuns === 2) {
         // Simulate an external process changing the spec after the pre-write
-        // verification but before the target is written.
+        // verification was requested but before the CLI checks the hashes.
         fs.writeFileSync(sourcePath, changedSpec);
       }
     }
@@ -830,6 +950,50 @@ integration("adoptCandidate rejects written bytes that differ from the preview",
         cliDirectory: binDir,
         runCommand: racingRun,
       }),
+    (err) => err instanceof CliError && err.code === "stale-preview" && /stale preview/i.test(err.message)
+  );
+  assert.equal(candidateRuns, 2);
+  assert.equal(fs.existsSync(targetPath), false, "a stale preview writes no candidate");
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), changedSpec);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
+
+  // If the file at the target differs from the previewed bytes after goltverify
+  // writes it, adoption reports the mismatch and leaves the file for inspection.
+  const raceDir = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
+  const raceSource = path.join(raceDir, "spec.json");
+  const raceFixtures = path.join(raceDir, "fixtures.json");
+  const raceTarget = path.join(raceDir, "candidate.json");
+  const raceReport = await runWorkflow({ mode: "optimize", sourcePath: raceSource, fixturesPath: raceFixtures, cliDirectory: binDir });
+  const racePreview = await previewCandidate({
+    mode: "optimize",
+    sourcePath: raceSource,
+    fixturesPath: raceFixtures,
+    report: raceReport.comparison.report,
+    cliDirectory: binDir,
+  });
+  let raceRuns = 0;
+  const tamperingRun = async (command, args, options) => {
+    const result = await runCommand(command, args, options);
+    if (args.includes("-optimize")) {
+      raceRuns += 1;
+      if (raceRuns === 2) {
+        fs.writeFileSync(args[args.indexOf("-out") + 1], "tampered after write\n");
+      }
+    }
+    return result;
+  };
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: raceSource,
+        fixturesPath: raceFixtures,
+        targetPath: raceTarget,
+        expectedCandidateText: racePreview.candidateText,
+        report: raceReport.comparison.report,
+        cliDirectory: binDir,
+        runCommand: tamperingRun,
+      }),
     (err) =>
       err instanceof AdoptionError &&
       err.code === "candidate-changed" &&
@@ -837,11 +1001,11 @@ integration("adoptCandidate rejects written bytes that differ from the preview",
       /left at/i.test(err.message) &&
       /preview the candidate again/i.test(err.message)
   );
-  assert.equal(candidateRuns, 2);
-  assert.equal(fs.existsSync(targetPath), true, "the mismatched written file is reported rather than silently accepted");
-  assert.match(fs.readFileSync(targetPath, "utf8"), /"c"/);
-  assert.equal(fs.readFileSync(sourcePath, "utf8"), changedSpec);
-  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
+  assert.equal(raceRuns, 2);
+  assert.equal(fs.existsSync(raceTarget), true, "the mismatched written file is reported rather than silently accepted");
+  assert.equal(fs.readFileSync(raceTarget, "utf8"), "tampered after write\n");
+  assert.equal(fs.readFileSync(raceSource, "utf8"), OPTIMIZE_SPEC);
+  assert.equal(fs.readFileSync(raceFixtures, "utf8"), FIXTURE_ONE);
 });
 
 integration("lift preview refuses an adoptionBlock despite a verified fixture gate", async () => {
@@ -1053,7 +1217,7 @@ integration("extension commands run Review, Optimize and Lift against the real C
   assert.match(cli.panel.webview.html, /id="adopt-button"/);
 });
 
-integration("extension confirm refuses a candidate that changed after preview", async () => {
+integration("extension confirm refreshes a stale preview and requires fresh confirmation", async () => {
   const dir = workspace({
     "rules.json": OPTIMIZE_SPEC,
     "fixtures.json": FIXTURE_ONE,
@@ -1072,14 +1236,14 @@ integration("extension confirm refuses a candidate that changed after preview", 
   fs.writeFileSync(sourcePath, changedSpec);
   await cli.panel.webview.messageHandler({ type: "confirm-adopt" });
 
-  assert.equal(cli.calls.errors.length, 1);
-  assert.match(cli.calls.errors[0][0], /changed since the preview/);
-  assert.match(cli.calls.errors[0][0], /preview the candidate again/);
-  assert.equal(fs.existsSync(target), false, "a candidate that differs from the preview is never written");
+  assert.equal(cli.calls.errors.length, 0);
+  assert.match(cli.calls.info[cli.calls.info.length - 1][0], /refreshed/);
+  assert.match(cli.calls.info[cli.calls.info.length - 1][0], /confirm again/);
+  assert.equal(fs.existsSync(target), false, "a stale preview is never written");
   assert.equal(fs.readFileSync(sourcePath, "utf8"), changedSpec);
   assert.equal(fs.readFileSync(path.join(dir, "fixtures.json"), "utf8"), FIXTURE_ONE);
-  assert.match(cli.panel.webview.html, /id="adopt-button"/);
-  assert.equal(cli.panel.webview.html.includes("Candidate preview"), false, "the stale preview is discarded");
+  assert.match(cli.panel.webview.html, /<h2>Candidate preview<\/h2>/, "the refreshed preview is shown");
+  assert.match(cli.panel.webview.html, /confirm-adopt-button/);
 });
 
 integration("extension commands refuse a missing or outdated CLI without creating candidates", async () => {
@@ -1095,8 +1259,8 @@ integration("extension commands refuse a missing or outdated CLI without creatin
   fs.mkdirSync(emptyDir, { recursive: true });
 
   for (const [label, cliDirectory, pattern] of [
-    ["missing", emptyDir, /golt: Could not find goltlint.*golt v0\.7\.0/],
-    ["old", oldDir, /golt: goltlint 0\.6\.0 is older than the required golt v0\.7\.0/],
+    ["missing", emptyDir, /golt: Could not find goltlint.*golt v0\.8\.0/],
+    ["old", oldDir, /golt: goltlint 0\.7\.1 is older than the required golt v0\.8\.0/],
   ]) {
     const cli = activateCliExtension({ cliDirectory, saveTarget: path.join(dir, "should-not-exist.json") });
     await cli.handlers.get("golt.reviewTransformation")(fileUri(path.join(dir, "table.json")));
@@ -1111,4 +1275,221 @@ integration("extension commands refuse a missing or outdated CLI without creatin
     assert.equal(cli.calls.warnings.length, 0, `${label} CLI must not ask to write a candidate`);
     assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing, `${label} CLI must not create candidate files`);
   }
+});
+
+integration("preview and adoption accept formatting-only edits and refuse stale previews without changing an existing output", async () => {
+  const dir = workspace({
+    "spec.json": OPTIMIZE_SPEC,
+    "fixtures.json": FIXTURE_ONE,
+    "output.json": "previous candidate\n",
+  });
+  const sourcePath = path.join(dir, "spec.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const outputPath = path.join(dir, "output.json");
+  const report = await runWorkflow({ mode: "optimize", sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.equal(report.adoption.allowed, true);
+
+  const formattedSpec =
+    "/* leading comment */\r\n[\r\n  {\r\n    \"operation\": \"shift\",\r\n    \"spec\": { \"a\": \"b\" }\r\n  },\r\n  {\r\n    \"operation\": \"modify-overwrite-beta\", // redundant step\r\n    \"spec\": {}\r\n  }\r\n]\r\n";
+  fs.writeFileSync(sourcePath, formattedSpec);
+  const preview = await previewCandidate({
+    mode: "optimize",
+    sourcePath,
+    fixturesPath,
+    report: report.comparison.report,
+    cliDirectory: binDir,
+  });
+  assert.equal(preview.wrapped, false);
+  assert.equal(preview.lineDiffFallback, false);
+  assert.equal(preview.lineDiffCellLimit, 4000000);
+  assert.ok(preview.lineDiff.length > 0);
+  const beforeListing = fs.readdirSync(dir).sort();
+  await adoptCandidate({
+    mode: "optimize",
+    sourcePath,
+    fixturesPath,
+    targetPath: outputPath,
+    expectedCandidateText: preview.candidateText,
+    report: report.comparison.report,
+    cliDirectory: binDir,
+  });
+  assert.equal(
+    fs.readFileSync(outputPath, "utf8"),
+    preview.candidateText,
+    "an existing independent output is replaced only after the hashes pass"
+  );
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), formattedSpec);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
+  assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing);
+
+  const staleOutput = "keep me\n";
+  fs.writeFileSync(outputPath, staleOutput);
+  const changedSpec = '[{"operation":"shift","spec":{"a":"c"}},{"operation":"modify-overwrite-beta","spec":{}}]\n';
+  fs.writeFileSync(sourcePath, changedSpec);
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        mode: "optimize",
+        sourcePath,
+        fixturesPath,
+        report: report.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "stale-preview"
+  );
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath,
+        fixturesPath,
+        targetPath: outputPath,
+        expectedCandidateText: preview.candidateText,
+        report: report.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "stale-preview"
+  );
+  assert.equal(fs.readFileSync(outputPath, "utf8"), staleOutput, "a stale preview replaces no existing output");
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), changedSpec);
+
+  const fixtureDir = workspace({
+    "spec.json": OPTIMIZE_SPEC,
+    "fixtures.json": FIXTURE_ONE,
+    "output.json": "keep me\n",
+  });
+  const fixtureSource = path.join(fixtureDir, "spec.json");
+  const fixturePath = path.join(fixtureDir, "fixtures.json");
+  const fixtureOutput = path.join(fixtureDir, "output.json");
+  const fixtureReport = await runWorkflow({
+    mode: "optimize",
+    sourcePath: fixtureSource,
+    fixturesPath: fixturePath,
+    cliDirectory: binDir,
+  });
+  const changedFixtures = JSON.stringify([{ name: "one", input: { a: 2 } }]);
+  fs.writeFileSync(fixturePath, changedFixtures);
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        mode: "optimize",
+        sourcePath: fixtureSource,
+        fixturesPath: fixturePath,
+        report: fixtureReport.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "stale-preview"
+  );
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: fixtureSource,
+        fixturesPath: fixturePath,
+        targetPath: fixtureOutput,
+        expectedCandidateText: preview.candidateText,
+        report: fixtureReport.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "stale-preview"
+  );
+  assert.equal(fs.readFileSync(fixtureOutput, "utf8"), "keep me\n", "changed fixtures stale the preview");
+  assert.equal(fs.readFileSync(fixtureSource, "utf8"), OPTIMIZE_SPEC);
+  assert.equal(fs.readFileSync(fixturePath, "utf8"), changedFixtures);
+});
+
+integration("real CLI lift preview renders a proposal summary and a cross-format line diff for plain and wrapped specs", async () => {
+  const { renderReportHtml } = require("../src/webview");
+  const assets = {
+    cspSource: "vscode-webview://report",
+    nonce: "nonce123",
+    reportScriptUri: "vscode-webview://report/media/report.js",
+    reportStyleUri: "vscode-webview://report/media/report.css",
+  };
+  const wrapperText = JSON.stringify({
+    ruleSetId: "wrapped-demo",
+    conversionRules: JSON.parse(SHIFT_SPEC),
+  });
+  const dir = workspace({
+    "spec.json": SHIFT_SPEC,
+    "wrapped.json": wrapperText,
+    "fixtures.json": FIXTURE_ONE,
+  });
+  const fixturesPath = path.join(dir, "fixtures.json");
+
+  const sourcePath = path.join(dir, "spec.json");
+  const report = await runWorkflow({ mode: "lift", sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.equal(report.adoption.allowed, true);
+  const preview = await previewCandidate({
+    mode: "lift",
+    sourcePath,
+    fixturesPath,
+    report: report.comparison.report,
+    cliDirectory: binDir,
+  });
+  assert.equal(preview.mode, "lift");
+  assert.equal(preview.wrapped, false);
+  assert.equal(preview.lineDiffFallback, false);
+  assert.ok(preview.lineDiff.length > 0);
+  assert.ok(
+    preview.changes.some((change) => change.path === "$" && change.kind === "type-changed"),
+    "the structural diff crosses from a spec array to a table object"
+  );
+  const html = renderReportHtml(report, assets, preview);
+  assert.equal(html.includes("Lift proposal summary"), true);
+  assert.equal(html.includes("Step statuses"), true);
+  assert.equal(html.includes("Cross-format line diff"), true);
+  assert.equal(html.includes("Changed locations"), false);
+  assert.equal(html.includes("type-changed"), false, "a root type-changed is not presented as a structural comparison");
+  assert.equal(html.includes("Rules extracted from the wrapper"), false);
+
+  const wrappedPath = path.join(dir, "wrapped.json");
+  const wrappedReport = await runWorkflow({ mode: "lift", sourcePath: wrappedPath, fixturesPath, cliDirectory: binDir });
+  assert.deepEqual(wrappedReport.source, { path: wrappedPath, kind: "spec", wrapped: true });
+  assert.equal(wrappedReport.adoption.allowed, true);
+  const wrappedPreview = await previewCandidate({
+    mode: "lift",
+    sourcePath: wrappedPath,
+    fixturesPath,
+    report: wrappedReport.comparison.report,
+    cliDirectory: binDir,
+  });
+  assert.equal(wrappedPreview.wrapped, true);
+  const wrappedHtml = renderReportHtml(wrappedReport, assets, wrappedPreview);
+  assert.equal(wrappedHtml.includes("Rules extracted from the wrapper"), true);
+  assert.equal(wrappedHtml.includes("Cross-format line diff"), true);
+  assert.equal(wrappedHtml.includes("Lift proposal summary"), true);
+  assert.equal(fs.readFileSync(wrappedPath, "utf8"), wrapperText, "the wrapper is never modified by preview");
+});
+
+integration("real CLI preview rejects duplicate object member names without writing or leaving temporary files", async () => {
+  const duplicateSpec =
+    '[{"operation":"shift","spec":{"a":"b"},"spec":{"a":"c"}},{"operation":"modify-overwrite-beta","spec":{}}]\n';
+  const dir = workspace({
+    "spec.json": duplicateSpec,
+    "fixtures.json": FIXTURE_ONE,
+  });
+  const sourcePath = path.join(dir, "spec.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const report = await runWorkflow({ mode: "optimize", sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.equal(report.adoption.allowed, true, "the CLI gate passes while the structural preview still rejects the duplicate key");
+  const beforeListing = fs.readdirSync(dir).sort();
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        mode: "optimize",
+        sourcePath,
+        fixturesPath,
+        report: report.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "duplicate-key" &&
+      /Duplicate object member name "spec" at \$\[0\]\.spec \(offset \d+; first defined at offset \d+\)\./.test(err.message) &&
+      /Rename or remove the duplicate member/.test(err.message)
+  );
+  assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing, "a rejected preview writes no candidate or report file");
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), duplicateSpec);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
 });

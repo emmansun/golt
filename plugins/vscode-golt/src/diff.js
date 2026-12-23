@@ -120,11 +120,12 @@ function parseJsonTokens(text) {
     return { type, raw: word, value, start, end: index };
   }
 
-  function parseObject() {
+  function parseObject(path) {
     const start = index;
     index += 1;
     skipWhitespace();
     const members = [];
+    const seen = new Map();
     if (source[index] === "}") {
       index += 1;
       return { type: "object", members, raw: "{}", start, end: index };
@@ -138,12 +139,21 @@ function parseJsonTokens(text) {
       const keyEnd = scanStringEnd(keyStart);
       const keyRaw = source.slice(keyStart, keyEnd);
       const key = decodeJsonString(keyRaw);
+      if (seen.has(key)) {
+        const firstOffset = seen.get(key);
+        throw new JsonDiffError(
+          "duplicate-key",
+          `Duplicate object member name ${keyRaw} at ${formatKeyPath(path, key)} (offset ${keyStart}; first defined at offset ${firstOffset}). ` +
+            "Rename or remove the duplicate member so the JSON structure has no ambiguous keys."
+        );
+      }
+      seen.set(key, keyStart);
       index = skipWhitespaceAt(keyEnd);
       if (source[index] !== ":") {
         fail("Expected ':'");
       }
       index = skipWhitespaceAt(index + 1);
-      const value = parseValue();
+      const value = parseValue(formatKeyPath(path, key));
       members.push({ key, keyRaw, value });
       skipWhitespace();
       if (source[index] === ",") {
@@ -159,7 +169,7 @@ function parseJsonTokens(text) {
     return fail("Unterminated object");
   }
 
-  function parseArray() {
+  function parseArray(path) {
     const start = index;
     index += 1;
     skipWhitespace();
@@ -170,7 +180,7 @@ function parseJsonTokens(text) {
     }
     while (index < source.length) {
       skipWhitespace();
-      items.push(parseValue());
+      items.push(parseValue(`${path}[${items.length}]`));
       skipWhitespace();
       if (source[index] === ",") {
         index += 1;
@@ -193,14 +203,14 @@ function parseJsonTokens(text) {
     return cursor;
   }
 
-  function parseValue() {
+  function parseValue(path) {
     skipWhitespace();
     const char = source[index];
     if (char === "{") {
-      return parseObject();
+      return parseObject(path);
     }
     if (char === "[") {
-      return parseArray();
+      return parseArray(path);
     }
     if (char === '"') {
       return parseString();
@@ -220,7 +230,7 @@ function parseJsonTokens(text) {
     return fail("Expected a JSON value");
   }
 
-  const root = parseValue();
+  const root = parseValue("$");
   skipWhitespace();
   if (index !== source.length) {
     fail("Unexpected trailing characters");
@@ -359,10 +369,13 @@ function diffLines(beforeText, afterText) {
   const before = splitLines(beforeText);
   const after = splitLines(afterText);
   if (before.length * after.length > MAX_LINE_DIFF_CELLS) {
-    return [
-      ...before.map((text, index) => ({ kind: "remove", text, beforeLine: index + 1, afterLine: null })),
-      ...after.map((text, index) => ({ kind: "add", text, beforeLine: null, afterLine: index + 1 })),
-    ];
+    return {
+      fallback: true,
+      lines: [
+        ...before.map((text, index) => ({ kind: "remove", text, beforeLine: index + 1, afterLine: null })),
+        ...after.map((text, index) => ({ kind: "add", text, beforeLine: null, afterLine: index + 1 })),
+      ],
+    };
   }
   const rows = before.length + 1;
   const columns = after.length + 1;
@@ -409,7 +422,7 @@ function diffLines(beforeText, afterText) {
     column += 1;
     afterLine += 1;
   }
-  return result;
+  return { fallback: false, lines: result };
 }
 
 function diffJson(beforeText, afterText) {
@@ -419,9 +432,12 @@ function diffJson(beforeText, afterText) {
   diffNodes(beforeTree, afterTree, "$", changes);
   const beforePretty = `${formatNode(beforeTree, 0)}\n`;
   const afterPretty = `${formatNode(afterTree, 0)}\n`;
+  const lineResult = diffLines(beforePretty, afterPretty);
   return {
     changes,
-    lineDiff: diffLines(beforePretty, afterPretty),
+    lineDiff: lineResult.lines,
+    lineDiffFallback: lineResult.fallback,
+    lineDiffCellLimit: MAX_LINE_DIFF_CELLS,
     beforePretty,
     afterPretty,
     beforeLineCount: splitLines(beforePretty).length,
@@ -431,6 +447,7 @@ function diffJson(beforeText, afterText) {
 
 module.exports = {
   JsonDiffError,
+  MAX_LINE_DIFF_CELLS,
   diffJson,
   formatJson,
   parseJsonTokens,

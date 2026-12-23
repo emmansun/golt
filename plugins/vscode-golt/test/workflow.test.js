@@ -42,6 +42,18 @@ function verificationResults(gate, fixtures) {
   }));
 }
 
+function verificationReport({ gate = "verified", fixtures = 2 } = {}) {
+  return {
+    schemaVersion: 1,
+    gate,
+    beforeHash: "before",
+    afterHash: "after",
+    fixturesHash: "fixtures",
+    fixtures,
+    results: verificationResults(gate, fixtures),
+  };
+}
+
 function optimizeReport({ gate = "verified", fixtures = 2, candidate = [{ operation: "shift", spec: { a: "b" } }] } = {}) {
   const report = {
     schemaVersion: 1,
@@ -51,7 +63,7 @@ function optimizeReport({ gate = "verified", fixtures = 2, candidate = [{ operat
       after: { steps: 1, compactBytes: 40 },
       passes: [],
     },
-    verification: { schemaVersion: 1, gate, fixtures, results: verificationResults(gate, fixtures) },
+    verification: verificationReport({ gate, fixtures }),
   };
   if (candidate !== null) {
     report.proposal.candidate = candidate;
@@ -68,7 +80,7 @@ function liftReport({ gate = "verified", fixtures = 2, liftable = true, candidat
       steps: [],
       metadata: { recoverable: [], unrecoverable: [] },
     },
-    verification: { schemaVersion: 1, gate, fixtures, results: verificationResults(gate, fixtures) },
+    verification: verificationReport({ gate, fixtures }),
   };
   if (candidate !== null) {
     report.proposal.candidate = candidate;
@@ -107,7 +119,7 @@ function setupWorkspace(t) {
 
 function createFakeRunner(handlers = {}) {
   const calls = [];
-  const versions = { goltlint: "0.7.0", golttrace: "0.7.0", goltverify: "0.7.0", ...(handlers.versions || {}) };
+  const versions = { goltlint: "0.8.0", golttrace: "0.8.0", goltverify: "0.8.0", ...(handlers.versions || {}) };
   const run = async (command, args) => {
     calls.push({ command, args: [...args] });
     if (args.length === 1 && args[0] === "-version") {
@@ -248,9 +260,9 @@ test("runWorkflow review runs lint, trace and baseline verification read-only", 
   assert.equal(report.trace.ok, true);
   assert.equal(report.comparison.ok, true);
   assert.equal(report.adoption, null);
-  assert.equal(report.tools.goltlint.version, "0.7.0");
-  assert.equal(report.tools.golttrace.version, "0.7.0");
-  assert.equal(report.tools.goltverify.version, "0.7.0");
+  assert.equal(report.tools.goltlint.version, "0.8.0");
+  assert.equal(report.tools.golttrace.version, "0.8.0");
+  assert.equal(report.tools.goltverify.version, "0.8.0");
 
   const argSets = runner.calls.filter((call) => !(call.args.length === 1 && call.args[0] === "-version")).map((call) => call.args);
   assert.deepEqual(argSets, [
@@ -474,7 +486,7 @@ test("runWorkflow fails closed on missing tools, unknown versions and version-ch
         sourcePath: workspace.mappingPath,
         cliDirectory: emptyDirectory,
       }),
-    (err) => err instanceof CliError && err.code === "cli-not-found" && /v0\.7\.0/.test(err.message)
+    (err) => err instanceof CliError && err.code === "cli-not-found" && /v0\.8\.0/.test(err.message)
   );
 
   const devRunner = createFakeRunner({ versions: { goltlint: "dev" } });
@@ -489,7 +501,7 @@ test("runWorkflow fails closed on missing tools, unknown versions and version-ch
     (err) => err instanceof CliError && err.code === "cli-version-unknown"
   );
 
-  const oldRunner = createFakeRunner({ versions: { goltlint: "0.6.0" } });
+  const oldRunner = createFakeRunner({ versions: { goltlint: "0.7.1" } });
   await assert.rejects(
     () =>
       runWorkflow({
@@ -498,7 +510,11 @@ test("runWorkflow fails closed on missing tools, unknown versions and version-ch
         cliDirectory: workspace.cliDirectory,
         runCommand: oldRunner.run,
       }),
-    (err) => err instanceof CliError && err.code === "cli-version-too-old"
+    (err) =>
+      err instanceof CliError &&
+      err.code === "cli-version-too-old" &&
+      err.version === "0.7.1" &&
+      /required golt v0\.8\.0/.test(err.message)
   );
 });
 

@@ -47,6 +47,9 @@ function verificationGate(report) {
   );
   const fixtures = hasVerification && Number.isInteger(verification.fixtures) ? verification.fixtures : 0;
   const results = hasVerification && Array.isArray(verification.results) ? verification.results : null;
+  const beforeHash = hasVerification && typeof verification.beforeHash === "string" ? verification.beforeHash : "";
+  const afterHash = hasVerification && typeof verification.afterHash === "string" ? verification.afterHash : "";
+  const fixturesHash = hasVerification && typeof verification.fixturesHash === "string" ? verification.fixturesHash : "";
   return {
     hasVerification,
     schemaVersion: hasVerification ? verification.schemaVersion : undefined,
@@ -54,6 +57,8 @@ function verificationGate(report) {
     fixtures,
     results,
     resultsComplete: results !== null && results.length === fixtures,
+    hashes: { beforeHash, afterHash, fixturesHash },
+    hashesComplete: beforeHash !== "" && afterHash !== "" && fixturesHash !== "",
   };
 }
 
@@ -75,7 +80,28 @@ function commonVerificationReasons(verification) {
       ),
     ];
   }
+  if (!verification.hashesComplete) {
+    return [
+      reason(
+        "missing-hashes",
+        "The report did not include canonical beforeHash, afterHash and fixturesHash values required for preview identity."
+      ),
+    ];
+  }
   return [];
+}
+
+// reportHashes returns the canonical hashes of the comparison report that a
+// preview and its adoption must match. Raw file-byte hashes are never used.
+function reportHashes(report) {
+  const verification = verificationGate(report);
+  if (!verification.hashesComplete) {
+    throw new AdoptionError(
+      "missing-hashes",
+      "The report did not include canonical beforeHash, afterHash and fixturesHash values required to guard the preview."
+    );
+  }
+  return verification.hashes;
 }
 
 function hasCandidate(proposal) {
@@ -317,25 +343,49 @@ function prepareCandidate(mode, report) {
   return gate;
 }
 
-function candidateArguments(mode, sourcePath, fixturesPath, targetPath) {
+function candidateArguments(mode, sourcePath, fixturesPath, targetPath, hashes) {
   const flag = mode === "optimize" ? "-optimize" : mode === "lift" ? "-lift" : null;
   if (!flag) {
     throw new AdoptionError("invalid-mode", `Unknown candidate mode: ${mode}`);
+  }
+  if (
+    !hashes ||
+    typeof hashes !== "object" ||
+    typeof hashes.beforeHash !== "string" ||
+    hashes.beforeHash === "" ||
+    typeof hashes.afterHash !== "string" ||
+    hashes.afterHash === "" ||
+    typeof hashes.fixturesHash !== "string" ||
+    hashes.fixturesHash === ""
+  ) {
+    throw new AdoptionError(
+      "missing-hashes",
+      "Candidate commands require the report's canonical beforeHash, afterHash and fixturesHash values."
+    );
   }
   const args = [flag, "-spec", sourcePath];
   if (fixturesPath) {
     args.push("-fixtures", path.resolve(fixturesPath));
   }
+  args.push(
+    "-expect-before-hash",
+    hashes.beforeHash,
+    "-expect-after-hash",
+    hashes.afterHash,
+    "-expect-fixtures-hash",
+    hashes.fixturesHash
+  );
   args.push("-out", targetPath, "-error-format", "json");
   return args;
 }
 
-async function executeCandidate({ mode, sourceAbs, fixturesSource, targetPath, options, readBefore = false }) {
+async function executeCandidate({ mode, sourceAbs, fixturesSource, targetPath, hashes, options, readBefore = false }) {
   const run = options.runCommand || runCommand;
   const check = options.checkCommand || checkCommand;
   const fsImpl = options.fs || fs;
   const tool = options.tool || (await check("goltverify", { ...options, run }));
   const stagedSpec = stageSpecFile(sourceAbs, options);
+  const wrapped = stagedSpec.wrapped;
   let stagedFixtures = null;
   let beforeText = null;
   let result;
@@ -344,7 +394,7 @@ async function executeCandidate({ mode, sourceAbs, fixturesSource, targetPath, o
     if (readBefore) {
       beforeText = fsImpl.readFileSync(stagedSpec.path, "utf8");
     }
-    const args = candidateArguments(mode, stagedSpec.path, stagedFixtures.path, targetPath);
+    const args = candidateArguments(mode, stagedSpec.path, stagedFixtures.path, targetPath, hashes);
     result = await run("goltverify", args, { ...options, binary: tool.binary });
   } finally {
     if (stagedFixtures) {
@@ -355,14 +405,14 @@ async function executeCandidate({ mode, sourceAbs, fixturesSource, targetPath, o
   if (result.exitCode !== 0) {
     throw cliErrorFromResult(result, `goltverify ${mode}`);
   }
-  return { tool, beforeText };
+  return { tool, beforeText, wrapped };
 }
 
 // runCandidateToTemporary runs the same gated goltverify -out call into a
 // disposable directory and reads the exact candidate bytes back. The source,
 // fixtures and temporary output are only read and the temporary directory is
 // always removed, so nothing reaches the user's workspace.
-async function runCandidateToTemporary({ mode, sourceAbs, fixturesSource, options, readBefore = false }) {
+async function runCandidateToTemporary({ mode, sourceAbs, fixturesSource, hashes, options, readBefore = false }) {
   const fsImpl = options.fs || fs;
   const temporaryDir = fsImpl.mkdtempSync(path.join(os.tmpdir(), "golt-preview-"));
   const candidatePath = path.join(temporaryDir, "candidate.json");
@@ -372,6 +422,7 @@ async function runCandidateToTemporary({ mode, sourceAbs, fixturesSource, option
       sourceAbs,
       fixturesSource,
       targetPath: candidatePath,
+      hashes,
       options,
       readBefore,
     });
@@ -384,6 +435,7 @@ async function runCandidateToTemporary({ mode, sourceAbs, fixturesSource, option
     return {
       tool: executed.tool,
       beforeText: executed.beforeText,
+      wrapped: executed.wrapped,
       candidateText: fsImpl.readFileSync(candidatePath, "utf8"),
     };
   } finally {
@@ -402,6 +454,7 @@ async function previewCandidate(options) {
   const { mode, sourcePath, report } = options;
   const fixturesSource = fixturesSourceFromOptions(options);
   const gate = prepareCandidate(mode, report);
+  const hashes = reportHashes(report);
   if (!sourcePath) {
     throw new AdoptionError("invalid-path", "The source path is required.");
   }
@@ -412,18 +465,30 @@ async function previewCandidate(options) {
   }
   ensureFixturesSource(fixturesSource, options);
 
-  const executed = await runCandidateToTemporary({ mode, sourceAbs, fixturesSource, options, readBefore: true });
-  const diff = diffJson(executed.beforeText, executed.candidateText);
+  const executed = await runCandidateToTemporary({ mode, sourceAbs, fixturesSource, hashes, options, readBefore: true });
+  let diff;
+  try {
+    diff = diffJson(executed.beforeText, executed.candidateText);
+  } catch (err) {
+    if (err && err.name === "JsonDiffError") {
+      throw new AdoptionError(err.code || "invalid-json", err.message);
+    }
+    throw err;
+  }
   return {
     mode,
     gate,
     tool: executed.tool,
+    wrapped: executed.wrapped,
+    hashes,
     beforeText: executed.beforeText,
     candidateText: executed.candidateText,
     beforePretty: diff.beforePretty,
     afterPretty: diff.afterPretty,
     changes: diff.changes,
     lineDiff: diff.lineDiff,
+    lineDiffFallback: diff.lineDiffFallback,
+    lineDiffCellLimit: diff.lineDiffCellLimit,
   };
 }
 
@@ -431,6 +496,7 @@ async function adoptCandidate(options) {
   const { mode, sourcePath, targetPath, report } = options;
   const fixturesSource = fixturesSourceFromOptions(options);
   const gate = prepareCandidate(mode, report);
+  const hashes = reportHashes(report);
   const sourceAbs = path.resolve(sourcePath);
   const fixturePaths = fixtureSourcePaths(fixturesSource);
   const inheritedProtected = Array.isArray(options.protectedPaths) ? options.protectedPaths : [];
@@ -454,7 +520,7 @@ async function adoptCandidate(options) {
   // identical candidate is passed to goltverify -out for the real target.
   let tool = null;
   if (typeof expectedCandidateText === "string") {
-    const current = await runCandidateToTemporary({ mode, sourceAbs, fixturesSource, options });
+    const current = await runCandidateToTemporary({ mode, sourceAbs, fixturesSource, hashes, options });
     tool = current.tool;
     if (current.candidateText !== expectedCandidateText) {
       throw new AdoptionError(
@@ -470,6 +536,7 @@ async function adoptCandidate(options) {
     sourceAbs,
     fixturesSource,
     targetPath: targetAbs,
+    hashes,
     options: tool ? { ...options, tool } : options,
   });
   if (!fsImpl.existsSync(targetAbs)) {

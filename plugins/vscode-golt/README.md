@@ -18,7 +18,7 @@ it does not add syntax or behavior to mapping tables or chainr specs.
 - **Qoder IDE**: Qoder IDE is VS Code-based and can install the same `.vsix`
   through its extension view (Install from VSIX) or its bundled VS Code CLI,
   for example `"%LOCALAPPDATA%\Programs\QoderCN\bin\code.cmd"
-  --install-extension vscode-golt-0.1.0.vsix`. The extension uses only standard
+  --install-extension vscode-golt-0.2.0.vsix`. The extension uses only standard
   VS Code APIs (commands, workspace documents, dialogs and Webview), so the
   same commands, report view and adoption flow are available in Qoder IDE.
   Qoder's **Plugins** panel itself packages Skills, MCP servers and Agents; use
@@ -28,17 +28,20 @@ it does not add syntax or behavior to mapping tables or chainr specs.
   the agent. For another project, copy that directory to
   `<project>/.qoder/skills/golt-review/` or `~/.qoder-cn/skills/golt-review/`.
   It drives the same CLI commands and gates.
-- All paths require golt CLI `v0.7.0` or later.
+- All paths require golt CLI `v0.8.0` or later.
 
 ## Requirements
 
-- golt CLI `v0.7.0` or later on `PATH`, or a directory with the binaries set in
+- golt CLI `v0.8.0` or later on `PATH`, or a directory with the binaries set in
   `golt.cliDirectory`. The needed commands are `goltlint`, `golttrace` and
   `goltverify`.
 - The CLI version is checked on every workflow. A local build that answers
   `-version` with `dev` is refused, because the extension cannot prove which
   report and gate contract it implements. Install a tagged release or build
-  with a stamped version.
+  with a stamped version. Candidate preview and adoption also require `v0.8.0`
+  or later because they pass the `-expect-before-hash`, `-expect-after-hash` and
+  `-expect-fixtures-hash` preconditions; older releases are refused with
+  `cli-version-too-old` before any preview or candidate write.
 
 Install the CLI once from the repository README, then install the extension.
 
@@ -130,12 +133,24 @@ With no fixtures the gate is `unverified` and adoption stays blocked.
 
 Clicking Adopt does not write a candidate into the workspace. It runs
 `goltverify -optimize|-lift -out <temporary path>` with the same gates into a
-disposable directory, reads the exact candidate bytes back, removes the
+disposable directory, passing the report's canonical `beforeHash`, `afterHash`
+and `fixturesHash` as `-expect-before-hash`, `-expect-after-hash` and
+`-expect-fixtures-hash`, reads the exact candidate bytes back, removes the
 temporary output, and replaces the Adopt button with a candidate preview:
 
-- **Changed locations**: the JSON path of every added, removed, changed,
-  reordered or type-changed value, with the before and after values.
-- **Diff**: a line diff between the pretty-printed source and candidate.
+- **Changed locations** (Optimize only): the JSON path of every added,
+  removed, changed, reordered or type-changed value, with the before and after
+  values.
+- **Lift proposal summary** (Lift): step statuses, rule count, `rejections`,
+  `metadata` and `adoptionBlock`, labeled as a cross-format rewrite. Lift does
+  not show a structural diff; a root-level `type-changed` is not presented as
+  a useful comparison.
+- **Diff** (Optimize) or **Cross-format line diff** (Lift): a line diff between
+  the pretty-printed source and candidate. For Lift the view states that a
+  chainr spec is compared with a mapping table and implies no one-to-one rule
+  correspondence. Above 4,000,000 line-pair cells the preview discloses a
+  `whole-file replacement` fallback that lists every source line as removed
+  and every candidate line as added instead of computing a minimal diff.
 - **Exact candidate JSON**: the candidate text exactly as `goltverify -out`
   wrote it.
 - **Adopt candidate as new file...** asks for a new file path and a modal
@@ -143,16 +158,26 @@ temporary output, and replaces the Adopt button with a candidate preview:
 - **Cancel preview** discards the preview and restores the report; no file or
   fixture changes.
 
-The preview and diff are built from raw JSON tokens, not by parsing and
+For a wrapped source, the preview states that rules were extracted from the
+wrapper and compares only the top-level `conversionRules` array, never the
+wrapper object. If either side contains duplicate object member names, the
+entire preview is rejected with a `duplicate-key` error and a blocking view is
+shown with no adoption action; an older preview is never left actionable. The
+preview and diff are built from raw JSON tokens, not by parsing and
 re-serializing through JavaScript, so object member order and number literals
 such as `9007199254740993` and `1.0` stay exactly as the CLI wrote them.
 
 Confirming a preview re-runs the gated `goltverify -optimize|-lift -out` check
-against the current source spec and fixtures, so an old report is not trusted
-on its own. Before writing the chosen target it compares the fresh candidate
-bytes with the previewed candidate; if the candidate changed after the
-preview, nothing is written, the stale preview is discarded, and the report
-asks for a new preview. After `goltverify -out` writes the target, the
+against the current source spec and fixtures with the same hash preconditions,
+so an old report is not trusted on its own. Formatting or comment-only edits
+that preserve the canonical documents do not stale the preview; a changed
+source, candidate or fixture list makes `goltverify` fail with `stale-preview`.
+On that error the preview is discarded, the complete Optimize or Lift
+comparison is rerun, the refreshed preview is shown and a fresh confirmation
+is required before any write. Before writing the chosen target it compares the
+fresh candidate bytes with the previewed candidate; if the candidate changed
+after the preview, nothing is written, the stale preview is discarded, and the
+report asks for a new preview. After `goltverify -out` writes the target, the
 extension reads it back and compares the bytes with the preview again; if an
 external change raced the write, it reports a `candidate-changed` error,
 leaves the mismatched file at the target for inspection instead of succeeding
@@ -162,11 +187,12 @@ available, or the report data is incomplete, the candidate is not written and
 the source file and fixtures stay unchanged. The extension never overwrites
 the source transformation, never re-encodes the candidate in JavaScript, and
 never writes files itself; only `goltverify -out` performs the gate check and
-the write. A target path that resolves to, or is a hard link to, the source
-file or any fixtures file, or that lands inside a fixtures directory, is
-refused before the CLI runs. Previewing or adopting a wrapped spec stages a
-temporary copy of `conversionRules` for the CLI and removes it afterwards;
-the wrapper file is never modified.
+the write. A target path that resolves to, is a symlink or hard link to the
+source file or any fixtures file, or that lands inside a fixtures directory,
+is refused before the CLI runs. An existing independent output file is
+replaced only after the CLI hash checks pass. Previewing or adopting a wrapped
+spec stages a temporary copy of `conversionRules` for the CLI and removes it
+afterwards; the wrapper file is never modified.
 
 ## Agent skills
 
@@ -189,9 +215,10 @@ cd plugins/vscode-golt
 node --test
 ```
 
-The integration tests build the local CLI commands with Go and exercise the
-real reports, gates, previews, changed-candidate refusal and candidate writes;
-they skip when `go` is not on `PATH`. The unit tests cover missing tools,
+The integration tests build the local CLI commands with Go and the released
+`v0.7.1` CLI from its git tag, and exercise the real reports, gates, previews,
+changed-candidate refusal and candidate writes; they skip the tag case when the
+tag is not available and skip when `go` is not on `PATH`. The unit tests cover missing tools,
 unknown or old CLI versions, CLI failures, unverified gates, lift adoption
 blocks, source and fixtures overwrite refusal, changed-candidate refusal,
 unsaved editor changes, companion discovery, temporary fixture staging, exact
@@ -201,7 +228,7 @@ To run the extension from a checkout, open the `plugins/vscode-golt` folder in
 VS Code and start the Extension Development Host (`F5`). To package a `.vsix`
 for local installation, use `npx @vscode/vsce package` from this directory
 (require network access for `vsce`) and install the archive with
-`code --install-extension vscode-golt-0.1.0.vsix`. Do not commit a packaged
+`code --install-extension vscode-golt-0.2.0.vsix`. Do not commit a packaged
 `.vsix` or `node_modules`.
 
 The `.github/workflows/vsix.yml` workflow runs the full extension test suite

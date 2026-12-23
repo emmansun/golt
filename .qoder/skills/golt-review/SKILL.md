@@ -17,7 +17,7 @@ fixtures, or propose an optimized spec or lifted mapping table.
 
 ## Requirements
 
-Use `golt` CLI `v0.7.0` or later (`goltlint`, `golttrace`, `goltverify`; add
+Use `golt` CLI `v0.8.0` or later (`goltlint`, `golttrace`, `goltverify`; add
 `goltmap` when the task needs compilation, explain or rule-level diff). Check
 the version first:
 
@@ -152,23 +152,68 @@ adopt it, and only when a fresh report satisfies the gate:
   fixture was compared, `verification.gate` is `verified`, and
   `proposal.adoptionBlock` is absent.
 
-With no fixtures the gate is `unverified` and adoption stays blocked. Do not
-write a candidate by copying JSON through a parser and serializer: number
-literals, member order and the canonical text would be re-encoded. Write a
-candidate only through the CLI and only to a new path:
+With no fixtures the gate is `unverified` and adoption stays blocked. A report
+without canonical `beforeHash`, `afterHash` and `fixturesHash` cannot be
+previewed or adopted (`missing-hashes`).
+
+Preview the candidate before writing it: run the same gated command into a
+disposable temporary directory (never a user path), read the candidate bytes
+back and remove the temporary output:
 
 ```sh
-goltverify -optimize -spec spec.json -fixtures fixtures/ -out new-spec.json -error-format json
-goltverify -lift -spec spec.json -fixtures fixtures/ -out new-table.json -error-format json
+goltverify -optimize -spec spec.json -fixtures fixtures/ -out <temp>/candidate.json -error-format json
+```
+
+When the report carries canonical hashes, pass them as the all-or-none group
+`-expect-before-hash <beforeHash> -expect-after-hash <afterHash>
+-expect-fixtures-hash <fixturesHash>`. The flags are accepted only with
+exactly one of `-optimize` or `-lift` and `-out`; any other combination returns
+the existing `usage` error (exit 2, including in JSON error mode). The CLI
+computes the hashes from the exact program and fixtures it compares and checks
+them before creating or modifying the output. A mismatch returns
+`stale-preview` (exit 1, including in JSON error mode) and writes no candidate;
+formatting or comment-only edits that preserve the canonical documents do not
+stale a preview. On `stale-preview`, discard the preview, rerun the complete
+Optimize or Lift comparison, show the refreshed preview and ask the user to
+confirm again.
+
+Review the preview before asking to write it:
+
+- For Optimize, show the structural changed locations (path, kind, before,
+  after) built from raw JSON tokens, not re-encoded through numbers. If either
+  side contains duplicate object member names, reject the entire preview with
+  `duplicate-key` and an actionable message, offer no adoption action, and do
+  not fall back to a text view or leave an older preview actionable.
+- For Lift, show a proposal summary (step statuses, rule count, `rejections`,
+  `metadata`, `adoptionBlock`) and a cross-format line diff against the
+  pretty-printed candidate table; state that it is a cross-format rewrite with
+  no one-to-one rule correspondence, and do not present a root `type-changed`
+  as a structural comparison.
+- For a wrapped chainr spec (top-level `conversionRules`), compare only that
+  array and label the preview as rules extracted from the wrapper.
+- Bound line-diff work; above 4,000,000 line-pair cells disclose the
+  whole-file replacement fallback instead of computing a minimal diff.
+
+Do not write a candidate by copying JSON through a parser and serializer:
+number literals, member order and the canonical text would be re-encoded.
+Write a candidate only through the CLI and only to a new path, with the same
+hash preconditions:
+
+```sh
+goltverify -optimize -spec spec.json -fixtures fixtures/ -expect-before-hash <beforeHash> -expect-after-hash <afterHash> -expect-fixtures-hash <fixturesHash> -out new-spec.json -error-format json
+goltverify -lift -spec spec.json -fixtures fixtures/ -expect-before-hash <beforeHash> -expect-after-hash <afterHash> -expect-fixtures-hash <fixturesHash> -out new-table.json -error-format json
 ```
 
 `-out` performs the gate and `adoptionBlock` check and refuses to name the
-input file; when the gate is not met it writes nothing and fails with
-`no-candidate`, `unverified-candidate` or `blocked-candidate`. Before running
-it, verify the target path resolves to a different file than the source
-(compare resolved paths case-insensitively on Windows) and confirm the new
-path with the user. Never overwrite the source transformation. After `-out`
-succeeds, report the written path and that the source is unchanged.
+input file or an alias of it (resolved path, symlink or hard link; `usage`
+error, exit 2). When the gate is not met it writes nothing and fails with
+`no-candidate`, `unverified-candidate` or `blocked-candidate`. An existing
+independent output file may be replaced only after the hash checks pass. Before
+running it, verify the target path resolves to a different file than the
+source (compare resolved paths case-insensitively on Windows, and reject
+symlink or hard-link aliases) and confirm the new path with the user. Never
+overwrite the source transformation. After `-out` succeeds, report the written
+path and that the source is unchanged.
 
 ## Reporting limits
 
@@ -190,7 +235,9 @@ closed on missing commands (`cli-not-found` style failures), unknown versions,
 unsupported report `schemaVersion` (expect `1`), and invalid JSON reports.
 Report partial results only for the sections that succeeded, and label the
 failed section with its error; do not turn a failed comparison into
-`unverified` evidence or a passed gate.
+`unverified` evidence or a passed gate. A preview or adoption failure such as
+`stale-preview`, `duplicate-key` or `missing-hashes` is reported with its code
+and leaves the workspace unchanged.
 
 ## Review output
 
@@ -204,7 +251,8 @@ Present a concise report to the user:
 5. optimize pass results or lift rejections and metadata (if run);
 6. the adoption verdict: allowed with its evidence, or blocked with every
    reason code (`no-candidate`, `no-fixtures`, `gate-not-verified`,
-   `not-liftable`, `adoption-block`, `comparison-failed`);
+   `not-liftable`, `adoption-block`, `comparison-failed`, `missing-hashes`,
+   `duplicate-key`);
 7. the next action that would reduce uncertainty (add fixtures, add an input
    to cover a rule, fix a lint error, keep the spec as a chainr spec).
 

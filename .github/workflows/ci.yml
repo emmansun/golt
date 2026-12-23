@@ -15,6 +15,9 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7
+        with:
+          # Extension integration tests build the released v0.7.1 CLI from its tag.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v7

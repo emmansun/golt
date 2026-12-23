@@ -55,7 +55,19 @@ function verificationResults(gate, fixtures) {
   }));
 }
 
-function optimizeReport({ candidate = [{ operation: "shift", spec: { a: "b" } }], gate = "verified", fixtures = 2 } = {}) {
+function verificationReport({ gate = "verified", fixtures = 2, beforeHash = "before-hash", afterHash = "after-hash", fixturesHash = "fixtures-hash" } = {}) {
+  return {
+    schemaVersion: 1,
+    gate,
+    beforeHash,
+    afterHash,
+    fixturesHash,
+    fixtures,
+    results: verificationResults(gate, fixtures),
+  };
+}
+
+function optimizeReport({ candidate = [{ operation: "shift", spec: { a: "b" } }], gate = "verified", fixtures = 2, hashes = {} } = {}) {
   const report = {
     schemaVersion: 1,
     proposal: {
@@ -64,7 +76,7 @@ function optimizeReport({ candidate = [{ operation: "shift", spec: { a: "b" } }]
       after: { steps: 1, compactBytes: 30 },
       passes: [],
     },
-    verification: { schemaVersion: 1, gate, fixtures, results: verificationResults(gate, fixtures) },
+    verification: verificationReport({ gate, fixtures, ...hashes }),
   };
   if (candidate !== null) {
     report.proposal.candidate = candidate;
@@ -78,6 +90,7 @@ function liftReport({
   gate = "verified",
   fixtures = 2,
   adoptionBlock = null,
+  hashes = {},
 } = {}) {
   const report = {
     schemaVersion: 1,
@@ -87,7 +100,7 @@ function liftReport({
       steps: [],
       metadata: { recoverable: [], unrecoverable: [] },
     },
-    verification: { schemaVersion: 1, gate, fixtures, results: verificationResults(gate, fixtures) },
+    verification: verificationReport({ gate, fixtures, ...hashes }),
   };
   if (candidate !== null) {
     report.proposal.candidate = candidate;
@@ -103,7 +116,7 @@ function fakeRunner({ write = true, result = null, candidateText = "candidate\n"
   const run = async (command, args, options) => {
     calls.push({ command, args: [...args], options });
     if (args.length === 1 && args[0] === "-version") {
-      return { command, args: [...args], exitCode: 0, stdout: `${command} 0.7.0\n`, stderr: "" };
+      return { command, args: [...args], exitCode: 0, stdout: `${command} 0.8.0\n`, stderr: "" };
     }
     if (result) {
       return { command, args: [...args], ...result };
@@ -168,29 +181,46 @@ test("suggestCandidatePath and candidateArguments build verified candidate argum
 
   const source = path.join(directory, "spec.json");
   const target = path.join(directory, "spec.optimized.json");
-  assert.deepEqual(candidateArguments("optimize", source, null, target), [
+  const hashes = { beforeHash: "before-hash", afterHash: "after-hash", fixturesHash: "fixtures-hash" };
+  assert.deepEqual(candidateArguments("optimize", source, null, target, hashes), [
     "-optimize",
     "-spec",
     source,
+    "-expect-before-hash",
+    "before-hash",
+    "-expect-after-hash",
+    "after-hash",
+    "-expect-fixtures-hash",
+    "fixtures-hash",
     "-out",
     target,
     "-error-format",
     "json",
   ]);
-  assert.deepEqual(candidateArguments("lift", source, directory, target), [
+  assert.deepEqual(candidateArguments("lift", source, directory, target, hashes), [
     "-lift",
     "-spec",
     source,
     "-fixtures",
     directory,
+    "-expect-before-hash",
+    "before-hash",
+    "-expect-after-hash",
+    "after-hash",
+    "-expect-fixtures-hash",
+    "fixtures-hash",
     "-out",
     target,
     "-error-format",
     "json",
   ]);
   assert.throws(
-    () => candidateArguments("review", source, null, target),
+    () => candidateArguments("review", source, null, target, hashes),
     (err) => err instanceof AdoptionError && err.code === "invalid-mode"
+  );
+  assert.throws(
+    () => candidateArguments("optimize", source, null, target, { beforeHash: "before-hash", afterHash: "", fixturesHash: "fixtures-hash" }),
+    (err) => err instanceof AdoptionError && err.code === "missing-hashes"
   );
 });
 
@@ -476,7 +506,7 @@ test("adoptCandidate writes through goltverify -out and surfaces CLI failures", 
   assert.equal(written.mode, "optimize");
   assert.equal(written.gate.allowed, true);
   assert.equal(written.gate.fixtures, 2);
-  assert.equal(written.tool.version, "0.7.0");
+  assert.equal(written.tool.version, "0.8.0");
   assert.equal(fs.readFileSync(target, "utf8"), "candidate\n");
   assert.equal(fs.readFileSync(source, "utf8"), "[]");
 
@@ -488,6 +518,12 @@ test("adoptCandidate writes through goltverify -out and surfaces CLI failures", 
     path.resolve(source),
     "-fixtures",
     path.resolve(fixtures),
+    "-expect-before-hash",
+    "before-hash",
+    "-expect-after-hash",
+    "after-hash",
+    "-expect-fixtures-hash",
+    "fixtures-hash",
     "-out",
     path.resolve(target),
     "-error-format",
@@ -555,7 +591,7 @@ test("adoptCandidate writes the target only after the fresh candidate matches th
     runCommand: runner.run,
   });
   assert.equal(written.targetPath, path.resolve(target));
-  assert.equal(written.tool.version, "0.7.0");
+  assert.equal(written.tool.version, "0.8.0");
   assert.equal(fs.readFileSync(target, "utf8"), "candidate\n");
 
   const candidateCalls = runner.calls.filter((call) => call.args.includes("-optimize"));
@@ -631,7 +667,7 @@ test("adoptCandidate rejects a target whose written bytes differ from the previe
   const racingRun = async (command, args) => {
     calls.push([...args]);
     if (args.length === 1 && args[0] === "-version") {
-      return { command, args: [...args], exitCode: 0, stdout: `${command} 0.7.0\n`, stderr: "" };
+      return { command, args: [...args], exitCode: 0, stdout: `${command} 0.8.0\n`, stderr: "" };
     }
     if (args.includes("-optimize")) {
       candidateRuns += 1;
@@ -692,7 +728,7 @@ test("previewCandidate returns exact CLI bytes and a token-preserving diff witho
 
   assert.equal(preview.mode, "optimize");
   assert.equal(preview.gate.allowed, true);
-  assert.equal(preview.tool.version, "0.7.0");
+  assert.equal(preview.tool.version, "0.8.0");
   assert.equal(preview.beforeText, beforeText);
   assert.equal(preview.candidateText, candidateText);
   assert.equal(preview.beforePretty.includes('"big": 9007199254740993'), true);
@@ -952,4 +988,215 @@ test("previewCandidate compares the raw conversionRules of a wrapped spec withou
   );
   assert.equal(fs.readFileSync(source, "utf8"), wrapperText);
   assert.deepEqual(fs.readdirSync(directory).sort(), ["fixtures.json", "rule.json"]);
+});
+
+test("optimize and lift gates require canonical hashes for preview identity", () => {
+  const missingBefore = evaluateOptimizeGate(
+    optimizeReport({ hashes: { beforeHash: "", afterHash: "after-hash", fixturesHash: "fixtures-hash" } })
+  );
+  assert.equal(missingBefore.allowed, false);
+  assert.deepEqual(missingBefore.reasons.map((item) => item.code), ["missing-hashes"]);
+  assert.match(missingBefore.reasons[0].message, /canonical beforeHash, afterHash and fixturesHash/);
+
+  const missingLift = evaluateLiftGate(liftReport({ hashes: { beforeHash: "before-hash", afterHash: "", fixturesHash: "" } }));
+  assert.equal(missingLift.allowed, false);
+  assert.deepEqual(missingLift.reasons.map((item) => item.code), ["missing-hashes"]);
+
+  const base = optimizeReport();
+  delete base.verification.fixturesHash;
+  assert.deepEqual(
+    evaluateOptimizeGate(base).reasons.map((item) => item.code),
+    ["missing-hashes"],
+    "a report that predates canonical hashes cannot be previewed"
+  );
+});
+
+test("previewCandidate and adoptCandidate refuse reports without canonical hashes before running the CLI", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const target = path.join(directory, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const runner = fakeRunner();
+  const base = { sourcePath: source, fixturesPath: fixtures, cliDirectory, runCommand: runner.run };
+  const noHashes = { beforeHash: "before-hash", afterHash: "after-hash", fixturesHash: "" };
+
+  await assert.rejects(
+    () => previewCandidate({ ...base, mode: "optimize", report: optimizeReport({ hashes: noHashes }) }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.map((item) => item.code).join(",") === "missing-hashes"
+  );
+  await assert.rejects(
+    () => previewCandidate({ ...base, mode: "lift", report: liftReport({ hashes: { beforeHash: "" } }) }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.map((item) => item.code).join(",") === "missing-hashes"
+  );
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        ...base,
+        mode: "optimize",
+        targetPath: target,
+        report: optimizeReport({ hashes: noHashes }),
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.map((item) => item.code).join(",") === "missing-hashes"
+  );
+
+  assert.equal(runner.calls.length, 0, "a report without canonical hashes never reaches goltverify");
+  assert.equal(fs.existsSync(target), false);
+  assert.equal(fs.readFileSync(source, "utf8"), "[]");
+  assert.equal(fs.readFileSync(fixtures, "utf8"), "[]");
+});
+
+test("previewCandidate guards goltverify with the report hashes and returns the diff limits", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const candidateText = '[{"operation":"shift","spec":{"a":"c"}}]\n';
+  fs.writeFileSync(source, '[{"operation":"shift","spec":{"a":"b"}}]\n', "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const runner = fakeRunner({ candidateText });
+
+  const preview = await previewCandidate({
+    mode: "optimize",
+    sourcePath: source,
+    fixturesPath: fixtures,
+    report: optimizeReport({ hashes: { beforeHash: "report-before", afterHash: "report-after", fixturesHash: "report-fixtures" } }),
+    cliDirectory,
+    runCommand: runner.run,
+  });
+
+  assert.deepEqual(preview.hashes, {
+    beforeHash: "report-before",
+    afterHash: "report-after",
+    fixturesHash: "report-fixtures",
+  });
+  assert.equal(preview.wrapped, false);
+  assert.equal(preview.lineDiffFallback, false);
+  assert.equal(preview.lineDiffCellLimit, 4000000);
+
+  const candidateCall = runner.calls.find((call) => call.args.includes("-optimize"));
+  assert.ok(candidateCall);
+  assert.equal(candidateCall.args[candidateCall.args.indexOf("-expect-before-hash") + 1], "report-before");
+  assert.equal(candidateCall.args[candidateCall.args.indexOf("-expect-after-hash") + 1], "report-after");
+  assert.equal(candidateCall.args[candidateCall.args.indexOf("-expect-fixtures-hash") + 1], "report-fixtures");
+  assert.deepEqual(candidateCall.args.slice(-2), ["-error-format", "json"]);
+  const outPath = candidateCall.args[candidateCall.args.indexOf("-out") + 1];
+  assert.notEqual(path.resolve(outPath), path.resolve(source));
+  assert.equal(fs.existsSync(path.dirname(outPath)), false, "the temporary preview directory is removed");
+  assert.deepEqual(fs.readdirSync(directory).sort(), ["fixtures.json", "spec.json"]);
+});
+
+test("previewCandidate rejects duplicate object keys in the source or candidate without leaving files", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const validSpec = '[{"operation":"shift","spec":{"a":"b"}}]\n';
+  const duplicateSpec = '[{"operation":"shift","spec":{"a":"b"},"spec":{"a":"c"}}]\n';
+  fs.writeFileSync(fixtures, "[]", "utf8");
+
+  for (const [label, sourceText, runner] of [
+    ["source", duplicateSpec, fakeRunner({ candidateText: validSpec })],
+    ["candidate", validSpec, fakeRunner({ candidateText: duplicateSpec })],
+  ]) {
+    fs.writeFileSync(source, sourceText, "utf8");
+    await assert.rejects(
+      () =>
+        previewCandidate({
+          mode: "optimize",
+          sourcePath: source,
+          fixturesPath: fixtures,
+          report: optimizeReport(),
+          cliDirectory,
+          runCommand: runner.run,
+        }),
+      (err) => {
+        assert.equal(err instanceof AdoptionError, true, `${label} must reject with an AdoptionError`);
+        assert.equal(err.code, "duplicate-key");
+        assert.match(err.message, /Duplicate object member name "spec" at \$\[0\]\.spec \(offset \d+; first defined at offset \d+\)\./);
+        assert.match(err.message, /Rename or remove the duplicate member/);
+        return true;
+      }
+    );
+    const candidateCall = runner.calls.find((call) => call.args.includes("-optimize"));
+    assert.ok(candidateCall);
+    const outPath = candidateCall.args[candidateCall.args.indexOf("-out") + 1];
+    assert.equal(fs.existsSync(path.dirname(outPath)), false, `${label}: temporary preview output is removed`);
+    assert.equal(fs.readFileSync(source, "utf8"), sourceText);
+    assert.equal(fs.readFileSync(fixtures, "utf8"), "[]");
+    assert.deepEqual(fs.readdirSync(directory).sort(), ["fixtures.json", "spec.json"]);
+  }
+});
+
+test("previewCandidate and adoptCandidate surface a stale-preview CLI error without writing", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const target = path.join(directory, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const staleResult = {
+    exitCode: 1,
+    stdout: "{}",
+    stderr: JSON.stringify({
+      error: {
+        code: "stale-preview",
+        message: "stale preview: -expect-before-hash does not match the compared program or fixtures; rerun the comparison and preview the candidate again",
+      },
+    }),
+  };
+
+  const previewRunner = fakeRunner({ write: false, result: staleResult });
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: fixtures,
+        report: optimizeReport(),
+        cliDirectory,
+        runCommand: previewRunner.run,
+      }),
+    (err) => err.code === "stale-preview" && /stale preview/.test(err.message)
+  );
+  const previewCall = previewRunner.calls.find((call) => call.args.includes("-optimize"));
+  assert.ok(previewCall);
+  const previewOut = previewCall.args[previewCall.args.indexOf("-out") + 1];
+  assert.equal(fs.existsSync(path.dirname(previewOut)), false, "the temporary preview directory is removed after a stale error");
+
+  const adoptRunner = fakeRunner({ write: false, result: staleResult });
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: fixtures,
+        targetPath: target,
+        expectedCandidateText: "previewed\n",
+        report: optimizeReport(),
+        cliDirectory,
+        runCommand: adoptRunner.run,
+      }),
+    (err) => err.code === "stale-preview" && /stale preview/.test(err.message)
+  );
+  const adoptCall = adoptRunner.calls.find((call) => call.args.includes("-optimize"));
+  assert.ok(adoptCall);
+  const adoptOut = adoptCall.args[adoptCall.args.indexOf("-out") + 1];
+  assert.notEqual(path.resolve(adoptOut), path.resolve(target));
+  assert.equal(fs.existsSync(path.dirname(adoptOut)), false, "the temporary confirmation directory is removed");
+  assert.equal(fs.existsSync(target), false, "a stale candidate is never written to the target");
+  assert.equal(fs.readFileSync(source, "utf8"), "[]");
+  assert.equal(fs.readFileSync(fixtures, "utf8"), "[]");
 });

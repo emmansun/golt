@@ -330,7 +330,7 @@ function activateForCommands({
         targetPath: options.targetPath,
         mode: options.mode,
         gate: { allowed: true, fixtures: 2, gate: "verified" },
-        tool: { command: "goltverify", version: "0.7.0" },
+        tool: { command: "goltverify", version: "0.8.0" },
       };
     },
     ...adoptionOverrides,
@@ -384,7 +384,7 @@ function verifiedOptimizeReport({ sourcePath, fixturesPath = null, gate = "verif
     mode: "optimize",
     source: { path: sourcePath, kind: "spec" },
     inputs: { inputPath: null, fixturesPath, baselinePath: null },
-    tools: { goltverify: { command: "goltverify", version: "0.7.0", binary: "goltverify" } },
+    tools: { goltverify: { command: "goltverify", version: "0.8.0", binary: "goltverify" } },
     lint: { ok: true, report: { schemaVersion: 1, findings: [], duplicates: [], largest: [] } },
     trace: null,
     comparison: { ok: true, report: optimizeComparisonReport({ gate, fixtures }) },
@@ -396,7 +396,7 @@ function candidatePreview(mode = "optimize") {
   return {
     mode,
     gate: { allowed: true, reasons: [], gate: "verified", fixtures: 2 },
-    tool: { command: "goltverify", version: "0.7.0" },
+    tool: { command: "goltverify", version: "0.8.0" },
     beforeText: '{"a":"old"}\n',
     candidateText: '{"a":"new"}\n',
     beforePretty: '{\n  "a": "old"\n}\n',
@@ -647,4 +647,418 @@ test("preview honours the verified gate and reports failures without calling the
   assert.match(failing.calls.errors[0][0], /goltverify failed/);
   await failing.panel.webview.messageHandler({ type: "confirm-adopt" });
   assert.equal(failing.adoptionCalls.adopt.length, 0, "a failed preview cannot be confirmed");
+});
+
+function verifiedLiftReport({ sourcePath, fixturesPath = null, gate = "verified", fixtures = 2 } = {}) {
+  return {
+    schemaVersion: 1,
+    mode: "lift",
+    source: { path: sourcePath, kind: "spec" },
+    inputs: { inputPath: null, fixturesPath, baselinePath: null },
+    tools: { goltverify: { command: "goltverify", version: "0.8.0", binary: "goltverify" } },
+    lint: { ok: true, report: { schemaVersion: 1, findings: [], duplicates: [], largest: [] } },
+    trace: null,
+    comparison: {
+      ok: true,
+      report: {
+        schemaVersion: 1,
+        proposal: {
+          schemaVersion: 1,
+          liftable: true,
+          steps: [{ step: 0, operation: "shift", status: "lifted", rules: 1, mappedRules: 1 }],
+          metadata: { recoverable: ["copy rules"], unrecoverable: [] },
+          candidate: { rules: [{ from: "a", to: "b" }] },
+        },
+        verification: verifiedGateReport({ gate, fixtures }),
+      },
+    },
+    adoption: null,
+  };
+}
+
+function codedError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+test("a duplicate-key preview error replaces the preview with a blocked view and no adoption action", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  let previewCalls = 0;
+  const duplicateMessage =
+    'Duplicate object member name "spec" at $[0].spec (offset 41; first defined at offset 20). ' +
+    "Rename or remove the duplicate member so the JSON structure has no ambiguous keys.";
+  const { vscode, calls, handlers, panel, adoptionCalls } = activateForCommands({
+    workflowReport: () => verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures }),
+    saveDialogResult: () => vscodeUri(path.join(root, "candidate.json")),
+    warningAnswer: "Write Candidate",
+    realWebview: true,
+    previewResult: () => {
+      previewCalls += 1;
+      if (previewCalls === 1) {
+        return candidatePreview("optimize");
+      }
+      throw codedError("duplicate-key", duplicateMessage);
+    },
+  });
+
+  await handlers.get("golt.optimizeSpec")(vscode.Uri.file(source));
+  await panel.webview.messageHandler({ type: "adopt" });
+  assert.match(panel.webview.html, /<h2>Candidate preview<\/h2>/);
+  assert.match(panel.webview.html, /confirm-adopt-button/);
+
+  await panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(previewCalls, 2);
+  const blockedHtml = panel.webview.html;
+  assert.match(blockedHtml, /<h2>Preview blocked<\/h2>/);
+  assert.match(blockedHtml, /duplicate-key/);
+  assert.equal(blockedHtml.includes("Duplicate object member name"), true);
+  assert.equal(blockedHtml.includes("Rename or remove the duplicate member"), true);
+  assert.equal(
+    blockedHtml.includes("No candidate preview is available and no adoption action is offered."),
+    true
+  );
+  assert.equal(blockedHtml.includes('id="confirm-adopt-button"'), false);
+  assert.equal(blockedHtml.includes('id="adopt-button"'), false);
+  assert.equal(blockedHtml.includes('id="cancel-preview-button"'), false);
+  assert.equal(blockedHtml.includes("Candidate preview"), false, "the previous preview is discarded");
+  assert.equal(calls.errors.length, 1);
+  assert.equal(calls.errors[0][0], `golt: ${duplicateMessage}`);
+  assert.equal(adoptionCalls.adopt.length, 0);
+
+  await panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(adoptionCalls.adopt.length, 0, "a blocked preview has no confirmable preview");
+  assert.equal(calls.saveDialogs.length, 0);
+  assert.equal(fs.readdirSync(root).sort().join(","), "fixtures.json,rules.json");
+});
+
+test("a stale preview during preview refreshes the comparison and requires a fresh confirmation", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  const target = path.join(root, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  let workflowCount = 0;
+  let previewCalls = 0;
+  const { vscode, calls, handlers, panel, adoptionCalls } = activateForCommands({
+    workflowReport: () => {
+      workflowCount += 1;
+      const report = verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures });
+      report.comparison.report.verification.beforeHash = `before-${workflowCount}`;
+      return report;
+    },
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Candidate",
+    realWebview: true,
+    previewResult: () => {
+      previewCalls += 1;
+      if (previewCalls === 1) {
+        throw codedError(
+          "stale-preview",
+          "goltverify optimize: stale preview: -expect-before-hash does not match the compared program or fixtures; rerun the comparison and preview the candidate again"
+        );
+      }
+      return { ...candidatePreview("optimize"), candidateText: '{"a":"refreshed"}\n' };
+    },
+  });
+
+  await handlers.get("golt.optimizeSpec")(vscode.Uri.file(source));
+  assert.equal(calls.workflows.length, 1);
+
+  await panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(calls.workflows.length, 2, "a stale preview reruns the complete comparison");
+  assert.equal(calls.workflows[1].mode, "optimize");
+  assert.equal(calls.workflows[1].sourcePath, source);
+  assert.equal(calls.workflows[1].fixturesPath, fixtures);
+  assert.equal(adoptionCalls.preview.length, 2);
+  assert.equal(adoptionCalls.preview[0].report.verification.beforeHash, "before-1");
+  assert.equal(adoptionCalls.preview[1].report.verification.beforeHash, "before-2");
+  assert.equal(adoptionCalls.adopt.length, 0);
+  assert.equal(calls.saveDialogs.length, 0);
+  assert.equal(calls.errors.length, 0);
+  const refreshedInfo = calls.info[calls.info.length - 1][0];
+  assert.match(refreshedInfo, /stale preview: -expect-before-hash does not match/);
+  assert.match(refreshedInfo, /The optimize comparison and candidate preview were refreshed/);
+  assert.match(refreshedInfo, /confirm again to write a candidate/);
+  assert.match(panel.webview.html, /<h2>Candidate preview<\/h2>/);
+  assert.match(panel.webview.html, /confirm-adopt-button/);
+  assert.equal(panel.webview.html.includes('id="adopt-button"'), false);
+  assert.equal(fs.existsSync(target), false);
+
+  await panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(adoptionCalls.adopt.length, 1);
+  assert.equal(adoptionCalls.adopt[0].report.verification.beforeHash, "before-2");
+  assert.equal(adoptionCalls.adopt[0].expectedCandidateText, '{"a":"refreshed"}\n');
+  assert.equal(calls.errors.length, 0);
+  assert.equal(fs.existsSync(target), false, "the comparison stub does not write files");
+});
+
+test("a stale preview during confirm reruns the comparison without writing and writes only after a new confirm", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  const target = path.join(root, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  let workflowCount = 0;
+  let previewCalls = 0;
+  let adoptCalls = 0;
+  const { vscode, calls, handlers, panel, adoptionCalls } = activateForCommands({
+    workflowReport: () => {
+      workflowCount += 1;
+      const report = verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures });
+      report.comparison.report.verification.beforeHash = `before-${workflowCount}`;
+      return report;
+    },
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Candidate",
+    realWebview: true,
+    previewResult: () => {
+      previewCalls += 1;
+      return {
+        ...candidatePreview("optimize"),
+        candidateText: `{"a":"preview-${previewCalls}"}\n`,
+      };
+    },
+    adoptResult: (options) => {
+      adoptCalls += 1;
+      if (adoptCalls === 1) {
+        throw codedError(
+          "stale-preview",
+          "goltverify optimize: stale preview: -expect-after-hash does not match the compared program or fixtures; rerun the comparison and preview the candidate again"
+        );
+      }
+      return {
+        targetPath: options.targetPath,
+        mode: options.mode,
+        gate: { allowed: true, fixtures: 2, gate: "verified" },
+        tool: { command: "goltverify", version: "0.8.0" },
+      };
+    },
+  });
+
+  await handlers.get("golt.optimizeSpec")(vscode.Uri.file(source));
+  await panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(previewCalls, 1);
+  assert.match(panel.webview.html, /confirm-adopt-button/);
+
+  await panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(adoptionCalls.adopt.length, 1);
+  assert.equal(adoptionCalls.adopt[0].expectedCandidateText, '{"a":"preview-1"}\n');
+  assert.equal(calls.workflows.length, 2, "the stale confirm reruns the complete comparison");
+  assert.equal(adoptionCalls.preview.length, 2);
+  assert.equal(adoptionCalls.preview[1].report.verification.beforeHash, "before-2");
+  assert.equal(calls.errors.length, 0);
+  assert.equal(fs.existsSync(target), false, "a stale preview is never written");
+  assert.equal(calls.saveDialogs.length, 1, "only the first confirmation asked for a path");
+  const refreshedInfo = calls.info[calls.info.length - 1][0];
+  assert.match(refreshedInfo, /stale preview: -expect-after-hash does not match/);
+  assert.match(refreshedInfo, /refreshed; review the new preview and confirm again/);
+  assert.match(panel.webview.html, /<h2>Candidate preview<\/h2>/);
+  assert.match(panel.webview.html, /confirm-adopt-button/);
+  assert.equal(panel.webview.html.includes('id="adopt-button"'), false);
+
+  await panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(adoptionCalls.adopt.length, 2, "a refreshed preview confirms with the rerun report and candidate");
+  assert.equal(adoptionCalls.adopt[1].report.verification.beforeHash, "before-2");
+  assert.equal(adoptionCalls.adopt[1].expectedCandidateText, '{"a":"preview-2"}\n');
+  assert.equal(calls.saveDialogs.length, 2);
+  assert.match(calls.info[calls.info.length - 1][0], /candidate written to/);
+  assert.equal(calls.errors.length, 0);
+});
+
+test("a failed or duplicate-key refresh reports the stale preview error without keeping the old preview", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  const target = path.join(root, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const duplicateMessage =
+    'Duplicate object member name "a" at $[0].spec.a (offset 18; first defined at offset 10). ' +
+    "Rename or remove the duplicate member so the JSON structure has no ambiguous keys.";
+
+  // The rerun comparison itself fails.
+  let workflowCalls = 0;
+  const failingRerun = activateForCommands({
+    workflowReport: () => {
+      workflowCalls += 1;
+      if (workflowCalls === 1) {
+        return verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures });
+      }
+      throw new Error("rerun failed");
+    },
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Candidate",
+    realWebview: true,
+    adoptResult: () => {
+      throw codedError("stale-preview", "goltverify optimize: stale preview: stale");
+    },
+  });
+  await failingRerun.handlers.get("golt.optimizeSpec")(failingRerun.vscode.Uri.file(source));
+  await failingRerun.panel.webview.messageHandler({ type: "adopt" });
+  await failingRerun.panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(failingRerun.adoptionCalls.adopt.length, 1);
+  assert.equal(failingRerun.adoptionCalls.preview.length, 1);
+  assert.equal(failingRerun.calls.errors.length, 1);
+  assert.equal(
+    failingRerun.calls.errors[0][0],
+    "golt: the previous preview is stale and the optimize comparison could not be rerun: rerun failed"
+  );
+  assert.match(failingRerun.panel.webview.html, /id="adopt-button"/);
+  assert.equal(failingRerun.panel.webview.html.includes("Candidate preview"), false);
+  assert.equal(failingRerun.panel.webview.html.includes("confirm-adopt-button"), false);
+  assert.equal(fs.existsSync(target), false);
+
+  // The rerun comparison succeeds but the refreshed preview is blocked by duplicate keys.
+  let refreshPreviewCalls = 0;
+  const blockedRefresh = activateForCommands({
+    workflowReport: () => verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures }),
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Candidate",
+    realWebview: true,
+    previewResult: () => {
+      refreshPreviewCalls += 1;
+      if (refreshPreviewCalls === 1) {
+        return candidatePreview("optimize");
+      }
+      throw codedError("duplicate-key", duplicateMessage);
+    },
+    adoptResult: () => {
+      throw codedError("stale-preview", "goltverify optimize: stale preview: stale");
+    },
+  });
+  await blockedRefresh.handlers.get("golt.optimizeSpec")(blockedRefresh.vscode.Uri.file(source));
+  await blockedRefresh.panel.webview.messageHandler({ type: "adopt" });
+  await blockedRefresh.panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(blockedRefresh.adoptionCalls.adopt.length, 1);
+  assert.equal(blockedRefresh.adoptionCalls.preview.length, 2);
+  assert.equal(blockedRefresh.calls.errors.length, 1);
+  assert.equal(
+    blockedRefresh.calls.errors[0][0],
+    `golt: the previous preview is stale and the refreshed preview is not available: ${duplicateMessage}`
+  );
+  assert.match(blockedRefresh.panel.webview.html, /<h2>Preview blocked<\/h2>/);
+  assert.match(blockedRefresh.panel.webview.html, /duplicate-key/);
+  assert.equal(blockedRefresh.panel.webview.html.includes("Duplicate object member name"), true);
+  assert.equal(blockedRefresh.panel.webview.html.includes("confirm-adopt-button"), false);
+  assert.equal(blockedRefresh.panel.webview.html.includes("Candidate preview"), false);
+  assert.equal(fs.existsSync(target), false);
+});
+
+test("a lift preview renders the lift summary with a lift-specific ready message", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "spec.json");
+  const fixtures = path.join(root, "fixtures.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const { vscode, calls, handlers, panel, adoptionCalls } = activateForCommands({
+    workflowReport: () => verifiedLiftReport({ sourcePath: source, fixturesPath: fixtures }),
+    previewResult: () => candidatePreview("lift"),
+    realWebview: true,
+  });
+
+  await handlers.get("golt.liftSpec")(vscode.Uri.file(source));
+  assert.equal(calls.errors.length, 0);
+  await panel.webview.messageHandler({ type: "adopt" });
+
+  assert.equal(adoptionCalls.preview.length, 1);
+  assert.equal(adoptionCalls.preview[0].mode, "lift");
+  assert.equal(
+    calls.info[0][0],
+    "golt: candidate preview ready (cross-format rewrite; see the proposal summary and cross-format line diff). Nothing was written; confirm to choose a new file path."
+  );
+  assert.equal(calls.errors.length, 0);
+  assert.equal(calls.saveDialogs.length, 0);
+  assert.equal(adoptionCalls.adopt.length, 0);
+  const html = panel.webview.html;
+  assert.match(html, /<h2>Candidate preview<\/h2>/);
+  assert.equal(html.includes("cross-format rewrite"), true);
+  assert.match(html, /<h3>Lift proposal summary<\/h3>/);
+  assert.equal(html.includes("1 step(s), 1 rule(s) total, 1 rule(s) mapped."), true);
+  assert.match(html, /<h3>Cross-format line diff<\/h3>/);
+  assert.equal(html.includes("<h3>Changed locations</h3>"), false);
+  assert.equal(html.includes("type-changed"), false);
+  assert.match(html, /confirm-adopt-button/);
+  assert.match(html, /cancel-preview-button/);
+  assert.equal(fs.readdirSync(root).sort().join(","), "fixtures.json,spec.json");
+});
+
+test("confirm-adopt writes nothing when the save dialog is cancelled or the final confirmation is declined", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  const target = path.join(root, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+
+  const cancelled = activateForCommands({
+    workflowReport: () => verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures }),
+    saveDialogResult: undefined,
+    warningAnswer: "Write Candidate",
+    realWebview: true,
+  });
+  await cancelled.handlers.get("golt.optimizeSpec")(cancelled.vscode.Uri.file(source));
+  await cancelled.panel.webview.messageHandler({ type: "adopt" });
+  await cancelled.panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(cancelled.calls.saveDialogs.length, 1);
+  assert.equal(cancelled.calls.warnings.length, 0, "no confirmation is shown without a target path");
+  assert.equal(cancelled.adoptionCalls.adopt.length, 0);
+  assert.equal(cancelled.calls.errors.length, 0);
+  assert.match(cancelled.panel.webview.html, /confirm-adopt-button/, "the preview stays available");
+  assert.equal(cancelled.calls.opened.length, 0);
+  assert.equal(fs.existsSync(target), false);
+
+  const declined = activateForCommands({
+    workflowReport: () => verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures }),
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: (...args) => (/unsaved changes/.test(args[0]) ? "Save and Continue" : undefined),
+    realWebview: true,
+  });
+  await declined.handlers.get("golt.optimizeSpec")(declined.vscode.Uri.file(source));
+  await declined.panel.webview.messageHandler({ type: "adopt" });
+  await declined.panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(declined.calls.saveDialogs.length, 1);
+  assert.equal(declined.calls.warnings.length, 1);
+  assert.equal(declined.calls.warnings[0][1].modal, true);
+  assert.match(declined.calls.warnings[0][0], /Write the optimize candidate/);
+  assert.equal(declined.adoptionCalls.adopt.length, 0);
+  assert.equal(declined.calls.errors.length, 0);
+  assert.match(declined.panel.webview.html, /confirm-adopt-button/);
+  assert.equal(declined.calls.opened.length, 0);
+  assert.equal(fs.existsSync(target), false);
+});
+
+test("the candidate preview discloses a whole-file line diff fallback", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const { vscode, calls, handlers, panel } = activateForCommands({
+    workflowReport: () => verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures }),
+    previewResult: () => ({
+      ...candidatePreview("optimize"),
+      lineDiffFallback: true,
+      lineDiffCellLimit: 4000000,
+      lineDiff: [
+        { kind: "remove", text: "{", beforeLine: 1, afterLine: null },
+        { kind: "add", text: "{", beforeLine: null, afterLine: 1 },
+      ],
+    }),
+    realWebview: true,
+  });
+
+  await handlers.get("golt.optimizeSpec")(vscode.Uri.file(source));
+  await panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(calls.errors.length, 0);
+  const html = panel.webview.html;
+  assert.equal(html.includes("whole-file replacement"), true);
+  assert.equal(html.includes("4,000,000 line-pair cell limit"), true);
+  assert.equal(html.includes("listing every source line as removed and every candidate line as added"), true);
 });

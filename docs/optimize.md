@@ -283,7 +283,10 @@ goltverify -optimize -spec spec.json -text
 | `-spec` | the chainr spec file to optimize (`-optimize` only) |
 | `-fixtures` | a fixture file or a directory of `*.json` fixture files (optional) |
 | `-text` | write the proposal and verification summaries instead of JSON |
-| `-out` | write the candidate spec to this file only when the verification gate is `verified`; refuses to name the input spec |
+| `-out` | write the candidate spec to this file only when the verification gate is `verified`; refuses to name the input spec or an alias of it (usage error, exit 2) |
+| `-expect-before-hash` | expected canonical SHA-256 of the original spec; only with `-out`, and only as part of the all-or-none hash group |
+| `-expect-after-hash` | expected canonical SHA-256 of the candidate spec; only with `-out`, and only as part of the all-or-none hash group |
+| `-expect-fixtures-hash` | expected canonical SHA-256 of the fixture list; only with `-out`, and only as part of the all-or-none hash group |
 | `-fail-on-unverified` | exit 1 when the verification gate is not `verified`, after writing the report |
 | `-error-format` | `text` (default) or `json` for failures |
 | `-version` | print the command version and exit |
@@ -313,8 +316,10 @@ the same output, and `mismatch` if any fixture differs.
 
 `-out` writes the candidate spec as compact canonical JSON with a trailing
 newline, and only when the verification gate is `verified` on the fixtures
-supplied. It refuses to name the input spec path (usage error, exit 2), and the
-input spec is never overwritten in place. When no pass applied a rewrite there
+supplied. It refuses to name the input spec path or an alias of it (symlink or
+hard link; usage error, exit 2), and the input spec is never overwritten in
+place. An existing independent output file may be replaced once the hash
+preconditions below pass. When no pass applied a rewrite there
 is no candidate: `-out` writes nothing and the command fails with the
 `no-candidate` code and exit 1 after printing the report. When a candidate
 exists but the gate is not `verified` (no fixtures, a fixture error or a
@@ -322,13 +327,32 @@ mismatch), `-out` writes nothing and the command fails with the
 `unverified-candidate` code and exit 1 after printing the report; a candidate
 must be verified before it is written out.
 
+### Candidate hash preconditions
+
+`goltverify -optimize -out` accepts the optional `-expect-before-hash`,
+`-expect-after-hash` and `-expect-fixtures-hash` flags. They are an all-or-none
+group, used with exactly one of `-optimize` or `-lift` and `-out`: giving only
+some of them, using them with ordinary report output, with both proposal modes,
+or without `-out` is the existing `usage` error (exit 2, including with
+`-error-format json`).
+
+The CLI computes each canonical hash from the exact program and fixture list it
+compares before creating or modifying the output. A mismatch returns the
+stable `stale-preview` error (exit 1, including with `-error-format json`) and
+writes no candidate; an existing output file is left untouched. The values are
+the report's `beforeHash`, `afterHash` and `fixturesHash` (see
+[docs/verify.md](verify.md#report-schema)) — not raw file-byte hashes — so
+formatting, comment or line-ending changes that preserve the canonical
+documents do not stale a preview, while a changed program or fixture list
+does.
+
 `-fail-on-unverified` exits 1 when the verification gate is not `verified`,
 after the report has been written.
 
 | exit | meaning |
 |---|---|
 | 0 | the report was written and the gate is not being enforced, or `-fail-on-unverified` saw `verified` (`-h` included) |
-| 1 | the spec was refused or failed to decode, a fixture failed to decode or transform, `-fail-on-unverified` saw a gate other than `verified`, or `-out` was asked for without a candidate or without a verified gate |
+| 1 | the spec was refused or failed to decode, a fixture failed to decode or transform, `-fail-on-unverified` saw a gate other than `verified`, `-out` was asked for without a candidate or without a verified gate, or an `-expect-*-hash` precondition did not match (`stale-preview`) |
 | 2 | the arguments are wrong, or a file cannot be read or written |
 
 ## What a proposal does not prove

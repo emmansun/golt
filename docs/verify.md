@@ -150,7 +150,12 @@ that stores a report beside the programs and fixtures can recompute the hashes
 and tell a stale report from a current one: a changed table, spec or fixture
 list changes its hash even when the report's gate would not have moved. The
 hashes are `golt.CanonicalHash` values of the decoded documents, so reformatting
-or commenting a program does not make its report stale.
+or commenting a program does not make its report stale. They are also the
+values a candidate preview passes back to `goltverify -optimize|-lift -out`
+through `-expect-before-hash`, `-expect-after-hash` and
+`-expect-fixtures-hash` to guard the write (see
+[docs/optimize.md](optimize.md#candidate-hash-preconditions) and
+[docs/lift.md](lift.md#candidate-hash-preconditions)).
 
 Each entry of `results` has:
 
@@ -212,7 +217,7 @@ message names the side whose program was refused.
 | exit | meaning |
 |---|---|
 | 0 | the report was written and the gate is not being enforced, or `-fail-on-mismatch` saw `verified` (`-h` included) |
-| 1 | a program was refused, a document or fixture failed to decode, or `-fail-on-mismatch` saw a gate other than `verified` |
+| 1 | a program was refused, a document or fixture failed to decode, a candidate hash precondition did not match (`stale-preview`), or `-fail-on-mismatch` saw a gate other than `verified` |
 | 2 | the arguments are wrong, or a file cannot be read or written |
 
 ## What verification does not prove

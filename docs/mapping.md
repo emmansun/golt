@@ -844,8 +844,9 @@ write a failure to stderr as one compact line:
 Fields that do not apply are omitted; `rule` is present for rule 0. Failures
 outside the mapping package use a fallback code: `usage`, `io-error`,
 `mapping-error`, `decode-error`, `invalid-spec`, `no-candidate`,
-`unverified-candidate`, `blocked-candidate`, `transform-error` or
-`internal-error`. `-error-format text` is the default and prints the same
+`unverified-candidate`, `blocked-candidate`, `stale-preview`,
+`transform-error` or `internal-error`. `-error-format text` is the default and
+prints the same
 `command: message` line the commands always printed for failures after flag
 parsing. A flag parse error keeps the standard flag error and usage text on
 stderr (exit 2); with `-error-format json` it becomes one `usage` JSON object

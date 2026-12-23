@@ -1025,3 +1025,501 @@ func TestVerifyErrorFormatJSON(t *testing.T) {
 		})
 	}
 }
+
+type errorPayload struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func decodeErrorPayload(t *testing.T, data []byte) errorPayload {
+	t.Helper()
+	var payload errorPayload
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("stderr %q is not one JSON object: %v", string(data), err)
+	}
+	return payload
+}
+
+func expectHashArgs(before, after, fixtures string) []string {
+	return []string{
+		"-expect-before-hash", before,
+		"-expect-after-hash", after,
+		"-expect-fixtures-hash", fixtures,
+	}
+}
+
+func baselineVerifiedHashes(t *testing.T, mode, spec, fixtures string) [3]string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-" + mode, "-spec", spec, "-fixtures", fixtures}, &stdout, &stderr); code != 0 {
+		t.Fatalf("baseline %s exit is %d, want 0: %s", mode, code, stderr.String())
+	}
+	var verification comparisonReport
+	if mode == "optimize" {
+		verification = decodeOptimizeReport(t, stdout.Bytes()).Verification
+	} else {
+		verification = decodeLiftReport(t, stdout.Bytes()).Verification
+	}
+	if verification.Gate != "verified" {
+		t.Fatalf("baseline %s verification is %+v, want verified", mode, verification)
+	}
+	hashes := [3]string{verification.BeforeHash, verification.AfterHash, verification.FixturesHash}
+	for _, hash := range hashes {
+		if len(hash) != 64 {
+			t.Fatalf("baseline %s hashes are %q, want three SHA-256 hex strings", mode, hashes)
+		}
+	}
+	return hashes
+}
+
+func assertCandidateFile(t *testing.T, mode, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading candidate %s: %v", path, err)
+	}
+	decoded, err := golt.Decode(data)
+	if err != nil {
+		t.Fatalf("decoding candidate %s: %v", data, err)
+	}
+	switch mode {
+	case "optimize":
+		steps, ok := decoded.(*golt.Array)
+		if !ok || steps.Len() != 1 {
+			t.Fatalf("candidate %s decoded to %T, want a one-step spec: %s", path, decoded, data)
+		}
+	case "lift":
+		table, ok := decoded.(*golt.Object)
+		if !ok {
+			t.Fatalf("candidate %s decoded to %T, want a table object: %s", path, decoded, data)
+		}
+		if _, present := table.Get("rules"); !present {
+			t.Fatalf("candidate %s has no rules: %s", path, data)
+		}
+	}
+}
+
+// assertStalePreview checks the exit code and the JSON stale-preview error.
+// wantFlags must all be named in the message; absentFlags must not be named.
+func assertStalePreview(t *testing.T, code int, stderr bytes.Buffer, wantFlags, absentFlags []string) {
+	t.Helper()
+	if code != 1 {
+		t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+	}
+	payload := decodeErrorPayload(t, stderr.Bytes())
+	if payload.Error.Code != "stale-preview" {
+		t.Fatalf("error code is %q, want stale-preview: %s", payload.Error.Code, stderr.String())
+	}
+	if !strings.Contains(payload.Error.Message, "stale preview") {
+		t.Errorf("error message %q does not say stale preview", payload.Error.Message)
+	}
+	for _, flag := range wantFlags {
+		if !strings.Contains(payload.Error.Message, flag) {
+			t.Errorf("error message %q does not name %s", payload.Error.Message, flag)
+		}
+	}
+	for _, flag := range absentFlags {
+		if strings.Contains(payload.Error.Message, flag) {
+			t.Errorf("error message %q unexpectedly names %s", payload.Error.Message, flag)
+		}
+	}
+}
+
+func TestVerifyOptimizeExpectHashesGateCandidate(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"remove","spec":{}},{"operation":"shift","spec":{"a":"b"}}]`)
+	fixtures := writeFile(t, dir, "fixtures.json", `[{"name":"one","input":{"a":1}},{"name":"two","input":{}}]`)
+	hashes := baselineVerifiedHashes(t, "optimize", spec, fixtures)
+
+	out := filepath.Join(dir, "candidate.json")
+	args := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", out}, expectHashArgs(hashes[0], hashes[1], hashes[2])...)
+	var stdout, stderr bytes.Buffer
+	if code := run(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("matching hashes exit is %d, want 0: %s", code, stderr.String())
+	}
+	report := decodeOptimizeReport(t, stdout.Bytes())
+	if report.Verification.BeforeHash != hashes[0] || report.Verification.AfterHash != hashes[1] || report.Verification.FixturesHash != hashes[2] {
+		t.Fatalf("report verification is %+v, want the baseline hashes", report.Verification)
+	}
+	assertCandidateFile(t, "optimize", out)
+
+	existing := writeFile(t, dir, "existing.json", "previous independent output\n")
+	stdout.Reset()
+	stderr.Reset()
+	replaceArgs := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", existing}, expectHashArgs(hashes[0], hashes[1], hashes[2])...)
+	if code := run(replaceArgs, &stdout, &stderr); code != 0 {
+		t.Fatalf("-out replacing an independent output exit is %d, want 0: %s", code, stderr.String())
+	}
+	replaced, err := os.ReadFile(existing)
+	if err != nil {
+		t.Fatalf("reading the replaced output: %v", err)
+	}
+	if string(replaced) == "previous independent output\n" {
+		t.Fatal("-out did not replace an existing independent output when the hashes matched")
+	}
+	assertCandidateFile(t, "optimize", existing)
+
+	wrong := strings.Repeat("0", 64)
+	mismatches := []struct {
+		name        string
+		flag        string
+		absentFlags []string
+		wrong       [3]string
+	}{
+		{"before hash", "-expect-before-hash", []string{"-expect-after-hash", "-expect-fixtures-hash"}, [3]string{wrong, hashes[1], hashes[2]}},
+		{"after hash", "-expect-after-hash", []string{"-expect-before-hash", "-expect-fixtures-hash"}, [3]string{hashes[0], wrong, hashes[2]}},
+		{"fixtures hash", "-expect-fixtures-hash", []string{"-expect-before-hash", "-expect-after-hash"}, [3]string{hashes[0], hashes[1], wrong}},
+	}
+	for _, mismatch := range mismatches {
+		t.Run("stale "+mismatch.name, func(t *testing.T) {
+			slug := strings.ReplaceAll(mismatch.name, " ", "-")
+			freshOut := filepath.Join(dir, "stale-"+slug+".json")
+			keptOut := writeFile(t, dir, "kept-"+slug+".json", "independent output\n")
+			for _, target := range []string{freshOut, keptOut} {
+				var outBuf, errBuf bytes.Buffer
+				args := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", target, "-error-format", "json"}, expectHashArgs(mismatch.wrong[0], mismatch.wrong[1], mismatch.wrong[2])...)
+				code := run(args, &outBuf, &errBuf)
+				if outBuf.Len() == 0 {
+					t.Error("the report was not written before the stale-preview error")
+				}
+				assertStalePreview(t, code, errBuf, []string{mismatch.flag}, mismatch.absentFlags)
+			}
+			if _, err := os.Stat(freshOut); !os.IsNotExist(err) {
+				t.Fatalf("-out wrote %s from a stale preview: %v", freshOut, err)
+			}
+			kept, err := os.ReadFile(keptOut)
+			if err != nil {
+				t.Fatalf("reading the existing independent output: %v", err)
+			}
+			if string(kept) != "independent output\n" {
+				t.Fatalf("-out modified the existing independent output on a stale preview: %q", kept)
+			}
+		})
+	}
+
+	t.Run("text format names the stale flag", func(t *testing.T) {
+		var outBuf, errBuf bytes.Buffer
+		args := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", filepath.Join(dir, "text-stale.json")}, expectHashArgs(wrong, hashes[1], hashes[2])...)
+		if code := run(args, &outBuf, &errBuf); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, errBuf.String())
+		}
+		text := errBuf.String()
+		if !strings.Contains(text, "goltverify: stale preview:") || !strings.Contains(text, "-expect-before-hash") {
+			t.Errorf("text error is %q, want a stale preview naming -expect-before-hash", text)
+		}
+	})
+
+	t.Run("all three stale flags are named", func(t *testing.T) {
+		var outBuf, errBuf bytes.Buffer
+		args := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", filepath.Join(dir, "all-stale.json"), "-error-format", "json"}, expectHashArgs(wrong, wrong, wrong)...)
+		code := run(args, &outBuf, &errBuf)
+		assertStalePreview(t, code, errBuf, []string{"-expect-before-hash", "-expect-after-hash", "-expect-fixtures-hash"}, nil)
+	})
+}
+
+func TestVerifyLiftExpectHashesGateCandidate(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"shift","spec":{"a":"b"}}]`)
+	fixtures := writeFile(t, dir, "fixtures.json", `[{"name":"one","input":{"a":1}}]`)
+	hashes := baselineVerifiedHashes(t, "lift", spec, fixtures)
+
+	out := filepath.Join(dir, "table.json")
+	args := append([]string{"-lift", "-spec", spec, "-fixtures", fixtures, "-out", out}, expectHashArgs(hashes[0], hashes[1], hashes[2])...)
+	var stdout, stderr bytes.Buffer
+	if code := run(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("matching hashes exit is %d, want 0: %s", code, stderr.String())
+	}
+	report := decodeLiftReport(t, stdout.Bytes())
+	if report.Verification.BeforeHash != hashes[0] || report.Verification.AfterHash != hashes[1] || report.Verification.FixturesHash != hashes[2] {
+		t.Fatalf("report verification is %+v, want the baseline hashes", report.Verification)
+	}
+	assertCandidateFile(t, "lift", out)
+
+	existing := writeFile(t, dir, "existing.json", "previous independent output\n")
+	stdout.Reset()
+	stderr.Reset()
+	replaceArgs := append([]string{"-lift", "-spec", spec, "-fixtures", fixtures, "-out", existing}, expectHashArgs(hashes[0], hashes[1], hashes[2])...)
+	if code := run(replaceArgs, &stdout, &stderr); code != 0 {
+		t.Fatalf("-out replacing an independent output exit is %d, want 0: %s", code, stderr.String())
+	}
+	replaced, err := os.ReadFile(existing)
+	if err != nil {
+		t.Fatalf("reading the replaced output: %v", err)
+	}
+	if string(replaced) == "previous independent output\n" {
+		t.Fatal("-out did not replace an existing independent output when the hashes matched")
+	}
+	assertCandidateFile(t, "lift", existing)
+
+	wrong := strings.Repeat("0", 64)
+	mismatches := []struct {
+		name        string
+		flag        string
+		absentFlags []string
+		wrong       [3]string
+	}{
+		{"before hash", "-expect-before-hash", []string{"-expect-after-hash", "-expect-fixtures-hash"}, [3]string{wrong, hashes[1], hashes[2]}},
+		{"after hash", "-expect-after-hash", []string{"-expect-before-hash", "-expect-fixtures-hash"}, [3]string{hashes[0], wrong, hashes[2]}},
+		{"fixtures hash", "-expect-fixtures-hash", []string{"-expect-before-hash", "-expect-after-hash"}, [3]string{hashes[0], hashes[1], wrong}},
+	}
+	for _, mismatch := range mismatches {
+		t.Run("stale "+mismatch.name, func(t *testing.T) {
+			slug := strings.ReplaceAll(mismatch.name, " ", "-")
+			freshOut := filepath.Join(dir, "stale-"+slug+".json")
+			keptOut := writeFile(t, dir, "kept-"+slug+".json", "independent output\n")
+			for _, target := range []string{freshOut, keptOut} {
+				var outBuf, errBuf bytes.Buffer
+				args := append([]string{"-lift", "-spec", spec, "-fixtures", fixtures, "-out", target, "-error-format", "json"}, expectHashArgs(mismatch.wrong[0], mismatch.wrong[1], mismatch.wrong[2])...)
+				code := run(args, &outBuf, &errBuf)
+				if outBuf.Len() == 0 {
+					t.Error("the report was not written before the stale-preview error")
+				}
+				assertStalePreview(t, code, errBuf, []string{mismatch.flag}, mismatch.absentFlags)
+			}
+			if _, err := os.Stat(freshOut); !os.IsNotExist(err) {
+				t.Fatalf("-out wrote %s from a stale preview: %v", freshOut, err)
+			}
+			kept, err := os.ReadFile(keptOut)
+			if err != nil {
+				t.Fatalf("reading the existing independent output: %v", err)
+			}
+			if string(kept) != "independent output\n" {
+				t.Fatalf("-out modified the existing independent output on a stale preview: %q", kept)
+			}
+		})
+	}
+}
+
+func TestVerifyExpectHashesSurviveFormattingAndComments(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"remove","spec":{}},{"operation":"shift","spec":{"a":"b"}}]`)
+	fixtures := writeFile(t, dir, "fixtures.json", `[{"name":"one","input":{"a":1}},{"name":"two","input":{}}]`)
+	hashes := baselineVerifiedHashes(t, "optimize", spec, fixtures)
+
+	formattedSpec := "/* leading comment */\n[\n  { \"operation\": \"remove\", \"spec\": {} }, // drop the empty step\n  {\n    \"operation\": \"shift\",\n    \"spec\": { \"a\": \"b\" }\n  }\n]\n"
+	if err := os.WriteFile(spec, []byte(formattedSpec), 0o600); err != nil {
+		t.Fatalf("rewriting the spec formatting: %v", err)
+	}
+	formattedFixtures := "[\n  { \"name\": \"one\", \"input\": { \"a\": 1 } },\n  { \"name\": \"two\", \"input\": {} }\n]\n"
+	if err := os.WriteFile(fixtures, []byte(formattedFixtures), 0o600); err != nil {
+		t.Fatalf("rewriting the fixtures formatting: %v", err)
+	}
+
+	out := filepath.Join(dir, "candidate.json")
+	args := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", out}, expectHashArgs(hashes[0], hashes[1], hashes[2])...)
+	var stdout, stderr bytes.Buffer
+	if code := run(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("formatting-only changes exit is %d, want 0: %s", code, stderr.String())
+	}
+	report := decodeOptimizeReport(t, stdout.Bytes())
+	if report.Verification.BeforeHash != hashes[0] || report.Verification.AfterHash != hashes[1] || report.Verification.FixturesHash != hashes[2] {
+		t.Fatalf("formatting-only changes moved the hashes: %+v vs %q", report.Verification, hashes)
+	}
+	assertCandidateFile(t, "optimize", out)
+
+	changedSpec := `[{"operation":"remove","spec":{}},{"operation":"shift","spec":{"a":"c"}}]`
+	if err := os.WriteFile(spec, []byte(changedSpec), 0o600); err != nil {
+		t.Fatalf("rewriting the spec: %v", err)
+	}
+	newOut := filepath.Join(dir, "stale-spec.json")
+	staleArgs := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", newOut, "-error-format", "json"}, expectHashArgs(hashes[0], hashes[1], hashes[2])...)
+	var staleStdout, staleStderr bytes.Buffer
+	code := run(staleArgs, &staleStdout, &staleStderr)
+	assertStalePreview(t, code, staleStderr, []string{"-expect-before-hash", "-expect-after-hash"}, []string{"-expect-fixtures-hash"})
+	if _, err := os.Stat(newOut); !os.IsNotExist(err) {
+		t.Fatalf("-out wrote %s after a spec edit: %v", newOut, err)
+	}
+
+	if err := os.WriteFile(spec, []byte(formattedSpec), 0o600); err != nil {
+		t.Fatalf("restoring the spec formatting: %v", err)
+	}
+	changedFixtures := `[{"name":"one","input":{"a":2}},{"name":"two","input":{}}]`
+	if err := os.WriteFile(fixtures, []byte(changedFixtures), 0o600); err != nil {
+		t.Fatalf("rewriting the fixtures: %v", err)
+	}
+	staleFixtureOut := filepath.Join(dir, "stale-fixtures.json")
+	staleFixtureArgs := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", staleFixtureOut, "-error-format", "json"}, expectHashArgs(hashes[0], hashes[1], hashes[2])...)
+	staleStdout.Reset()
+	staleStderr.Reset()
+	code = run(staleFixtureArgs, &staleStdout, &staleStderr)
+	assertStalePreview(t, code, staleStderr, []string{"-expect-fixtures-hash"}, []string{"-expect-before-hash", "-expect-after-hash"})
+	if _, err := os.Stat(staleFixtureOut); !os.IsNotExist(err) {
+		t.Fatalf("-out wrote %s after a fixture edit: %v", staleFixtureOut, err)
+	}
+}
+
+func TestVerifyExpectHashesStaleBeforeNoCandidate(t *testing.T) {
+	dir := t.TempDir()
+	wrong := strings.Repeat("0", 64)
+
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"shift","spec":{"a":"b"}}]`)
+	fixtures := writeFile(t, dir, "fixtures.json", `[{"name":"one","input":{"a":1}}]`)
+	var baseOut, baseErr bytes.Buffer
+	if code := run([]string{"-optimize", "-spec", spec, "-fixtures", fixtures}, &baseOut, &baseErr); code != 0 {
+		t.Fatalf("baseline exit is %d, want 0: %s", code, baseErr.String())
+	}
+	base := decodeOptimizeReport(t, baseOut.Bytes()).Verification
+
+	staleOut := filepath.Join(dir, "stale-candidate.json")
+	staleArgs := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", staleOut, "-error-format", "json"}, expectHashArgs(wrong, base.AfterHash, base.FixturesHash)...)
+	var staleStdout, staleStderr bytes.Buffer
+	code := run(staleArgs, &staleStdout, &staleStderr)
+	assertStalePreview(t, code, staleStderr, []string{"-expect-before-hash"}, []string{"-expect-after-hash", "-expect-fixtures-hash"})
+	if _, err := os.Stat(staleOut); !os.IsNotExist(err) {
+		t.Fatalf("-out wrote %s on a stale preview: %v", staleOut, err)
+	}
+
+	noOut := filepath.Join(dir, "no-candidate.json")
+	freshArgs := append([]string{"-optimize", "-spec", spec, "-fixtures", fixtures, "-out", noOut, "-error-format", "json"}, expectHashArgs(base.BeforeHash, base.AfterHash, base.FixturesHash)...)
+	var freshStdout, freshStderr bytes.Buffer
+	if code := run(freshArgs, &freshStdout, &freshStderr); code != 1 {
+		t.Fatalf("matching hashes on a no-candidate spec exit is %d, want 1: %s", code, freshStderr.String())
+	}
+	if payload := decodeErrorPayload(t, freshStderr.Bytes()); payload.Error.Code != "no-candidate" {
+		t.Errorf("error code is %q, want no-candidate", payload.Error.Code)
+	}
+
+	liftSpec := writeFile(t, dir, "lift-spec.json", `[{"operation":"shift","spec":{"a":"b"}},{"operation":"remove","spec":{"b":""}}]`)
+	var liftOut, liftErr bytes.Buffer
+	if code := run([]string{"-lift", "-spec", liftSpec, "-fixtures", fixtures}, &liftOut, &liftErr); code != 0 {
+		t.Fatalf("baseline lift exit is %d, want 0: %s", code, liftErr.String())
+	}
+	liftBase := decodeLiftReport(t, liftOut.Bytes())
+	if liftBase.Proposal.Liftable {
+		t.Fatalf("proposal is liftable: %+v", liftBase.Proposal)
+	}
+
+	staleLiftOut := filepath.Join(dir, "stale-table.json")
+	staleLiftArgs := append([]string{"-lift", "-spec", liftSpec, "-fixtures", fixtures, "-out", staleLiftOut, "-error-format", "json"}, expectHashArgs(wrong, liftBase.Verification.AfterHash, liftBase.Verification.FixturesHash)...)
+	var staleLiftStdout, staleLiftStderr bytes.Buffer
+	code = run(staleLiftArgs, &staleLiftStdout, &staleLiftStderr)
+	assertStalePreview(t, code, staleLiftStderr, []string{"-expect-before-hash"}, []string{"-expect-after-hash", "-expect-fixtures-hash"})
+	if _, err := os.Stat(staleLiftOut); !os.IsNotExist(err) {
+		t.Fatalf("-out wrote %s on a stale lift preview: %v", staleLiftOut, err)
+	}
+
+	noTableOut := filepath.Join(dir, "no-table.json")
+	freshLiftArgs := append([]string{"-lift", "-spec", liftSpec, "-fixtures", fixtures, "-out", noTableOut, "-error-format", "json"}, expectHashArgs(liftBase.Verification.BeforeHash, liftBase.Verification.AfterHash, liftBase.Verification.FixturesHash)...)
+	var freshLiftStdout, freshLiftStderr bytes.Buffer
+	if code := run(freshLiftArgs, &freshLiftStdout, &freshLiftStderr); code != 1 {
+		t.Fatalf("matching hashes on a non-liftable spec exit is %d, want 1: %s", code, freshLiftStderr.String())
+	}
+	if payload := decodeErrorPayload(t, freshLiftStderr.Bytes()); payload.Error.Code != "no-candidate" {
+		t.Errorf("error code is %q, want no-candidate", payload.Error.Code)
+	}
+}
+
+func TestVerifyExpectHashFlagUsageErrors(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"remove","spec":{}},{"operation":"shift","spec":{"a":"b"}}]`)
+	out := filepath.Join(dir, "candidate.json")
+	full := expectHashArgs("h1", "h2", "h3")
+	withOut := func(base []string) []string {
+		return append(base, full...)
+	}
+
+	tests := []struct {
+		name string
+		args []string
+		msg  string
+	}{
+		{"only before hash", append([]string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "h1"}), "must be given together"},
+		{"only after hash", append([]string{"-optimize", "-spec", spec, "-out", out, "-expect-after-hash", "h2"}), "must be given together"},
+		{"only fixtures hash", append([]string{"-lift", "-spec", spec, "-out", out, "-expect-fixtures-hash", "h3"}), "must be given together"},
+		{"two of three hashes", append([]string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "h1", "-expect-after-hash", "h2"}), "must be given together"},
+		{"empty hash value", []string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "", "-expect-after-hash", "h2", "-expect-fixtures-hash", "h3"}, "must not be empty"},
+		{"optimize without out", withOut([]string{"-optimize", "-spec", spec}), "require -out with -optimize"},
+		{"lift without out", withOut([]string{"-lift", "-spec", spec}), "require -out with -lift"},
+		{"report mode", withOut([]string{"-before", spec, "-after", spec}), "require -optimize or -lift with -out"},
+		{"report mode with out", withOut([]string{"-before", spec, "-after", spec, "-out", filepath.Join(dir, "report.json")}), "require -optimize or -lift with -out"},
+		{"lift and optimize", withOut([]string{"-lift", "-optimize", "-spec", spec, "-out", out}), "-lift cannot be combined with -optimize"},
+		{"no mode", withOut(nil), "require -optimize or -lift with -out"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			args := append(append([]string{}, test.args...), "-error-format", "json")
+			var stdout, stderr bytes.Buffer
+			if code := run(args, &stdout, &stderr); code != 2 {
+				t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+			}
+			payload := decodeErrorPayload(t, stderr.Bytes())
+			if payload.Error.Code != "usage" {
+				t.Errorf("error code is %q, want usage: %s", payload.Error.Code, stderr.String())
+			}
+			if !strings.Contains(payload.Error.Message, test.msg) {
+				t.Errorf("error message %q does not contain %q", payload.Error.Message, test.msg)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("a rejected flag combination wrote %s: %v", out, err)
+			}
+		})
+	}
+
+	t.Run("text format prints the usage error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		args := []string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "h1", "-expect-after-hash", "h2"}
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "goltverify: ") || !strings.Contains(stderr.String(), "must be given together") {
+			t.Errorf("text error is %q, want a usage error about the hash flags", stderr.String())
+		}
+	})
+}
+
+func TestVerifyOutRejectsSourceAliases(t *testing.T) {
+	dir := t.TempDir()
+	specText := `[{"operation":"remove","spec":{}},{"operation":"shift","spec":{"a":"b"}}]`
+	spec := writeFile(t, dir, "spec.json", specText)
+	fixtures := writeFile(t, dir, "fixtures.json", `[{"name":"one","input":{"a":1}}]`)
+
+	aliases := []struct {
+		name  string
+		path  string
+		setup func(t *testing.T) string
+	}{
+		{"unnormalized path", "", func(t *testing.T) string { return filepath.Join(dir, "absent", "..", "spec.json") }},
+		{"hard link", "", func(t *testing.T) string {
+			path := filepath.Join(dir, "spec-hardlink.json")
+			if err := os.Link(spec, path); err != nil {
+				t.Skipf("hard links are unavailable: %v", err)
+			}
+			return path
+		}},
+		{"symlink", "", func(t *testing.T) string {
+			path := filepath.Join(dir, "spec-symlink.json")
+			if err := os.Symlink(spec, path); err != nil {
+				t.Skipf("symlinks are unavailable: %v", err)
+			}
+			return path
+		}},
+	}
+	for _, alias := range aliases {
+		for _, mode := range []string{"optimize", "lift"} {
+			t.Run(mode+" "+alias.name, func(t *testing.T) {
+				out := alias.setup(t)
+				var stdout, stderr bytes.Buffer
+				args := []string{"-" + mode, "-spec", spec, "-fixtures", fixtures, "-out", out, "-error-format", "json"}
+				if code := run(args, &stdout, &stderr); code != 2 {
+					t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+				}
+				payload := decodeErrorPayload(t, stderr.Bytes())
+				if payload.Error.Code != "usage" {
+					t.Errorf("error code is %q, want usage: %s", payload.Error.Code, stderr.String())
+				}
+				if !strings.Contains(payload.Error.Message, "must not name the input spec") {
+					t.Errorf("error message %q does not reject the source alias", payload.Error.Message)
+				}
+				original, err := os.ReadFile(spec)
+				if err != nil {
+					t.Fatalf("reading input spec: %v", err)
+				}
+				if string(original) != specText {
+					t.Fatalf("input spec changed to %q", original)
+				}
+			})
+		}
+	}
+}
