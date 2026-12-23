@@ -1,0 +1,47 @@
+name: VS Code Extension
+
+# release.yml calls this workflow so tagged releases publish the VSIX with the
+# CLI archives and SHA256SUMS. Pull requests touching the extension and manual
+# runs package the same artifact without creating a release.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "plugins/vscode-golt/**"
+      - ".github/workflows/vsix.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package VSIX
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Package the extension
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd plugins/vscode-golt
+          node --test test/package.test.js
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p ../../dist
+          npx --yes @vscode/vsce@4.1.1 package --out "../../dist/vscode-golt-${version}.vsix"
+          ls -l ../../dist
+
+      - name: Upload the VSIX
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: build-vsix
+          path: dist/vscode-golt-*.vsix
+          if-no-files-found: error

@@ -52,6 +52,9 @@ Key entry points:
 - `cmd/goltdiff`: differential corpus runner over `testdata/`
 - `cmd/goltwasm` and `web/`: browser playground; its Optimize and Lift tabs call the
   same `verify`, `optimize` and `lift` wrappers as `goltverify`
+- `plugins/vscode-golt/`: zero-dependency VS Code extension that renders the CLI JSON
+  reports and adopts verified optimize or lift candidates through `goltverify -out`;
+  its tests run with Node's built-in test runner
 - `internal/`: operations, document model, modifier functions, path elements,
   trace recorder, shared fixture loading (`internal/fixtureio`) and the golden
   harness
@@ -74,7 +77,7 @@ Key entry points:
   additions to exported capabilities follow the documented rules, and existing
   signatures stay stable.
 - Do not commit build artifacts (`web/golt.wasm*`, `web/wasm_exec.js`, `*.exe`,
-  `target/`, `build/`); they are ignored locally.
+  `target/`, `build/`, `*.vsix`, `node_modules/`); they are ignored locally.
 
 ## Commands
 
@@ -87,6 +90,7 @@ go test -count=1 ./...
 go test -run '^$' -bench . -benchtime=10x ./...   # keep benchmarks running
 go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace ./cmd/goltlint ./cmd/goltverify
 go run ./cmd/goltdiff                            # differential corpus
+(cd plugins/vscode-golt && node --test)          # extension unit and real-CLI tests
 ```
 
 The differential corpus should report 250 records, 250 pass, 0 mismatch,
@@ -110,11 +114,17 @@ gate candidates on the fixtures.
 
 ## Writing transformations
 
+When the task is to review, optimize or lift an existing transformation,
+follow `.agents/skills/golt-review/SKILL.md`: it reuses the same CLI JSON
+reports and adoption rules as the VS Code extension, reports a gate only as
+verified on the supplied fixtures, and blocks adoption without fixtures or
+with a lift `adoptionBlock`.
+
 When the task is to author or debug a JSON transformation rather than modify
-the library, follow the project skill at `.agents/skills/golt/SKILL.md`. The
-same file is copied to `.claude/skills/`, `.github/skills/` and
-`.qoder/skills/` for the agents that read those paths; edit the `.agents`
-copy, refresh the three copies, and CI checks that they match:
+the library, follow the project skill at `.agents/skills/golt/SKILL.md`. Each
+skill is copied to `.claude/skills/`, `.github/skills/` and `.qoder/skills/`
+for the agents that read those paths; edit the `.agents` copy, refresh the
+three copies, and CI checks that they match:
 
 1. Prefer a mapping table for copies, functions, defaults and drops.
 2. Compile with `goltmap`; fix every `mapping:` error before running input.
@@ -171,3 +181,5 @@ copy, refresh the three copies, and CI checks that they match:
 - `docs/status.md`: implementation status and stock functions
 - `docs/runner.md`: corpus runner
 - `docs/performance.md`: measured performance notes
+- `plugins/vscode-golt/README.md`: VS Code extension commands, report reading, adoption gates and development
+- `.agents/skills/golt-review/SKILL.md`: report-driven review, optimize and lift workflow for agents

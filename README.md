@@ -1,7 +1,7 @@
 # golt
 
 [![CI](https://github.com/emmansun/golt/actions/workflows/ci.yml/badge.svg)](https://github.com/emmansun/golt/actions/workflows/ci.yml)
-[![Latest tag](https://img.shields.io/github/v/tag/emmansun/golt?sort=semver&label=latest%20tag)](https://github.com/emmansun/golt/tags)
+[![Latest tag](https://img.shields.io/github/v/tag/emmansun/golt.svg?sort=semver&label=latest%20tag)](https://github.com/emmansun/golt/tags)
 [![Go Reference](https://pkg.go.dev/badge/github.com/emmansun/golt.svg)](https://pkg.go.dev/github.com/emmansun/golt)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
@@ -142,6 +142,27 @@ table. The skill calls the installed `goltmap`, `goltlint`, `golttrace` and `gol
 commands and links the reference docs on GitHub, so it works outside this repository. Clone this
 repository only if you want the full local documentation, to contribute, or to work without
 installing the tools.
+
+### Reviewing an existing transformation with Qoder, another agent or VS Code
+
+The `golt-review` skill covers the review side: lint, trace coverage, fixture comparison,
+`goltverify -optimize` and `goltverify -lift`, using the same CLI JSON reports and adoption
+gates. Its canonical file is `.agents/skills/golt-review/SKILL.md` (mirrored to `.claude/`,
+`.github/` and `.qoder/`), and the `golt` skill still covers authoring and editing.
+In Qoder, open this repository and ask Qoder to use `golt-review`; opening this repository
+already exposes `.qoder/skills/golt-review/SKILL.md`. For another project, copy that directory
+to `<project>/.qoder/skills/golt-review/` or `~/.qoder-cn/skills/golt-review/`. The skill
+uses the installed CLI and does not need the VS Code extension.
+
+The VS Code-compatible extension in [plugins/vscode-golt](plugins/vscode-golt/README.md) renders the
+same reports in a local Webview. Tagged GitHub Releases include its `.vsix`; it can be
+installed in VS Code or Qoder IDE from that archive (or a locally packaged build). It
+requires golt CLI `v0.7.0` or later on `PATH` (or configured with `golt.cliDirectory`); it
+does not bundle or download the CLI. Reports are read-only and
+adoption writes a new file only through `goltverify -out` after explicit confirmation, with
+at least one fixture and a `verified` gate, and never overwrites the source transformation.
+A `verified` gate means verified on the supplied fixtures, not proven equivalent on every
+input.
 
 ### Shortest path: write and check a table by hand
 
@@ -394,8 +415,11 @@ accept a spec that JOLT would reject.
 - [docs/release-notes/](docs/release-notes/) — per-version release notes
 - [docs/performance.md](docs/performance.md) — measured performance notes
 - [docs/runner.md](docs/runner.md) — differential corpus runner
-- [AGENTS.md](AGENTS.md) and `.agents/skills/golt/SKILL.md` — instructions for AI agents
-  working with or authoring golt mappings
+- [AGENTS.md](AGENTS.md), `.agents/skills/golt/SKILL.md` and
+  `.agents/skills/golt-review/SKILL.md` — instructions for AI agents authoring or reviewing
+  golt mappings
+- [plugins/vscode-golt/README.md](plugins/vscode-golt/README.md) — VS Code extension that
+  renders lint, trace, verification, optimize and lift reports and adopts verified candidates
 
 ## Design principles
 

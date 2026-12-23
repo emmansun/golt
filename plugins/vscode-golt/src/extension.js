@@ -1,0 +1,449 @@
+"use strict";
+
+const crypto = require("node:crypto");
+const path = require("node:path");
+const vscode = require("vscode");
+
+const { adoptCandidate, evaluateLiftGate, evaluateOptimizeGate, suggestCandidatePath } = require("./adoption");
+const { discoverCompanions, fixtureSourcePaths } = require("./discovery");
+const { runWorkflow } = require("./workflow");
+const { renderReportHtml } = require("./webview");
+
+const REPORT_VIEW_TYPE = "golt.report";
+const JSON_FILTERS = { "JSON files": ["json", "jsonc"], "All files": ["*"] };
+const WORKFLOW_PATH_KEYS = ["sourcePath", "inputPath", "fixturesPath", "baselinePath"];
+
+let extensionContext = null;
+let reportPanel = null;
+
+function configuredCliDirectory() {
+  const value = vscode.workspace.getConfiguration("golt").get("cliDirectory", "");
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function ensurePanel() {
+  if (reportPanel) {
+    return reportPanel;
+  }
+  const mediaRoot = vscode.Uri.joinPath(extensionContext.extensionUri, "media");
+  const panel = vscode.window.createWebviewPanel(
+    REPORT_VIEW_TYPE,
+    "golt review",
+    { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+    {
+      enableScripts: true,
+      localResourceRoots: [mediaRoot],
+    }
+  );
+  const state = { panel, mediaRoot, report: null };
+  reportPanel = state;
+  panel.onDidDispose(() => {
+    if (reportPanel === state) {
+      reportPanel = null;
+    }
+  });
+  panel.webview.onDidReceiveMessage((message) => {
+    void handleWebviewMessage(state, message);
+  });
+  return state;
+}
+
+function showReport(report) {
+  const state = ensurePanel();
+  state.report = report;
+  state.panel.title = `golt: ${report.mode} - ${path.basename(report.source.path)}`;
+  const webview = state.panel.webview;
+  const nonce = crypto.randomBytes(16).toString("base64");
+  const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(state.mediaRoot, "report.js"));
+  const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(state.mediaRoot, "report.css"));
+  webview.html = renderReportHtml(report, {
+    nonce,
+    cspSource: webview.cspSource,
+    reportScriptUri: scriptUri.toString(),
+    reportStyleUri: styleUri.toString(),
+  });
+  state.panel.reveal(vscode.ViewColumn.Beside, true);
+}
+
+function editorColumnBeside(panel) {
+  return panel.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
+}
+
+async function openFile(filePath, viewColumn) {
+  const document = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
+  const options = { preview: false };
+  if (viewColumn !== undefined) {
+    options.viewColumn = viewColumn;
+  }
+  await vscode.window.showTextDocument(document, options);
+}
+
+async function handleWebviewMessage(state, message) {
+  if (!reportPanel || reportPanel !== state || !state.report || !message || typeof message.type !== "string") {
+    return;
+  }
+  if (message.type === "open-source") {
+    try {
+      await openFile(state.report.source.path, editorColumnBeside(state.panel));
+    } catch (err) {
+      vscode.window.showErrorMessage(`golt: could not open ${state.report.source.path}: ${err.message}`);
+    }
+    return;
+  }
+  if (message.type === "adopt") {
+    await adoptFromReport(state, state.report);
+  }
+}
+
+function notifyEnableAdopt(state) {
+  if (reportPanel === state) {
+    state.panel.webview.postMessage({ type: "enable-adopt" });
+  }
+}
+
+async function adoptFromReport(state, report) {
+  try {
+    if (report.mode !== "optimize" && report.mode !== "lift") {
+      return;
+    }
+    if (!report.comparison || !report.comparison.ok) {
+      const message = report.comparison && report.comparison.error ? report.comparison.error.message : "No comparison report was produced.";
+      throw new Error(message);
+    }
+    const gate = report.mode === "optimize"
+      ? evaluateOptimizeGate(report.comparison.report)
+      : evaluateLiftGate(report.comparison.report);
+    if (!gate.allowed) {
+      throw new Error(`Adoption is blocked: ${gate.reasons.map((item) => item.code).join(", ")}.`);
+    }
+
+    const target = await vscode.window.showSaveDialog({
+      title: `Save the verified ${report.mode} candidate as a new file`,
+      defaultUri: vscode.Uri.file(suggestCandidatePath(report.source.path, report.mode)),
+      saveLabel: "Write Candidate",
+      filters: { JSON: ["json"] },
+    });
+    if (!target) {
+      return;
+    }
+
+    const confirmation = await vscode.window.showWarningMessage(
+      `Write the ${report.mode} candidate to ${target.fsPath}?`,
+      {
+        modal: true,
+        detail:
+          `goltverify writes a new file only when the fixture gate is verified on ${gate.fixtures} fixture(s). ` +
+          "The source transformation is never modified. Verified on fixtures is sample evidence, not an equivalence proof.",
+      },
+      "Write Candidate"
+    );
+    if (confirmation !== "Write Candidate") {
+      return;
+    }
+
+    const written = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "golt: writing verified candidate" },
+      () => adoptCandidate({
+        mode: report.mode,
+        sourcePath: report.source.path,
+        fixturesPath: report.inputs.fixturesPath || undefined,
+        fixturesSource: report.inputs.fixturesSource || undefined,
+        targetPath: target.fsPath,
+        report: report.comparison.report,
+        cliDirectory: configuredCliDirectory(),
+      })
+    );
+    await openFile(written.targetPath, editorColumnBeside(state.panel));
+    vscode.window.showInformationMessage(
+      `golt: candidate written to ${written.targetPath}. Verified on ${written.gate.fixtures} fixture(s), not an equivalence proof.`
+    );
+  } catch (err) {
+    vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`);
+  } finally {
+    notifyEnableAdopt(state);
+  }
+}
+
+function activeJsonFileUri() {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || editor.document.uri.scheme !== "file") {
+    return undefined;
+  }
+  const extension = path.extname(editor.document.uri.fsPath).toLowerCase();
+  if (extension !== ".json" && extension !== ".jsonc") {
+    return undefined;
+  }
+  return editor.document.uri;
+}
+
+function resourceFilePath(resource) {
+  if (!resource || typeof resource !== "object") {
+    return undefined;
+  }
+  if (resource.scheme && resource.scheme !== "file") {
+    return undefined;
+  }
+  return typeof resource.fsPath === "string" && resource.fsPath ? resource.fsPath : undefined;
+}
+
+async function resolveSourcePath(resource, title) {
+  const active = activeJsonFileUri();
+  const direct = resourceFilePath(resource) || (active ? active.fsPath : undefined);
+  if (direct) {
+    return direct;
+  }
+  return pickFile(title);
+}
+
+async function pickFile(title, options = {}) {
+  const dialog = {
+    title,
+    canSelectFiles: true,
+    canSelectFolders: Boolean(options.canSelectFolders),
+    canSelectMany: false,
+    openLabel: "Select",
+  };
+  if (options.defaultUri) {
+    dialog.defaultUri = options.defaultUri;
+  }
+  if (!options.canSelectFolders) {
+    dialog.filters = JSON_FILTERS;
+  }
+  const picked = await vscode.window.showOpenDialog(dialog);
+  if (!picked || picked.length === 0) {
+    return undefined;
+  }
+  return picked[0].fsPath;
+}
+
+async function pickFixtures() {
+  const choice = await vscode.window.showQuickPick(
+    [
+      { label: "$(file) Fixture file", description: "A JSON array of {\"name\", \"input\"} fixtures", value: "file" },
+      { label: "$(folder) Fixture directory", description: "One input document per *.json file", value: "directory" },
+    ],
+    { title: "golt: select fixtures", ignoreFocusOut: true }
+  );
+  if (!choice) {
+    return undefined;
+  }
+  return pickFile(choice.value === "file" ? "Select a fixture file" : "Select a fixture directory", {
+    canSelectFolders: choice.value === "directory",
+  });
+}
+
+async function pickOptional(title, pickLabel, skipLabel, pick) {
+  const choice = await vscode.window.showQuickPick(
+    [
+      { label: `$(file) ${pickLabel}`, value: "pick" },
+      { label: `$(circle-slash) ${skipLabel}`, value: "skip" },
+    ],
+    { title, ignoreFocusOut: true }
+  );
+  if (!choice) {
+    return { cancelled: true };
+  }
+  if (choice.value === "skip") {
+    return { cancelled: false, value: null };
+  }
+  const value = await pick();
+  if (value === undefined) {
+    return { cancelled: true };
+  }
+  return { cancelled: false, value };
+}
+
+function pathKey(value) {
+  const resolved = path.resolve(value);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function matchesSelectedPath(documentPath, selectedPath) {
+  const documentKey = pathKey(documentPath);
+  const selectedKey = pathKey(selectedPath);
+  const separator = path.sep.toLowerCase();
+  return documentKey === selectedKey || documentKey.startsWith(`${selectedKey}${separator}`);
+}
+
+// The CLI reads selected files from disk, so unsaved editor buffers would make
+// the report describe a different file than the one the user is looking at.
+function dirtySelectedDocuments(selections) {
+  const selected = [
+    ...WORKFLOW_PATH_KEYS.map((key) => selections[key]),
+    ...fixtureSourcePaths(selections.fixturesSource),
+  ].filter((value) => typeof value === "string" && value.length > 0);
+  if (selected.length === 0) {
+    return [];
+  }
+  return vscode.workspace.textDocuments.filter((document) => {
+    if (!document.isDirty || !document.uri || document.uri.scheme !== "file") {
+      return false;
+    }
+    return selected.some((value) => matchesSelectedPath(document.uri.fsPath, value));
+  });
+}
+
+async function ensureSelectedFilesSaved(mode, selections) {
+  const dirty = dirtySelectedDocuments(selections);
+  if (dirty.length === 0) {
+    return true;
+  }
+  const names = dirty.map((document) => path.basename(document.uri.fsPath)).join(", ");
+  const action = await vscode.window.showWarningMessage(
+    `golt: unsaved changes in ${names}. Save before running the ${mode} workflow?`,
+    {
+      modal: true,
+      detail:
+        "golt reads the selected files from disk. Unsaved editor changes are not included unless the documents are saved first.",
+    },
+    "Save and Continue"
+  );
+  if (action !== "Save and Continue") {
+    return false;
+  }
+  for (const document of dirty) {
+    const saved = await document.save();
+    if (!saved || document.isDirty) {
+      vscode.window.showErrorMessage(`golt: could not save ${document.uri.fsPath}; the workflow was cancelled.`);
+      return false;
+    }
+  }
+  return true;
+}
+
+async function executeWorkflow(mode, selections) {
+  try {
+    if (!(await ensureSelectedFilesSaved(mode, selections))) {
+      return;
+    }
+    const report = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `golt: running ${mode}` },
+      () => runWorkflow({ mode, ...selections, cliDirectory: configuredCliDirectory() })
+    );
+    showReport(report);
+  } catch (err) {
+    const action = await vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`, "Open Settings");
+    if (action === "Open Settings") {
+      void vscode.commands.executeCommand("workbench.action.openSettings", "golt.cliDirectory");
+    }
+  }
+}
+
+async function reviewTransformation(resource) {
+  const sourcePath = await resolveSourcePath(resource, "Select a transformation (mapping table or chainr spec)");
+  if (!sourcePath) {
+    return;
+  }
+  const companions = discoverCompanions(sourcePath);
+  const hasComparison = Boolean(companions.baselinePath && companions.fixturesSource);
+  await executeWorkflow("review", {
+    sourcePath,
+    inputPath: companions.inputPath,
+    fixturesSource: hasComparison ? companions.fixturesSource : null,
+    baselinePath: hasComparison ? companions.baselinePath : null,
+  });
+}
+
+async function reviewTransformationWithOptions(resource) {
+  const sourcePath = await resolveSourcePath(resource, "Select a transformation (mapping table or chainr spec)");
+  if (!sourcePath) {
+    return;
+  }
+  const input = await pickOptional(
+    "golt review: trace an input document",
+    "Select an input document for golttrace",
+    "Skip trace",
+    () => pickFile("Select an input document")
+  );
+  if (input.cancelled) {
+    return;
+  }
+  const fixtures = await pickOptional(
+    "golt review: compare on fixtures",
+    "Select fixtures (file or directory)",
+    "Skip fixture comparison",
+    () => pickFixtures()
+  );
+  if (fixtures.cancelled) {
+    return;
+  }
+  let fixturesPath = fixtures.value;
+  let baselinePath = null;
+  if (fixturesPath) {
+    const baseline = await pickOptional(
+      "golt review: choose a baseline transformation",
+      "Select the baseline transformation",
+      "Skip comparison",
+      () => pickFile("Select the baseline transformation to compare against")
+    );
+    if (baseline.cancelled) {
+      return;
+    }
+    baselinePath = baseline.value;
+    if (!baselinePath) {
+      fixturesPath = null;
+    }
+  }
+  await executeWorkflow("review", {
+    sourcePath,
+    inputPath: input.value,
+    fixturesPath,
+    baselinePath,
+  });
+}
+
+async function runCandidateCommand(mode, resource, explicit = false) {
+  const verb = mode === "optimize" ? "optimize" : "lift";
+  const sourcePath = await resolveSourcePath(resource, `Select a chainr spec to ${verb}`);
+  if (!sourcePath) {
+    return;
+  }
+  if (!explicit) {
+    const companions = discoverCompanions(sourcePath);
+    await executeWorkflow(mode, {
+      sourcePath,
+      inputPath: null,
+      fixturesSource: companions.fixturesSource,
+      baselinePath: null,
+    });
+    return;
+  }
+  const fixtures = await pickOptional(
+    `golt ${verb}: verify on fixtures`,
+    "Select fixtures (file or directory)",
+    "Skip fixtures (gate stays unverified, adoption blocked)",
+    () => pickFixtures()
+  );
+  if (fixtures.cancelled) {
+    return;
+  }
+  await executeWorkflow(mode, {
+    sourcePath,
+    inputPath: null,
+    fixturesPath: fixtures.value,
+    baselinePath: null,
+  });
+}
+
+function activate(context) {
+  extensionContext = context;
+  context.subscriptions.push(
+    vscode.commands.registerCommand("golt.reviewTransformation", (resource) => reviewTransformation(resource)),
+    vscode.commands.registerCommand("golt.reviewTransformationWithOptions", (resource) => reviewTransformationWithOptions(resource)),
+    vscode.commands.registerCommand("golt.optimizeSpec", (resource) => runCandidateCommand("optimize", resource)),
+    vscode.commands.registerCommand("golt.optimizeSpecWithOptions", (resource) => runCandidateCommand("optimize", resource, true)),
+    vscode.commands.registerCommand("golt.liftSpec", (resource) => runCandidateCommand("lift", resource)),
+    vscode.commands.registerCommand("golt.liftSpecWithOptions", (resource) => runCandidateCommand("lift", resource, true))
+  );
+}
+
+function deactivate() {
+  extensionContext = null;
+  reportPanel = null;
+}
+
+module.exports = { activate, deactivate, ensureSelectedFilesSaved };

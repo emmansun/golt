@@ -1,0 +1,448 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const { CAVEAT, escapeHtml, gateForReport, renderReportHtml } = require("../src/webview");
+
+const ASSETS = {
+  cspSource: "vscode-webview://report",
+  nonce: "nonce123",
+  reportScriptUri: "vscode-webview://report/media/report.js",
+  reportStyleUri: "vscode-webview://report/media/report.css",
+};
+
+function lintReport(overrides = {}) {
+  return { schemaVersion: 1, findings: [], duplicates: [], largest: [], ...overrides };
+}
+
+function verificationReport({ gate = "verified", fixtures = 2, results = [] } = {}) {
+  return {
+    schemaVersion: 1,
+    gate,
+    beforeHash: "before-hash",
+    afterHash: "after-hash",
+    fixturesHash: "fixtures-hash",
+    fixtures,
+    results,
+  };
+}
+
+function optimizeReport({ gate = "verified", fixtures = 2, candidate = [{ operation: "shift", spec: { a: "b" } }], passes = [] } = {}) {
+  const proposal = {
+    schemaVersion: 1,
+    before: { steps: 2, compactBytes: 80, sourceBytes: 90 },
+    after: { steps: 1, compactBytes: 40 },
+    passes,
+  };
+  if (candidate !== null) {
+    proposal.candidate = candidate;
+  }
+  return { schemaVersion: 1, proposal, verification: verificationReport({ gate, fixtures }) };
+}
+
+function liftReport({
+  gate = "verified",
+  fixtures = 2,
+  liftable = true,
+  candidate = { rules: [] },
+  adoptionBlock = null,
+  rejections = [],
+  steps = [],
+} = {}) {
+  const proposal = {
+    schemaVersion: 1,
+    liftable,
+    steps,
+    metadata: {
+      recoverable: ["copy rules"],
+      unrecoverable: ["original lookup table names"],
+    },
+  };
+  if (candidate !== null) {
+    proposal.candidate = candidate;
+  }
+  if (adoptionBlock) {
+    proposal.adoptionBlock = adoptionBlock;
+  }
+  if (rejections.length > 0) {
+    proposal.rejections = rejections;
+  }
+  return { schemaVersion: 1, proposal, verification: verificationReport({ gate, fixtures }) };
+}
+
+function baseReport(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    mode: "optimize",
+    source: { path: "/tmp/spec.json", kind: "spec" },
+    inputs: { inputPath: "/tmp/input.json", fixturesPath: "/tmp/fixtures", baselinePath: null },
+    tools: { goltverify: { command: "goltverify", version: "0.7.0", binary: "/bin/goltverify" } },
+    lint: { ok: true, report: lintReport() },
+    trace: null,
+    comparison: { ok: true, report: optimizeReport() },
+    adoption: null,
+    ...overrides,
+  };
+}
+
+function buttonTag(html) {
+  const match = html.match(/<button id="adopt-button"[^>]*>/);
+  return match ? match[0] : null;
+}
+
+test("renderReportHtml locks the webview down with a nonce CSP and local assets", () => {
+  const html = renderReportHtml(baseReport(), ASSETS);
+  assert.match(html, /http-equiv="Content-Security-Policy"/);
+  assert.match(html, /default-src 'none'/);
+  assert.match(html, /style-src vscode-webview:\/\/report/);
+  assert.match(html, /script-src 'nonce-nonce123'/);
+  assert.match(html, /<link rel="stylesheet" href="vscode-webview:\/\/report\/media\/report\.css">/);
+  assert.match(html, /<script nonce="nonce123" src="vscode-webview:\/\/report\/media\/report\.js"><\/script>/);
+  assert.equal(html.includes("http://"), false);
+  assert.equal(html.includes("https://"), false);
+});
+
+test("renderReportHtml labels discovered fixture inputs without temporary paths", () => {
+  const single = renderReportHtml(
+    baseReport({
+      inputs: {
+        inputPath: "/tmp/input.json",
+        fixturesPath: null,
+        fixturesSource: { kind: "input-file", inputPath: "/tmp/input.json" },
+        baselinePath: null,
+      },
+    }),
+    ASSETS
+  );
+  assert.match(single, /fixtures: <code>\/tmp\/input\.json<\/code> <span class="badge badge-neutral">single input<\/span>/);
+
+  const paired = renderReportHtml(
+    baseReport({
+      inputs: {
+        inputPath: null,
+        fixturesPath: null,
+        fixturesSource: { kind: "paired-inputs", inputPaths: ["/tmp/one - Input.json", "/tmp/two - Input.json"] },
+        baselinePath: null,
+      },
+    }),
+    ASSETS
+  );
+  assert.match(paired, /fixtures: <code>one - Input\.json, two - Input\.json<\/code> <span class="badge badge-neutral">paired inputs<\/span>/);
+});
+
+test("renderReportHtml escapes every report value it renders", () => {
+  const html = renderReportHtml(
+    baseReport({
+      source: { path: "/tmp/<script>alert(1)</script>.json", kind: "spec" },
+      lint: {
+        ok: true,
+        report: lintReport({
+          findings: [
+            {
+              code: "unknown-operation",
+              severity: "error",
+              message: "<img src=x onerror=alert(1)>",
+              path: "$.<b>",
+              suggestions: [{ kind: "replace", message: "<svg onload=alert(2)>", value: "shift" }],
+            },
+          ],
+        }),
+      },
+    }),
+    ASSETS
+  );
+  assert.equal(html.includes("<script>alert(1)</script>"), false);
+  assert.equal(html.includes("<img src=x"), false);
+  assert.equal(html.includes("<svg onload"), false);
+  assert.equal(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), true);
+  assert.equal(html.includes("&lt;img src=x onerror=alert(1)&gt;"), true);
+  assert.equal(html.includes("&lt;svg onload=alert(2)&gt;"), true);
+  assert.equal(escapeHtml(`<&>"'`), "&lt;&amp;&gt;&quot;&#39;");
+});
+
+test("verified optimize reports enable the adopt button and state the limit of the evidence", () => {
+  const html = renderReportHtml(
+    baseReport({
+      comparison: {
+        ok: true,
+        report: optimizeReport({
+          passes: [
+            { name: "empty-step", version: 1, status: "applied", location: "$[1]", rewrite: "removed empty step" },
+          ],
+        }),
+      },
+    }),
+    ASSETS
+  );
+  assert.equal(html.includes("Adoption allowed"), true);
+  assert.equal(html.includes("Adoption blocked"), false);
+  assert.equal(html.includes("verified on 2 fixture(s)"), true);
+  assert.equal(html.includes("not a proof that they are equivalent"), true);
+  assert.equal(html.includes(CAVEAT), true);
+  assert.equal(html.includes("Steps: 2 → 1"), true);
+  assert.equal(html.includes("empty-step"), true);
+  assert.equal(html.includes("removed empty step"), true);
+  const tag = buttonTag(html);
+  assert.ok(tag);
+  assert.equal(tag.includes('data-adopt-allowed="true"'), true);
+  assert.equal(tag.includes("disabled"), false);
+});
+
+test("reports without fixtures block adoption and disable the adopt button", () => {
+  const html = renderReportHtml(
+    baseReport({ comparison: { ok: true, report: optimizeReport({ gate: "unverified", fixtures: 0 }) } }),
+    ASSETS
+  );
+  assert.equal(html.includes("Adoption allowed"), false);
+  assert.equal(html.includes("Adoption blocked"), true);
+  assert.equal(html.includes("no-fixtures"), true);
+  const tag = buttonTag(html);
+  assert.ok(tag);
+  assert.equal(tag.includes("disabled"), true);
+  assert.equal(tag.includes("data-adopt-allowed"), false);
+});
+
+test("lift adoptionBlock keeps adoption blocked even with a verified gate", () => {
+  const html = renderReportHtml(
+    baseReport({
+      mode: "lift",
+      comparison: {
+        ok: true,
+        report: liftReport({
+          adoptionBlock: { code: "placeholder-container-seeding", reason: "known behaviour difference" },
+          steps: [
+            { step: 0, operation: "shift", status: "rejected", rules: 1, mappedRules: 0 },
+            { step: 1, operation: "modify", status: "lifted", rules: 2, mappedRules: 2 },
+          ],
+          rejections: [
+            { step: 0, operation: "shift", path: "$[0].spec", code: "unsupported-path", reason: "alternation" },
+          ],
+        }),
+      },
+    }),
+    ASSETS
+  );
+  assert.equal(html.includes("Adoption blocked"), true);
+  assert.equal(html.includes("adoption-block"), true);
+  assert.equal(html.includes("placeholder-container-seeding"), true);
+  assert.equal(html.includes("known behaviour difference"), true);
+  assert.equal(html.includes("unsupported-path"), true);
+  assert.equal(html.includes("alternation"), true);
+  assert.equal(html.includes("copy rules"), true);
+  assert.equal(html.includes("original lookup table names"), true);
+  const tag = buttonTag(html);
+  assert.ok(tag);
+  assert.equal(tag.includes("disabled"), true);
+  assert.equal(tag.includes("data-adopt-allowed"), false);
+});
+
+test("the adopt button is derived from the comparison report, not from a mutable adoption field", () => {
+  const report = baseReport({
+    comparison: { ok: true, report: optimizeReport({ gate: "unverified", fixtures: 0 }) },
+    adoption: { mode: "optimize", allowed: true, reasons: [], gate: "verified", fixtures: 2 },
+  });
+  const gate = gateForReport(report);
+  assert.equal(gate.allowed, false);
+  assert.equal(gate.reasons[0].code, "no-fixtures");
+  const html = renderReportHtml(report, ASSETS);
+  assert.equal(html.includes("Adoption allowed"), false);
+  assert.equal(html.includes("Adoption blocked"), true);
+});
+
+test("review mode shows the comparison gate without any adopt action", () => {
+  const verified = renderReportHtml(
+    baseReport({
+      mode: "review",
+      source: { path: "/tmp/mapping.json", kind: "table" },
+      comparison: { ok: true, report: verificationReport({ gate: "verified", fixtures: 2 }) },
+    }),
+    ASSETS
+  );
+  assert.equal(verified.includes("Fixture comparison: verified"), true);
+  assert.equal(verified.includes('id="adopt-button"'), false);
+  assert.equal(verified.includes("2 fixture(s)"), true);
+  assert.equal(verified.includes("not a proof that they are equivalent"), true);
+
+  const mismatch = renderReportHtml(
+    baseReport({
+      mode: "review",
+      comparison: { ok: true, report: verificationReport({ gate: "mismatch", fixtures: 2 }) },
+    }),
+    ASSETS
+  );
+  assert.equal(mismatch.includes("Fixture comparison: mismatch"), true);
+
+  const skipped = renderReportHtml(
+    baseReport({
+      mode: "review",
+      inputs: { inputPath: null, fixturesPath: null, baselinePath: null },
+      trace: null,
+      comparison: null,
+    }),
+    ASSETS
+  );
+  assert.equal(skipped.includes("Not run: no baseline transformation was selected."), true);
+  assert.equal(skipped.includes("Not run: no input document was selected for golttrace."), true);
+});
+
+test("lint section renders findings, suggestions, duplicates and section errors", () => {
+  const html = renderReportHtml(
+    baseReport({
+      lint: {
+        ok: true,
+        report: lintReport({
+          findings: [
+            {
+              code: "unknown-function",
+              severity: "error",
+              message: "unknown function",
+              path: "$[0].spec.a",
+              suggestions: [{ kind: "replace", message: "replace foo with bar" }],
+              related: [{ source: "spec.json", path: "$[0]" }],
+            },
+            { code: "escaped-json", severity: "warning", message: "escaped json", path: "$[1].spec.x" },
+          ],
+          duplicates: [
+            {
+              kind: "exact",
+              hash: "abc",
+              size: 120,
+              intentional: false,
+              paths: [{ source: "spec.json", path: "$[0]" }, { source: "spec.json", path: "$[1]" }],
+            },
+            { kind: "template", hash: "def", size: 90, intentional: true, paths: [] },
+          ],
+          largest: [{ source: "spec.json", path: "$[0].spec", bytes: 300 }],
+        }),
+      },
+    }),
+    ASSETS
+  );
+  assert.equal(html.includes("1 error(s), 1 warning(s), 2 duplicate group(s), 1 non-intentional"), true);
+  assert.equal(html.includes("unknown-function"), true);
+  assert.equal(html.includes("replace foo with bar"), true);
+  assert.equal(html.includes("spec.json:$[0]"), true);
+  assert.equal(html.includes("escaped-json"), true);
+  assert.equal(html.includes("intentional"), true);
+  assert.equal(html.includes("Largest subtrees (1)"), true);
+
+  const failed = renderReportHtml(
+    baseReport({ lint: { ok: false, error: { code: "decode-error", message: "invalid JSON at line 1" } } }),
+    ASSETS
+  );
+  assert.equal(failed.includes("decode-error"), true);
+  assert.equal(failed.includes("invalid JSON at line 1"), true);
+});
+
+test("trace section renders coverage gaps, lookup coverage and unmeasured input", () => {
+  const html = renderReportHtml(
+    baseReport({
+      trace: {
+        ok: true,
+        report: {
+          schemaVersion: 1,
+          steps: [{ index: 0, operation: "shift", changes: [] }],
+          coverage: {
+            unmatchedInput: ["$.extra"],
+            rules: [
+              { step: 0, operation: "shift", rule: "a", matches: 0, writes: 0, unresolved: 0 },
+              { step: 0, operation: "shift", rule: "b", matches: 0, writes: 0, unresolved: 0, origin: { kind: "table-entry" } },
+              { step: 0, operation: "shift", rule: "d", matches: 1, writes: 0, unresolved: 1 },
+            ],
+            tables: [
+              {
+                name: "country",
+                mode: "stock",
+                totalEntries: 2,
+                usedEntries: 1,
+                coveredEntries: ["US"],
+                uncoveredEntries: ["FR"],
+              },
+            ],
+          },
+        },
+      },
+    }),
+    ASSETS
+  );
+  assert.equal(html.includes("$.extra"), true);
+  assert.equal(html.includes("step 0 shift"), true);
+  assert.equal(html.includes("<code>a</code>"), true);
+  assert.equal(html.includes("<code>b</code>"), false);
+  assert.equal(html.includes("Uncovered entries:"), true);
+  assert.equal(html.includes("<code>FR</code>"), true);
+  assert.equal(html.includes("1/2 entries used"), true);
+  assert.equal(html.includes("describes this one traced run only"), true);
+
+  const unmeasured = renderReportHtml(
+    baseReport({
+      trace: {
+        ok: true,
+        report: { schemaVersion: 1, steps: [], coverage: { unmatchedInput: null, rules: [] } },
+      },
+    }),
+    ASSETS
+  );
+  assert.equal(unmeasured.includes("Unmatched input was not measured for this trace"), true);
+
+  const traceError = renderReportHtml(
+    baseReport({ trace: { ok: false, error: { code: "decode-error", message: "bad input" } } }),
+    ASSETS
+  );
+  assert.equal(traceError.includes("decode-error"), true);
+  assert.equal(traceError.includes("bad input"), true);
+});
+
+test("verification renders differences, side errors and comparison failures", () => {
+  const html = renderReportHtml(
+    baseReport({
+      mode: "review",
+      comparison: {
+        ok: true,
+        report: verificationReport({
+          gate: "mismatch",
+          fixtures: 2,
+          results: [
+            {
+              name: "one",
+              status: "different",
+              differences: [{ path: "$.amount", kind: "literal", before: "2.0", after: "2" }],
+            },
+            {
+              name: "two",
+              status: "error",
+              errors: [
+                { side: "before", phase: "transform", message: "before failed" },
+                { side: "after", phase: "transform", message: "after failed" },
+              ],
+            },
+          ],
+        }),
+      },
+    }),
+    ASSETS
+  );
+  assert.equal(html.includes("Fixture gate"), true);
+  assert.equal(html.includes("mismatch"), true);
+  assert.equal(html.match(/badge-bad">verified<\/span>/) === null, true);
+  assert.equal(html.includes("$.amount"), true);
+  assert.equal(html.includes("2.0"), true);
+  assert.equal(html.includes("before failed"), true);
+  assert.equal(html.includes("after failed"), true);
+  assert.equal(html.includes("before-hash"), true);
+
+  const failed = renderReportHtml(
+    baseReport({
+      comparison: { ok: false, error: { code: "invalid-fixture", message: "bad fixture" } },
+    }),
+    ASSETS
+  );
+  assert.equal(failed.includes("invalid-fixture"), true);
+  assert.equal(failed.includes("bad fixture"), true);
+  assert.equal(failed.includes("Adoption blocked"), true);
+  assert.equal(failed.includes("comparison-failed"), true);
+  const tag = buttonTag(failed);
+  assert.ok(tag);
+  assert.equal(tag.includes("disabled"), true);
+});

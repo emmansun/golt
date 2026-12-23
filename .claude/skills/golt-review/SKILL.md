@@ -1,0 +1,223 @@
+---
+name: golt-review
+description: Reviews, verifies, optimizes and lifts existing golt JSON-to-JSON transformations with the golt CLI and its machine-readable JSON reports. Use when asked to review a mapping table or chainr spec, check trace coverage, compare a baseline and candidate on fixtures, propose spec rewrites, or lift a legacy chainr spec to a mapping table, with gated adoption of a candidate.
+---
+
+# golt transformation review
+
+Review an existing transformation with the same CLI commands and JSON reports
+the VS Code extension renders. The review is read-only until the user
+explicitly confirms writing a new candidate file. The CLI stays the single
+source of transformation semantics and adoption gates; this skill never
+reimplements them and never adds syntax to mapping tables or chainr specs.
+
+The `golt` skill covers authoring and editing transformations. Use this skill
+when the task is to review one, measure coverage, compare behaviour on
+fixtures, or propose an optimized spec or lifted mapping table.
+
+## Requirements
+
+Use `golt` CLI `v0.7.0` or later (`goltlint`, `golttrace`, `goltverify`; add
+`goltmap` when the task needs compilation, explain or rule-level diff). Check
+the version first:
+
+```sh
+goltverify -version
+```
+
+A version printed as `dev` is a local build without a stamped release version.
+Refuse to proceed and ask for a tagged release or a build with a stamped
+version; the report and gate contract cannot be proven from `dev`. Install
+prebuilt archives from <https://github.com/emmansun/golt/releases> or run
+`go install github.com/emmansun/golt/cmd/<command>@latest`.
+
+Paths are chosen explicitly by the user or from the task context. Do not
+invent repository directory conventions or discover fixtures, inputs or
+baselines on your own. If a path is missing, ask for it; a review without
+fixtures is valid but stays `unverified` and blocks adoption.
+
+## Inputs
+
+Classify the selected source by shape after skipping a BOM, whitespace and
+comments: a top-level array is a chainr spec, a top-level object is a mapping
+table. `goltverify -optimize` and `goltverify -lift` require a chainr spec;
+refuse a mapping table for those modes before running the CLI.
+
+A review can use up to four explicit inputs:
+
+- the source transformation (mapping table or chainr spec);
+- an optional input document for `golttrace`;
+- optional fixtures (a fixture JSON file or a directory of `*.json` fixture
+  files) for `goltverify`;
+- an optional baseline transformation, needed only for a fixture comparison
+  through `goltverify -before <baseline> -after <source> -fixtures <path>`.
+
+## Review workflow
+
+Run the steps that the inputs support and keep their JSON reports; do not
+paraphrase a report that was not produced.
+
+1. **Lint** the source:
+
+   ```sh
+   goltlint -spec spec.json
+   goltlint -table table.json
+   ```
+
+   `goltlint` has no `-error-format` flag. It exits 1 when it reports error
+   findings or non-intentional duplicates, and still writes a valid JSON report
+   to stdout; parse that report and show the findings instead of treating the
+   exit code as a crash. Exit 2 or empty or invalid stdout is a real failure.
+   Lint is static and does not replace tracing. Show `findings` (severity,
+   code, path, message, suggestions, related), `duplicates` (kind, size,
+   `intentional`, paths) and `largest` subtrees. Suggestions are advisory:
+   never apply them on your own, and never edit the source file in place.
+
+2. **Trace and measure coverage** for one input document:
+
+   ```sh
+   golttrace -spec spec.json -input input.json -error-format json
+   golttrace -table table.json -input input.json -error-format json
+   ```
+
+   Omit `-strict` during review so coverage gaps are reported in the report
+   rather than folded into exit status 1; add it only when the user asks for a
+   CI-style pass/fail on gaps (the report is still written when it exits 1).
+   Read `coverage`:
+
+   - `unmatchedInput`: `null` means the first step does not report rules and
+     unmatched input was not measured; `[]` means every leaf was claimed; a
+     list names input leaf paths no first-step rule claimed.
+   - `coverage.rules`: business rules with `matches`, `writes` and
+     `unresolved`. `matches == 0` is an unused rule (dead rule or missing
+     fixture); `unresolved > 0` is a defect. Ignore rules whose `origin.kind`
+     is `table-entry`, `table-fallback` or `generated` when reporting unused
+     business rules; lookup usage is reported under `tables`.
+   - `coverage.tables`: per lookup table, `usedEntries` out of `totalEntries`,
+     `coveredEntries` and `uncoveredEntries`. Report uncovered entries as
+     gaps; a `*` or unknown value is a fallback, not an entry.
+
+   Coverage describes that one traced run only. An unlisted path or rule is
+   not proven reachable or unreachable, and `unmatchedInput: null` must be
+   reported as not measured, never as covered.
+
+3. **Compare behaviour on fixtures** when a baseline is selected:
+
+   ```sh
+   goltverify -before baseline.json -after current.json -fixtures fixtures/ -error-format json
+   ```
+
+   Read `gate`, `fixtures`, `beforeHash`, `afterHash`, `fixturesHash` and
+   `results`. A result is `equal`, `different` or `error`; a `different`
+   result lists `differences` with `kind` (`order`, `literal`, `value`, `type`,
+   `length`, `added`, `removed`), `path`, `before` and `after`. `order` and
+   `literal` are real differences: member order and number literals are
+   significant. With no fixtures the gate is `unverified`.
+
+4. **Optimize a chainr spec** (proposal and strict verification):
+
+   ```sh
+   goltverify -optimize -spec spec.json -fixtures fixtures/ -error-format json
+   ```
+
+   Read `proposal` (`before`, `after`, `passes`, optional `candidate`) and
+   `verification` (the strict comparison above). Each pass is `applied`,
+   `candidate` or `skipped`; review every pass's `name`, `version`,
+   `location`, `rewrite`, `reason` and `conditions`. Step count and byte
+   savings are information for the reviewer, not the adoption rule. A pass
+   reporting nothing is not a claim that the spec cannot be optimized.
+
+5. **Lift a legacy chainr spec** to a mapping table:
+
+   ```sh
+   goltverify -lift -spec spec.json -fixtures fixtures/ -error-format json
+   ```
+
+   Read `proposal.liftable`, `steps`, `rejections`, `metadata`, any
+   `adoptionBlock`, and `verification`. Lifting is a strict subset with no
+   partial lift and no raw pass-through: one rejection makes `liftable` false
+   and there is no candidate. Report every rejection (`step`, `operation`,
+   `path`, `code`, `reason`) and the `metadata.recoverable` /
+   `metadata.unrecoverable` lists. An `adoptionBlock` records a known
+   behaviour difference that matched fixtures cannot clear.
+
+## Adoption gate
+
+A proposal may be written to a new file only when the user explicitly asks to
+adopt it, and only when a fresh report satisfies the gate:
+
+- optimize: `proposal.candidate` exists, at least one fixture was compared,
+  and `verification.gate` is `verified`;
+- lift: `proposal.liftable` is true, `proposal.candidate` exists, at least one
+  fixture was compared, `verification.gate` is `verified`, and
+  `proposal.adoptionBlock` is absent.
+
+With no fixtures the gate is `unverified` and adoption stays blocked. Do not
+write a candidate by copying JSON through a parser and serializer: number
+literals, member order and the canonical text would be re-encoded. Write a
+candidate only through the CLI and only to a new path:
+
+```sh
+goltverify -optimize -spec spec.json -fixtures fixtures/ -out new-spec.json -error-format json
+goltverify -lift -spec spec.json -fixtures fixtures/ -out new-table.json -error-format json
+```
+
+`-out` performs the gate and `adoptionBlock` check and refuses to name the
+input file; when the gate is not met it writes nothing and fails with
+`no-candidate`, `unverified-candidate` or `blocked-candidate`. Before running
+it, verify the target path resolves to a different file than the source
+(compare resolved paths case-insensitively on Windows) and confirm the new
+path with the user. Never overwrite the source transformation. After `-out`
+succeeds, report the written path and that the source is unchanged.
+
+## Reporting limits
+
+- Say "verified on N fixtures", never "equivalent". A `verified` gate means
+  the two programs produced the same output on the supplied fixtures; it is
+  sample evidence on those inputs and does not prove equivalence on every
+  input.
+- Report trace coverage as one run's observations, not reachability proof.
+- Report lint as static checks; it does not run the transformation.
+- Report the difference kinds literally: `order` and `literal` matter even
+  when a JSON parser would consider both sides equal.
+
+## Failures
+
+Check stderr for the structured error object
+(`{"error":{"code","message",...}}`) where a command supports
+`-error-format json`, and quote the code and message in the review. Fail
+closed on missing commands (`cli-not-found` style failures), unknown versions,
+unsupported report `schemaVersion` (expect `1`), and invalid JSON reports.
+Report partial results only for the sections that succeeded, and label the
+failed section with its error; do not turn a failed comparison into
+`unverified` evidence or a passed gate.
+
+## Review output
+
+Present a concise report to the user:
+
+1. the source path and shape, plus the CLI versions used;
+2. lint summary and findings (errors, warnings, duplicate groups, non-intentional);
+3. trace coverage gaps, unused rules, unresolved writes, lookup entry coverage,
+   and whether unmatched input was measured;
+4. fixture comparison gate and per-fixture differences or failures (if run);
+5. optimize pass results or lift rejections and metadata (if run);
+6. the adoption verdict: allowed with its evidence, or blocked with every
+   reason code (`no-candidate`, `no-fixtures`, `gate-not-verified`,
+   `not-liftable`, `adoption-block`, `comparison-failed`);
+7. the next action that would reduce uncertainty (add fixtures, add an input
+   to cover a rule, fix a lint error, keep the spec as a chainr spec).
+
+## References
+
+In a golt checkout these files are under `docs/`; outside one, read the same
+paths under <https://github.com/emmansun/golt/tree/main/docs>.
+
+- Strict behaviour diff and gates: `docs/verify.md`
+- Conservative spec rewrite passes and adoption gate: `docs/optimize.md`
+- Strict lift, rejection codes and adoption block: `docs/lift.md`
+- Trace report schema and coverage semantics: `docs/trace.md`
+- Lint findings, suggestions and duplicates: `docs/lint.md`
+- Mapping table syntax and safe edit protocol: `docs/mapping.md`,
+  `docs/editing.md`
+- VS Code extension that renders the same reports: `plugins/vscode-golt/`

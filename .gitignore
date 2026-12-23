@@ -30,3 +30,7 @@ coverage.html
 # Local-only workspace files
 go.work
 go.work.sum
+
+# VS Code extension packaging and dependency output (published locally only)
+*.vsix
+node_modules/

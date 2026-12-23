@@ -53,13 +53,22 @@ jobs:
       - name: Build commands
         run: go build ./cmd/goltdiff ./cmd/goltlint ./cmd/goltmap ./cmd/golttrace ./cmd/goltverify
 
-      # The project skill is mirrored into each directory agents look in,
+      # The VS Code extension has no third-party dependencies; its tests use
+      # Node's built-in runner and build real CLI binaries for the integration
+      # tests, so they run here rather than in a separate dependency install.
+      - name: Run VS Code extension tests
+        working-directory: plugins/vscode-golt
+        run: node --test
+
+      # The project skills are mirrored into each directory agents look in,
       # because not every agent reads the cross-tool .agents/skills path yet.
       # This catches a copy that was edited on its own or left behind.
       - name: Check skill copies
         run: |
-          for copy in .claude/skills/golt/SKILL.md .github/skills/golt/SKILL.md .qoder/skills/golt/SKILL.md; do
-            cmp .agents/skills/golt/SKILL.md "$copy"
+          for skill in golt golt-review; do
+            for copy in .claude/skills/$skill/SKILL.md .github/skills/$skill/SKILL.md .qoder/skills/$skill/SKILL.md; do
+              cmp .agents/skills/$skill/SKILL.md "$copy"
+            done
           done
 
       # The playground ships every example, so every example has to run through

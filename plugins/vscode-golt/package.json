@@ -1,0 +1,111 @@
+{
+  "name": "vscode-golt",
+  "displayName": "golt JSON Transformation",
+  "description": "Review, optimize and lift JOLT JSON transformations (chainr specs and mapping tables) with goltlint, golttrace and goltverify.",
+  "version": "0.1.0",
+  "publisher": "emmansun",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/emmansun/golt.git",
+    "directory": "plugins/vscode-golt"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "golt",
+    "jolt",
+    "json",
+    "transformation",
+    "mapping table"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "golt.reviewTransformation",
+        "title": "Review Transformation",
+        "category": "golt"
+      },
+      {
+        "command": "golt.reviewTransformationWithOptions",
+        "title": "Review Transformation (Choose Inputs...)",
+        "category": "golt"
+      },
+      {
+        "command": "golt.optimizeSpec",
+        "title": "Optimize Chainr Spec",
+        "category": "golt"
+      },
+      {
+        "command": "golt.optimizeSpecWithOptions",
+        "title": "Optimize Chainr Spec (Choose Fixtures...)",
+        "category": "golt"
+      },
+      {
+        "command": "golt.liftSpec",
+        "title": "Lift Chainr Spec to Mapping Table",
+        "category": "golt"
+      },
+      {
+        "command": "golt.liftSpecWithOptions",
+        "title": "Lift Chainr Spec to Mapping Table (Choose Fixtures...)",
+        "category": "golt"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "golt.reviewTransformation",
+          "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
+          "group": "golt@1"
+        },
+        {
+          "command": "golt.optimizeSpec",
+          "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
+          "group": "golt@2"
+        },
+        {
+          "command": "golt.liftSpec",
+          "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
+          "group": "golt@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "golt.reviewTransformation",
+          "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
+          "group": "golt@1"
+        },
+        {
+          "command": "golt.optimizeSpec",
+          "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
+          "group": "golt@2"
+        },
+        {
+          "command": "golt.liftSpec",
+          "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
+          "group": "golt@3"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "golt",
+      "properties": {
+        "golt.cliDirectory": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Directory containing the `goltlint`, `golttrace` and `goltverify` binaries. Leave empty to resolve them from `PATH`. The extension requires golt v0.7.0 or later and never downloads or bundles the CLI."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
