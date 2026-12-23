@@ -12,6 +12,7 @@ const { CliError, checkCommand, runCommand } = require("../src/cli");
 const { AdoptionError, adoptCandidate, previewCandidate } = require("../src/adoption");
 const { discoverCompanions } = require("../src/discovery");
 const { runWorkflow } = require("../src/workflow");
+const { generateWitnessReport, suggestWitnessFixturesPath, writeWitnessFixtures } = require("../src/witness");
 
 const pluginRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(pluginRoot, "..", "..");
@@ -33,6 +34,9 @@ const TABLE_AB = '{"rules":[{"from":"a","to":"b"}]}\n';
 const TABLE_AC = '{"rules":[{"from":"a","to":"c"}]}\n';
 const FIXTURE_ONE = JSON.stringify([{ name: "one", input: { a: 1 } }]);
 const FIXTURE_STATUS = JSON.stringify([{ name: "issued", input: { status: "Issued" } }]);
+const WITNESS_SPEC = '[{"operation":"shift","spec":{"a":"x","b":"y","arr":{"[]":"out"},"*":"any"}}]\n';
+const WITNESS_FIXTURE_A = JSON.stringify([{ name: "a", input: { a: "x" } }]);
+const COVERED_WITNESS_SPEC = '[{"operation":"shift","spec":{"a":"x"}}]\n';
 
 let rootDir;
 let binDir;
@@ -1040,7 +1044,7 @@ function fileUri(fsPath) {
   return { scheme: "file", fsPath, toString: () => `file:///${fsPath.replace(/\\/g, "/")}` };
 }
 
-function cliVscode({ cliDirectory, saveTarget } = {}) {
+function cliVscode({ cliDirectory, saveTarget, warningAnswer = "Write Candidate" } = {}) {
   const calls = { errors: [], info: [], saveDialogs: [], warnings: [], opened: [] };
   const handlers = new Map();
   const webview = {
@@ -1087,7 +1091,7 @@ function cliVscode({ cliDirectory, saveTarget } = {}) {
       },
       async showWarningMessage(...args) {
         calls.warnings.push(args);
-        return "Write Candidate";
+        return typeof warningAnswer === "function" ? warningAnswer(...args) : warningAnswer;
       },
       async showErrorMessage(...args) {
         calls.errors.push(args);
@@ -1492,4 +1496,377 @@ integration("real CLI preview rejects duplicate object member names without writ
   assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing, "a rejected preview writes no candidate or report file");
   assert.equal(fs.readFileSync(sourcePath, "utf8"), duplicateSpec);
   assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
+});
+
+integration("real CLI witness fixtures cover only uncovered rules and verify as fixtures", async () => {
+  const dir = workspace({
+    "spec.json": WITNESS_SPEC,
+    "fixtures.json": WITNESS_FIXTURE_A,
+  });
+  const sourcePath = path.join(dir, "spec.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const target = suggestWitnessFixturesPath(sourcePath);
+  assert.equal(target, path.join(dir, "spec.witnesses.json"));
+
+  const generated = await generateWitnessReport({ sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.equal(generated.wrapped, false);
+  assert.match(generated.report.reportHash, /^[0-9a-f]{64}$/, "the report carries a canonical reportHash for the write precondition");
+  assert.deepEqual(
+    generated.witnesses.map((witness) => [witness.step, witness.operation, witness.rule, witness.input]),
+    [[0, "shift", "$.b", { b: "x" }]]
+  );
+  assert.deepEqual(
+    generated.gaps.map((gap) => [gap.rule, gap.code]),
+    [["$.arr.[]", "not-covered"]]
+  );
+  assert.deepEqual(
+    generated.unmeasured.map((item) => [item.rule, item.reason]),
+    [["$.*", "unsupported-path"]]
+  );
+  assert.equal(fs.existsSync(target), false, "generating a report writes no fixture file");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["fixtures.json", "spec.json"]);
+
+  const written = await writeWitnessFixtures({
+    sourcePath,
+    fixturesPath,
+    targetPath: target,
+    expectedReportHash: generated.report.reportHash,
+    cliDirectory: binDir,
+  });
+  assert.equal(written.targetPath, path.resolve(target));
+  assert.equal(written.witnesses, 1);
+  assert.equal(written.gaps, 1);
+  assert.equal(written.unmeasured, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), [{ name: "witness-001", input: { b: "x" } }]);
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), WITNESS_SPEC);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), WITNESS_FIXTURE_A);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["fixtures.json", "spec.json", "spec.witnesses.json"]);
+
+  const verified = await runWorkflow({
+    mode: "review",
+    sourcePath,
+    baselinePath: sourcePath,
+    fixturesPath: target,
+    cliDirectory: binDir,
+  });
+  assert.equal(verified.comparison.ok, true);
+  assert.equal(verified.comparison.report.gate, "verified");
+  assert.equal(verified.comparison.report.fixtures, 1);
+
+  const beforeListing = fs.readdirSync(dir).sort();
+  await assert.rejects(
+    () =>
+      writeWitnessFixtures({
+        sourcePath,
+        fixturesPath,
+        targetPath: target,
+        expectedReportHash: generated.report.reportHash,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "output-exists" && err.exitCode === 2
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), [{ name: "witness-001", input: { b: "x" } }]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing);
+});
+
+integration("real CLI witness export refuses empty witness sets without writing a file", async () => {
+  const dir = workspace({
+    "covered.json": COVERED_WITNESS_SPEC,
+    "covered.fixtures.json": JSON.stringify([{ name: "a", input: { a: "x" } }]),
+  });
+  const sourcePath = path.join(dir, "covered.json");
+  const fixturesPath = path.join(dir, "covered.fixtures.json");
+  const target = path.join(dir, "covered.witnesses.json");
+
+  const generated = await generateWitnessReport({ sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.deepEqual(generated.witnesses, []);
+  assert.deepEqual(generated.gaps, []);
+  assert.deepEqual(generated.unmeasured, []);
+
+  await assert.rejects(
+    () =>
+      writeWitnessFixtures({
+        sourcePath,
+        fixturesPath,
+        targetPath: target,
+        expectedReportHash: generated.report.reportHash,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "no-witnesses" && err.exitCode === 1
+  );
+  assert.equal(fs.existsSync(target), false);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["covered.fixtures.json", "covered.json"]);
+
+  const gapDir = workspace({ "gap.json": '[{"operation":"shift","spec":{"arr":{"[]":"out"}}}]' });
+  const gapSource = path.join(gapDir, "gap.json");
+  const gapTarget = path.join(gapDir, "gap.witnesses.json");
+  const gapGenerated = await generateWitnessReport({ sourcePath: gapSource, cliDirectory: binDir });
+  assert.deepEqual(gapGenerated.witnesses, []);
+  await assert.rejects(
+    () =>
+      writeWitnessFixtures({
+        sourcePath: gapSource,
+        targetPath: gapTarget,
+        expectedReportHash: gapGenerated.report.reportHash,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "no-witnesses" && err.exitCode === 1
+  );
+  assert.equal(fs.existsSync(gapTarget), false);
+});
+
+integration("extension command writes witness fixtures only after confirmation and surfaces refusals from the real CLI", async () => {
+  const dir = workspace({
+    "rules.json": WITNESS_SPEC,
+    "fixtures.json": WITNESS_FIXTURE_A,
+  });
+  const sourcePath = path.join(dir, "rules.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const target = path.join(dir, "rules.witnesses.json");
+  const cli = activateCliExtension({
+    cliDirectory: binDir,
+    saveTarget: target,
+    warningAnswer: "Write Witness Fixtures",
+  });
+
+  await cli.handlers.get("golt.saveWitnessFixtures")(fileUri(sourcePath));
+  assert.equal(cli.calls.errors.length, 0);
+  assert.equal(cli.calls.saveDialogs.length, 1);
+  assert.equal(cli.calls.saveDialogs[0].defaultUri.fsPath, target);
+  assert.equal(cli.calls.saveDialogs[0].saveLabel, "Write Witness Fixtures");
+  assert.equal(cli.calls.warnings.length, 1);
+  assert.equal(cli.calls.warnings[0][1].modal, true);
+  assert.match(cli.calls.warnings[0][0], /Write 1 witness fixture/);
+  assert.equal(cli.calls.warnings[0][2], "Write Witness Fixtures");
+  const success = cli.calls.info[cli.calls.info.length - 1][0];
+  assert.match(success, /witness fixtures written to .*rules\.witnesses\.json/);
+  assert.equal(success.includes(`goltverify -fixtures "${target}"`), true);
+  assert.match(success, /sample evidence, not an equivalence proof/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), [{ name: "witness-001", input: { b: "x" } }]);
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), WITNESS_SPEC);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), WITNESS_FIXTURE_A);
+
+  const listing = fs.readdirSync(dir).sort();
+  await cli.handlers.get("golt.saveWitnessFixtures")(fileUri(sourcePath));
+  assert.equal(cli.calls.errors.length, 1);
+  assert.match(cli.calls.errors[0][0], /already exists/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), [{ name: "witness-001", input: { b: "x" } }]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), listing);
+
+  const openDir = workspace({
+    "rules.json": WITNESS_SPEC,
+    "rules.witnesses.json": JSON.stringify([{ name: "existing", input: { b: "x" } }]),
+  });
+  const openTarget = path.join(openDir, "copy.witnesses.json");
+  const openCli = activateCliExtension({
+    cliDirectory: binDir,
+    saveTarget: openTarget,
+    warningAnswer: "Write Witness Fixtures",
+  });
+  await openCli.handlers.get("golt.saveWitnessFixtures")(fileUri(path.join(openDir, "rules.json")));
+  assert.equal(openCli.calls.errors.length, 0);
+  assert.match(
+    openCli.calls.warnings[0][0],
+    /Write 2 witness fixture/,
+    "an existing .witnesses.json file is not auto-selected as fixtures"
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(openTarget, "utf8")), [
+    { name: "witness-001", input: { a: "x" } },
+    { name: "witness-002", input: { b: "x" } },
+  ]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(openDir, "rules.witnesses.json"), "utf8")), [
+    { name: "existing", input: { b: "x" } },
+  ]);
+});
+
+integration("real CLI witness export refuses targets inside the fixtures directory", async () => {
+  const dir = workspace({
+    "spec.json": WITNESS_SPEC,
+    "fixtures/case.json": JSON.stringify({ a: "x" }),
+  });
+  const sourcePath = path.join(dir, "spec.json");
+  const fixturesDir = path.join(dir, "fixtures");
+  const target = path.join(fixturesDir, "spec.witnesses.json");
+
+  const generated = await generateWitnessReport({ sourcePath, fixturesPath: fixturesDir, cliDirectory: binDir });
+  assert.deepEqual(
+    generated.witnesses.map((witness) => witness.rule),
+    ["$.b"]
+  );
+
+  await assert.rejects(
+    () =>
+      writeWitnessFixtures({
+        sourcePath,
+        fixturesPath: fixturesDir,
+        targetPath: target,
+        expectedReportHash: generated.report.reportHash,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "invalid-path" && /fixtures directory/.test(err.message)
+  );
+  assert.equal(fs.existsSync(target), false);
+  assert.deepEqual(fs.readdirSync(fixturesDir), ["case.json"]);
+
+  const cli = activateCliExtension({
+    cliDirectory: binDir,
+    saveTarget: target,
+    warningAnswer: "Write Witness Fixtures",
+  });
+  await cli.handlers.get("golt.saveWitnessFixtures")(fileUri(sourcePath));
+  assert.equal(cli.calls.errors.length, 1);
+  assert.match(cli.calls.errors[0][0], /must not be saved inside the fixtures directory/);
+  assert.equal(cli.calls.warnings.length, 0);
+  assert.equal(cli.calls.saveDialogs.length, 1);
+  assert.equal(fs.existsSync(target), false);
+  assert.deepEqual(fs.readdirSync(fixturesDir), ["case.json"]);
+
+  const outside = path.join(dir, "spec.witnesses.json");
+  const written = await writeWitnessFixtures({
+    sourcePath,
+    fixturesPath: fixturesDir,
+    targetPath: outside,
+    expectedReportHash: generated.report.reportHash,
+    cliDirectory: binDir,
+  });
+  assert.equal(written.witnesses, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(outside, "utf8")), [{ name: "witness-001", input: { b: "x" } }]);
+  const refreshed = await generateWitnessReport({ sourcePath, fixturesPath: fixturesDir, cliDirectory: binDir });
+  assert.deepEqual(
+    refreshed.witnesses.map((witness) => witness.rule),
+    ["$.b"],
+    "exporting outside the directory leaves its fixture documents unchanged"
+  );
+  assert.deepEqual(fs.readdirSync(fixturesDir), ["case.json"]);
+});
+
+integration("real CLI witness export binds the confirmed reportHash to the write", async () => {
+  const specWithExtraRule = WITNESS_SPEC.replace('"b":"y"', '"b":"y","c":"z"');
+  const dir = workspace({
+    "rules.json": WITNESS_SPEC,
+    "fixtures.json": WITNESS_FIXTURE_A,
+  });
+  const sourcePath = path.join(dir, "rules.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const target = path.join(dir, "rules.witnesses.json");
+
+  const confirmed = await generateWitnessReport({ sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.equal(confirmed.witnesses.length, 1);
+  assert.match(confirmed.report.reportHash, /^[0-9a-f]{64}$/);
+
+  fs.writeFileSync(sourcePath, specWithExtraRule);
+  const beforeListing = fs.readdirSync(dir).sort();
+  await assert.rejects(
+    () =>
+      writeWitnessFixtures({
+        sourcePath,
+        fixturesPath,
+        targetPath: target,
+        expectedReportHash: confirmed.report.reportHash,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "stale-preview" && err.exitCode === 1
+  );
+  assert.equal(fs.existsSync(target), false, "a stale confirmation writes no fixture file");
+  assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing);
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), specWithExtraRule);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), WITNESS_FIXTURE_A);
+
+  const refreshed = await generateWitnessReport({ sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.equal(refreshed.witnesses.length, 2);
+  assert.notEqual(refreshed.report.reportHash, confirmed.report.reportHash);
+
+  await assert.rejects(
+    () =>
+      writeWitnessFixtures({
+        sourcePath,
+        fixturesPath,
+        targetPath: target,
+        expectedReportHash: confirmed.report.reportHash,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "stale-preview" && err.exitCode === 1
+  );
+  assert.equal(fs.existsSync(target), false);
+
+  const written = await writeWitnessFixtures({
+    sourcePath,
+    fixturesPath,
+    targetPath: target,
+    expectedReportHash: refreshed.report.reportHash,
+    cliDirectory: binDir,
+  });
+  assert.equal(written.witnesses, 2);
+  assert.equal(written.report.reportHash, refreshed.report.reportHash);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), [
+    { name: "witness-001", input: { b: "x" } },
+    { name: "witness-002", input: { c: "x" } },
+  ]);
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), specWithExtraRule);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), WITNESS_FIXTURE_A);
+});
+
+integration("real CLI witness export requires fresh confirmation when witnesses change before writing", async () => {
+  const specWithExtraRule = WITNESS_SPEC.replace('"b":"y"', '"b":"y","c":"z"');
+  const dir = workspace({
+    "rules.json": WITNESS_SPEC,
+    "fixtures.json": WITNESS_FIXTURE_A,
+  });
+  const sourcePath = path.join(dir, "rules.json");
+  const target = path.join(dir, "rules.witnesses.json");
+  let changed = false;
+  const cli = activateCliExtension({
+    cliDirectory: binDir,
+    saveTarget: target,
+    warningAnswer: () => {
+      if (!changed) {
+        changed = true;
+        fs.writeFileSync(sourcePath, specWithExtraRule);
+      }
+      return "Write Witness Fixtures";
+    },
+  });
+
+  await cli.handlers.get("golt.saveWitnessFixtures")(fileUri(sourcePath));
+  assert.equal(cli.calls.errors.length, 0);
+  assert.equal(cli.calls.warnings.length, 2);
+  assert.match(cli.calls.warnings[0][0], /Write 1 witness fixture/);
+  assert.match(cli.calls.warnings[1][0], /changed\. Write 2 witness fixture/);
+  assert.equal(
+    cli.calls.info.some((entry) => /witnesses changed since they were generated/.test(entry[0])),
+    true
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), [
+    { name: "witness-001", input: { b: "x" } },
+    { name: "witness-002", input: { c: "x" } },
+  ]);
+  assert.match(cli.calls.info[cli.calls.info.length - 1][0], /witness fixtures written to/);
+
+  const declinedDir = workspace({
+    "rules.json": WITNESS_SPEC,
+    "fixtures.json": WITNESS_FIXTURE_A,
+  });
+  const declinedSource = path.join(declinedDir, "rules.json");
+  const declinedTarget = path.join(declinedDir, "rules.witnesses.json");
+  let declinedChange = false;
+  const declinedCli = activateCliExtension({
+    cliDirectory: binDir,
+    saveTarget: declinedTarget,
+    warningAnswer: () => {
+      if (!declinedChange) {
+        declinedChange = true;
+        fs.writeFileSync(declinedSource, specWithExtraRule);
+        return "Write Witness Fixtures";
+      }
+      return undefined;
+    },
+  });
+  await declinedCli.handlers.get("golt.saveWitnessFixtures")(fileUri(declinedSource));
+  assert.equal(declinedCli.calls.errors.length, 0);
+  assert.equal(declinedCli.calls.warnings.length, 2);
+  assert.equal(
+    declinedCli.calls.info.some((entry) => /witnesses changed since they were generated/.test(entry[0])),
+    true
+  );
+  assert.equal(fs.existsSync(declinedTarget), false, "declining the fresh confirmation writes no file");
 });

@@ -22,7 +22,7 @@ behavior can be proven, or every editor workflow is complete.
 | Creating specs | Mapping tables, templates, lookup modes, JSON Schema, CLI and browser playground support common transformations. Agent skills guide table authoring and safe edits. | **Delivered for supported shapes:** transformations outside the table language still require a chainr spec. |
 | Maintaining specs | Explain, rule-level diff, graph, compose, lint, guarded suggestion application and a documented edit loop are available. | **Delivered:** these tools make changes inspectable; the user still decides whether business changes are intended. |
 | Testing behavior | Fixture replay and strict before/after comparison check member order and number literals. The JOLT differential corpus checks compatibility. | **Delivered, not exhaustive:** `verified` applies only to supplied fixtures, not all possible inputs. |
-| Tracing and coverage | Per-step traces, rule provenance, path observations, lookup coverage and witness generation are available. | **Partial:** path reports describe a run; hand-written spec witnesses cover first-step rules, with unsupported targets explicitly unmeasured. |
+| Tracing and coverage | Per-step traces, rule provenance, path observations, lookup coverage and witness generation are available. | **Partial:** path reports describe a run; hand-written spec witnesses cover uncovered rules across steps within a deterministic chain-depth, candidate and search-state budget, can be exported as fixtures through `golttrace -witness-fixtures-out`, and keep unsupported, exhausted or unattributed targets explicitly unmeasured. |
 | Optimize and lift | Conservative rewrites and strict-subset lifting produce reports with fixture gates and guarded adoption. | **Bounded by design:** not every spec can be optimized or lifted; unsupported lift shapes are rejected rather than partially converted. |
 | Human/AI workflow | Skills, machine-readable CLI reports, browser playground and the VS Code-compatible extension for VS Code and Qoder support authoring and review. | **In progress under M1:** candidate preview is not release-complete; editor Problems diagnostics and portable review bundles remain future work. |
 | Business correctness | Lint, coverage and verification provide evidence for review. | **Human responsibility:** tools cannot infer unstated business intent or certify that a transformation is correct for every production case. |
@@ -32,9 +32,9 @@ behavior can be proven, or every editor workflow is complete.
 - `status.md` records delivered capability history. This roadmap lists only the
   current capability snapshot and active or future product work. On release,
   move completed milestones into `status.md` and update this roadmap's status.
-- M1 targets the next minor release, **proposed `v0.8.0`**. M2–M4 have no
-  assigned release version; assign one before implementation starts. The VSIX
-  version is managed separately from the CLI version.
+- M1 targets the next minor release, **proposed `v0.8.0`**. M2 is
+  assigned `v0.8.0` as a combined release with M1; M3–M4 have no assigned
+  release version. The VSIX version is managed separately from the CLI version.
 - Every release that changes the extension updates its package version, minimum
   supported CLI version and compatibility tests as needed; publishes the VSIX
   with the matching release assets and checksums; and updates
@@ -134,8 +134,8 @@ and VSIX packaging pass.
 
 ### M2 — Improve evidence and coverage guidance
 
-**Status:** Planned.
-**Target release:** Not assigned.
+**Status:** In progress.
+**Target release:** `v0.8.0` (combined with M1).
 
 Extend coverage assistance where the tool can produce and verify a meaningful
 input, while keeping unknown cases explicitly unmeasured.
@@ -144,7 +144,14 @@ input, while keeping unknown cases explicitly unmeasured.
   steps can be safely exercised to reach a later rule. Define deterministic
   search and chain-depth budgets before implementation; budget exhaustion,
   unsupported paths and failed candidate traces remain distinct unmeasured or
-  gap results with reasons, never reachability claims.
+  gap results with reasons, never reachability claims. Repeated intermediate
+  search states are visited once and bounded, so branching earlier steps that
+  converge on the same required input cannot multiply the work. The extension
+  shows gaps and unmeasured counts and reasons when no witness is found, and
+  asks for fresh confirmation when the report changes before writing. The
+  witness report carries a canonical `reportHash`; the extension binds the
+  confirmed hash to the CLI write as a precondition (see below), so a report
+  that changes before the write is refused instead of written.
 - Keep operations without rule attribution explicit: `default`, `remove`,
   `cardinality` and `sort` cannot currently supply rule-level witnesses.
 - Let users save confirmed witnesses through a CLI-owned
@@ -156,14 +163,30 @@ input, while keeping unknown cases explicitly unmeasured.
   `-witness -spec` and rejects combinations with `-input`, `-path`, `-strict`
   or `-table`. It may be combined with `-out` for the witness report, but the
   fixture destination and report destination must be distinct; if they resolve
-  to the same target, return `usage` (exit 2).
+  to the same target, return `usage` (exit 2). The report destination `-out`
+  must also not resolve to `-spec` or `-fixtures` (including symlink and
+  hard-link aliases), lie inside a `-fixtures` directory, or resolve to the same
+  file as an entry of that directory through a hard link or a symlink stored
+  there; those are `usage`
+  (exit 2) before anything is read or written.
+- Bind a confirmed witness report to the write with `-expect-report-hash
+  <reportHash>` on `-witness-fixtures-out`. It requires a non-empty value and
+  `-witness-fixtures-out`; the CLI compares the generated report's canonical
+  `reportHash` before creating the fixture file and fails with
+  `stale-preview` (exit 1) without creating a file when it differs, while
+  still writing the current report to stdout or `-out`. The extension passes
+  the confirmed report's hash and, on `stale-preview`, regenerates the report
+  and requires fresh confirmation.
 - If the witness report has no `witnesses` (including when all candidates are
   gaps or there are no uncovered rules), do not create an empty fixture file;
   report `no-witnesses` and exit 1 while still writing the witness report to
   stdout or `-out`.
 - Refuse any existing fixture destination, including a file, directory,
   symlink or hard-link path, and create a new destination exclusively to avoid
-  races. Use the existing `usage` error code (exit 2) for unsupported flag
+  races. When `-fixtures` names a directory, also refuse a destination inside
+  that directory with `usage` (exit 2), because the directory loader would
+  read the exported fixture array as one input document. Use the existing
+  `usage` error code (exit 2) for unsupported flag
   combinations, `output-exists` (exit 2) for an existing destination, and
   `no-witnesses` (exit 1) for an empty export. Emit structured errors through
   `-error-format json` as well as text errors. Register the new codes under the
@@ -181,7 +204,9 @@ errors for invalid flag combinations, existing-target refusal for files and
 links, and no modification of existing fixtures. Tests cover `-out` report
 coexistence, same-target rejection, fixture serialization with non-empty unique
 names, and JSON/text error output with the specified codes
-(`usage`, `output-exists` and `no-witnesses`) and exit statuses. Documentation
+(`usage`, `output-exists`, `no-witnesses` and `stale-preview`) and exit
+statuses. Tests prove a witness report hash mismatch creates no fixture file
+and a report destination cannot overwrite the spec or fixtures. Documentation
 continues to state that fixture
 verification is sample evidence, not an equivalence proof;
 `docs/trace.md`, `docs/verify.md`, `docs/mapping.md`, the extension README and

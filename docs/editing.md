@@ -136,9 +136,19 @@ visible as a business rule difference before it reaches a fixture or a spec.
 
    For a hand written chainr spec the same question is answered by
    `golttrace -spec spec.json -witness -fixtures fixtures/ -text`. Witnesses
-   cover first-step rules only: uncovered rules of later steps and paths the
-   generator does not model appear under `unmeasured` with a reason, and an
-   unmeasured target is not a claim that it is unreachable. When a fixture
+   cover uncovered rules across steps: earlier steps are searched
+   deterministically within a chain-depth, candidate and search-state budget,
+   while unsupported paths, missing earlier-step mappings, exhausted searches
+   and steps without rule attribution appear under `unmeasured` with a reason.
+   An unmeasured target is not a claim that it is unreachable. Add
+   `-witness-fixtures-out spec.witnesses.json` outside the fixtures directory
+   to save only the reported witnesses as a new fixture file (an existing
+   destination, one inside the `-fixtures` directory, or an `-out` report
+   destination that names the spec or fixtures is refused); pass the confirmed
+   report's `reportHash` as `-expect-report-hash` to refuse the write if the
+   report changed in the meantime (`stale-preview`, with no file created). The
+   saved file is sample evidence for `goltverify -fixtures`, not an equivalence
+   proof. When a fixture
    produces a value you did not expect, observe one path with `golttrace -spec
    spec.json -input fixture.json -path '$.target' -text` to see which steps
    wrote, changed or failed to write it; the report describes that one run only

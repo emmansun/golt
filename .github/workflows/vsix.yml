@@ -73,6 +73,7 @@ jobs:
             "extension/src/extension.js" \
             "extension/src/adoption.js" \
             "extension/src/diff.js" \
+            "extension/src/witness.js" \
             "extension/media/report.js" \
             "extension/media/report.css" \
             "extension/readme.md"; do

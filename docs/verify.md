@@ -204,6 +204,44 @@ The same command also proposes conservative spec rewrites with `-optimize -spec
 S` and verifies the candidate on the fixtures; that mode and its report are
 documented in [optimize.md](optimize.md).
 
+Witnesses for an uncovered chainr-spec rule can become additional fixtures
+without hand-writing them:
+
+```sh
+golttrace -spec spec.json -witness -fixtures fixtures/ -witness-fixtures-out spec.witnesses.json -out witness-report.json
+goltverify -before old.json -after spec.json -fixtures spec.witnesses.json
+```
+
+`-witness-fixtures-out` writes only the reported `witnesses` as a fixture array
+of `{"name", "input"}` objects in stable target order, named `witness-001`,
+`witness-002`, and so on; `gaps` and `unmeasured` targets are never written.
+It requires `-witness -spec` and a new destination: an existing file, directory,
+symlink or hard link is refused with `output-exists` (exit 2), and an empty
+witness list writes no file and fails with `no-witnesses` (exit 1) while the
+witness report is still written to stdout or `-out`. The witness report carries
+a `reportHash`; passing the confirmed report's hash with
+`-expect-report-hash <reportHash>` makes the CLI compare it after generating
+the report and before creating the fixture file. A mismatch fails with
+`stale-preview` (exit 1), writes no fixture file, and still writes the current
+report to stdout or `-out` so it can be reviewed and confirmed again. When
+`-fixtures` names a
+directory, a destination inside that directory is refused with `usage` (exit
+2): the directory loader reads every `*.json` file as one input document, so
+the exported fixture array would be read as a single document. The report
+destination given to `-out` must not resolve to the same target as `-spec`,
+`-fixtures` or `-witness-fixtures-out`, lie inside a `-fixtures` directory, or
+resolve to the same file as an entry of that directory, including through a hard
+link or a symlink stored there;
+those are `usage` (exit 2) as well, so the source and existing fixtures are
+never overwritten. Save the witness file outside
+the fixtures directory and pass the file explicitly with `goltverify
+-fixtures <path>`, or merge it into a fixture source yourself. See
+[trace.md](trace.md#command-line) for the full flag contract.
+
+A witness fixture is sample evidence for the rule it targets, not an
+equivalence proof; adding it widens the fixtures `goltverify` compares and
+nothing more.
+
 `-before` and `-after` are required; each is dispatched by shape, so either
 may be a spec or a table. A fixture file holds a JSON array of `{"name",
 "input"}` objects; a directory contributes its `*.json` files in file name
@@ -229,6 +267,12 @@ differ on an input no fixture covers — a literal a lookup table has no entry
 for, an empty array, a member the fixtures never carried. The gate says what
 the evidence covers; widening the evidence means adding fixtures, and a
 difference the fixtures do catch is a defect in the change.
+
+A witness fixture exported by `golttrace -witness-fixtures-out` is also only
+sample evidence: it was traced to cover one target rule and does not prove the
+programs agree on other inputs. `gaps` and `unmeasured` targets are not
+written, and an `unmeasured` reason says the generator could not measure the
+target, not that it is unreachable.
 
 The same caution applies to the trace summaries: they describe the runs that
 happened, not the runs that can happen. Do not read equal outputs as equal

@@ -844,8 +844,14 @@ write a failure to stderr as one compact line:
 Fields that do not apply are omitted; `rule` is present for rule 0. Failures
 outside the mapping package use a fallback code: `usage`, `io-error`,
 `mapping-error`, `decode-error`, `invalid-spec`, `no-candidate`,
-`unverified-candidate`, `blocked-candidate`, `stale-preview`,
-`transform-error` or `internal-error`. `-error-format text` is the default and
+`unverified-candidate`, `blocked-candidate`, `stale-preview`, `output-exists`,
+`no-witnesses`, `transform-error` or `internal-error`. `output-exists` refuses an
+existing witness fixture destination (exit 2), `no-witnesses` reports a
+`golttrace -witness-fixtures-out` run with no witnesses to write (exit 1), and
+`stale-preview` refuses a `golttrace -witness-fixtures-out` write whose
+`-expect-report-hash` does not match the generated witness report (exit 1, no
+file created); see
+[trace.md](trace.md#command-line). `-error-format text` is the default and
 prints the same
 `command: message` line the commands always printed for failures after flag
 parsing. A flag parse error keeps the standard flag error and usage text on

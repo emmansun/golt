@@ -14,6 +14,14 @@ const {
 const { discoverCompanions, fixtureSourcePaths } = require("./discovery");
 const { runWorkflow } = require("./workflow");
 const { renderReportHtml } = require("./webview");
+const {
+  generateWitnessReport,
+  summarizeWitnessReport,
+  suggestWitnessFixturesPath,
+  validateWitnessTarget,
+  witnessReportsMatch,
+  writeWitnessFixtures,
+} = require("./witness");
 
 const REPORT_VIEW_TYPE = "golt.report";
 const JSON_FILTERS = { "JSON files": ["json", "jsonc"], "All files": ["*"] };
@@ -579,6 +587,118 @@ async function runCandidateCommand(mode, resource, explicit = false) {
   });
 }
 
+async function saveWitnessFixtures(resource) {
+  try {
+    const sourcePath = await resolveSourcePath(resource, "Select a chainr spec to find uncovered rule witnesses");
+    if (!sourcePath) {
+      return;
+    }
+    const companions = discoverCompanions(sourcePath);
+    const fixturesSource = companions.fixturesSource;
+    if (!(await ensureSelectedFilesSaved("witness", { sourcePath, fixturesSource }))) {
+      return;
+    }
+    let generated = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "golt: finding uncovered rule witnesses" },
+      () => generateWitnessReport({ sourcePath, fixturesSource, cliDirectory: configuredCliDirectory() })
+    );
+    if (generated.witnesses.length === 0) {
+      vscode.window.showInformationMessage(
+        "golt: no uncovered rule witnesses were found; no fixture file was written. " +
+          `${summarizeWitnessReport(generated)}. Unmeasured targets are not evidence that they are unreachable.`
+      );
+      return;
+    }
+    const target = await vscode.window.showSaveDialog({
+      title: "Save generated witnesses as a new fixture file",
+      defaultUri: vscode.Uri.file(suggestWitnessFixturesPath(sourcePath)),
+      saveLabel: "Write Witness Fixtures",
+      filters: { JSON: ["json"] },
+    });
+    if (!target) {
+      return;
+    }
+    validateWitnessTarget({ targetPath: target.fsPath, fixturesSource });
+    let changed = false;
+    while (true) {
+      const confirmation = await vscode.window.showWarningMessage(
+        `${changed ? "The uncovered rule witnesses changed. " : ""}Write ${generated.witnesses.length} witness fixture(s) to ${target.fsPath}?`,
+        {
+          modal: true,
+          detail:
+            `${summarizeWitnessReport(generated)}. ` +
+            "golttrace writes only the reported witnesses; gaps and unmeasured targets are never written. " +
+            "An existing destination is refused and the source and existing fixtures are never modified. " +
+            "Fixture verification is sample evidence, not an equivalence proof.",
+        },
+        "Write Witness Fixtures"
+      );
+      if (confirmation !== "Write Witness Fixtures") {
+        return;
+      }
+      let written;
+      try {
+        written = await vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Notification, title: "golt: writing witness fixtures" },
+          () =>
+            writeWitnessFixtures({
+              sourcePath,
+              fixturesSource,
+              targetPath: target.fsPath,
+              expectedReportHash: generated.report.reportHash,
+              cliDirectory: configuredCliDirectory(),
+            })
+        );
+      } catch (err) {
+        if (!err || err.code !== "stale-preview") {
+          throw err;
+        }
+        // The CLI refused the write because the report changed since it was
+        // confirmed, and created no file. Generate the new report and ask for
+        // fresh confirmation of its count and reasons.
+        const refreshed = await vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Notification, title: "golt: rechecking uncovered rule witnesses" },
+          () => generateWitnessReport({ sourcePath, fixturesSource, cliDirectory: configuredCliDirectory() })
+        );
+        if (refreshed.witnesses.length === 0) {
+          vscode.window.showInformationMessage(
+            "golt: the witnesses changed and no uncovered rule witnesses remain; no fixture file was written. " +
+              `${summarizeWitnessReport(refreshed)}. Unmeasured targets are not evidence that they are unreachable.`
+          );
+          return;
+        }
+        vscode.window.showInformationMessage(
+          "golt: the witnesses changed since they were generated; review the updated count and confirm again before writing. " +
+            summarizeWitnessReport(refreshed)
+        );
+        generated = refreshed;
+        changed = true;
+        continue;
+      }
+      // The CLI checked the confirmed reportHash before creating the file. These
+      // checks are a defensive guard in case a CLI or wrapper reports otherwise.
+      if (
+        (written.report && !witnessReportsMatch(generated, written.report)) ||
+        (written.report && written.report.reportHash !== generated.report.reportHash) ||
+        (typeof written.witnesses === "number" && written.witnesses !== generated.witnesses.length)
+      ) {
+        throw new Error(
+          `the witnesses changed while golttrace was writing ${written.targetPath}; ` +
+            `review or remove the file and generate the witness fixtures again (confirmed ${generated.witnesses.length}).`
+        );
+      }
+      vscode.window.showInformationMessage(
+        `golt: witness fixtures written to ${written.targetPath}. ` +
+          `Use them with goltverify -fixtures "${written.targetPath}" (or the extension's Choose Fixtures picker). ` +
+          "Witness verification is sample evidence, not an equivalence proof."
+      );
+      return;
+    }
+  } catch (err) {
+    vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`);
+  }
+}
+
 function activate(context) {
   extensionContext = context;
   context.subscriptions.push(
@@ -587,7 +707,8 @@ function activate(context) {
     vscode.commands.registerCommand("golt.optimizeSpec", (resource) => runCandidateCommand("optimize", resource)),
     vscode.commands.registerCommand("golt.optimizeSpecWithOptions", (resource) => runCandidateCommand("optimize", resource, true)),
     vscode.commands.registerCommand("golt.liftSpec", (resource) => runCandidateCommand("lift", resource)),
-    vscode.commands.registerCommand("golt.liftSpecWithOptions", (resource) => runCandidateCommand("lift", resource, true))
+    vscode.commands.registerCommand("golt.liftSpecWithOptions", (resource) => runCandidateCommand("lift", resource, true)),
+    vscode.commands.registerCommand("golt.saveWitnessFixtures", (resource) => saveWitnessFixtures(resource))
   );
 }
 

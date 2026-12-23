@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/diff"
 	"github.com/emmansun/golt/internal/errorreport"
+	"github.com/emmansun/golt/internal/fixtureio"
 	"github.com/emmansun/golt/mapping"
 )
 
@@ -38,6 +40,26 @@ func checkDocument(t *testing.T, want string, got any) {
 	if differences := diff.Compare(decodeDocument(t, []byte(want)), got); len(differences) != 0 {
 		t.Errorf("got %v, want %s: %+v", got, want, differences)
 	}
+}
+
+// checkWitnessReportDocument checks the reportHash member is a canonical hash
+// and compares the rest of a decoded witness report with want.
+func checkWitnessReportDocument(t *testing.T, want string, report any) {
+	t.Helper()
+	object, ok := report.(*golt.Object)
+	if !ok {
+		t.Fatalf("witness report is %T, want an object", report)
+	}
+	hash, present := object.Get("reportHash")
+	if !present {
+		t.Fatal("witness report has no reportHash")
+	}
+	text, ok := hash.(string)
+	if !ok || len(text) != 64 || strings.Trim(text, "0123456789abcdef") != "" {
+		t.Fatalf("reportHash is %v, want 64 lowercase hex characters", hash)
+	}
+	object.Delete("reportHash")
+	checkDocument(t, want, object)
 }
 
 // field returns the member key of a decoded object.
@@ -619,8 +641,9 @@ func TestTracePathReports(t *testing.T) {
 }
 
 // TestTraceWitnessReports: -spec with -witness reports the minimal inputs of
-// uncovered first-step rules in JSON or text form, takes fixtures from a file
-// or a directory, and writes the report to -out on request.
+// uncovered rules in JSON or text form, takes fixtures from a file or a
+// directory, keeps budget exhaustion under unmeasured with its reason, and
+// writes the report to -out on request.
 func TestTraceWitnessReports(t *testing.T) {
 	dir := t.TempDir()
 	spec := writeFile(t, dir, "spec.json", `[
@@ -640,7 +663,7 @@ func TestTraceWitnessReports(t *testing.T) {
 		if code := run([]string{"-spec", spec, "-witness"}, &stdout, &stderr); code != 0 {
 			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
 		}
-		checkDocument(t, `{
+		checkWitnessReportDocument(t, `{
 			"schemaVersion": 1,
 			"witnesses": [
 				{"step": 0, "operation": "shift", "rule": "$.a", "input": {"a": "x"}},
@@ -675,6 +698,27 @@ func TestTraceWitnessReports(t *testing.T) {
 		report := decodeDocument(t, stdout.Bytes())
 		checkDocument(t, `[]`, field(t, report, "witnesses"))
 		if got, want := stderr.String(), "witnesses: 0, gaps: 0, unmeasured: 1\n"; got != want {
+			t.Errorf("stderr is %q, want %q", got, want)
+		}
+	})
+
+	t.Run("budget exhausted on a deep chain", func(t *testing.T) {
+		steps := make([]string, 10)
+		for index := range steps {
+			steps[index] = `{"operation": "shift", "spec": {"a": "a"}}`
+		}
+		deepSpec := writeFile(t, dir, "deep.json", "["+strings.Join(steps, ",")+"]")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", deepSpec, "-witness", "-error-format", "json"}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		report := decodeDocument(t, stdout.Bytes())
+		witnesses, ok := field(t, report, "witnesses").(*golt.Array)
+		if !ok || witnesses.Len() != 9 {
+			t.Errorf("witnesses is %v, want nine", field(t, report, "witnesses"))
+		}
+		checkDocument(t, `[{"step": 9, "operation": "shift", "rule": "$.a", "reason": "budget-exhausted"}]`, field(t, report, "unmeasured"))
+		if got, want := stderr.String(), "witnesses: 9, gaps: 0, unmeasured: 1\n"; got != want {
 			t.Errorf("stderr is %q, want %q", got, want)
 		}
 	})
@@ -833,6 +877,660 @@ func TestTraceWitnessErrors(t *testing.T) {
 		}
 		if !strings.HasPrefix(stderr.String(), "golttrace: invalid-fixture: duplicate fixture name \"dup\"") {
 			t.Errorf("stderr is %q, want the invalid-fixture message", stderr.String())
+		}
+	})
+}
+
+// TestTraceWitnessFixtureExport: -witness-fixtures-out writes only the reported
+// witnesses as a fixture array with deterministic unique names, leaves gaps out,
+// can coexist with -out for the report, and confirms the file with the same
+// loader goltverify uses.
+func TestTraceWitnessFixtureExport(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"shift","spec":{"a":"x","b":"y","arr":{"[]":"out"},"*":"any"}}]`)
+	multiStep := writeFile(t, dir, "multi.json", `[
+		{"operation":"shift","spec":{"a":"x"}},
+		{"operation":"shift","spec":{"x":"y"}}
+	]`)
+
+	t.Run("witnesses only with names in stable order", func(t *testing.T) {
+		fixturesOut := filepath.Join(dir, "export.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", spec, "-witness", "-witness-fixtures-out", fixturesOut}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		report := decodeDocument(t, stdout.Bytes())
+		if witnesses, ok := field(t, report, "witnesses").(*golt.Array); !ok || witnesses.Len() != 2 {
+			t.Errorf("witnesses is %v, want two", field(t, report, "witnesses"))
+		}
+		if gaps, ok := field(t, report, "gaps").(*golt.Array); !ok || gaps.Len() != 1 {
+			t.Errorf("gaps is %v, want one", field(t, report, "gaps"))
+		}
+		written, err := os.ReadFile(fixturesOut)
+		if err != nil {
+			t.Fatalf("reading the exported fixtures: %v", err)
+		}
+		checkDocument(t, `[
+			{"name": "witness-001", "input": {"a": "x"}},
+			{"name": "witness-002", "input": {"b": "x"}}
+		]`, decodeDocument(t, written))
+		loaded, err := fixtureio.Load(fixturesOut)
+		if err != nil {
+			t.Fatalf("loading the exported fixtures: %v", err)
+		}
+		if len(loaded) != 2 || loaded[0].Name != "witness-001" || loaded[1].Name != "witness-002" {
+			t.Errorf("loaded fixtures are %+v, want witness-001 and witness-002", loaded)
+		}
+		if got, want := stderr.String(), "witnesses: 2, gaps: 1, unmeasured: 1\n"; got != want {
+			t.Errorf("stderr is %q, want %q", got, want)
+		}
+	})
+
+	t.Run("later step witness exported with unique name", func(t *testing.T) {
+		fixturesOut := filepath.Join(dir, "multi.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", multiStep, "-witness", "-witness-fixtures-out", fixturesOut}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		written, err := os.ReadFile(fixturesOut)
+		if err != nil {
+			t.Fatalf("reading the exported fixtures: %v", err)
+		}
+		checkDocument(t, `[
+			{"name": "witness-001", "input": {"a": "x"}},
+			{"name": "witness-002", "input": {"a": "x"}}
+		]`, decodeDocument(t, written))
+	})
+
+	t.Run("coexists with -out report", func(t *testing.T) {
+		reportPath := filepath.Join(dir, "report.json")
+		fixturesOut := filepath.Join(dir, "with-out.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", spec, "-witness", "-out", reportPath, "-witness-fixtures-out", fixturesOut}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty", stdout.String())
+		}
+		reportBytes, err := os.ReadFile(reportPath)
+		if err != nil {
+			t.Fatalf("reading the witness report: %v", err)
+		}
+		if witnesses, ok := field(t, decodeDocument(t, reportBytes), "witnesses").(*golt.Array); !ok || witnesses.Len() != 2 {
+			t.Errorf("witnesses is %v, want two", field(t, decodeDocument(t, reportBytes), "witnesses"))
+		}
+		fx, err := os.ReadFile(fixturesOut)
+		if err != nil {
+			t.Fatalf("reading the exported fixtures: %v", err)
+		}
+		if loaded, err := fixtureio.Load(fixturesOut); err != nil || len(loaded) != 2 {
+			t.Errorf("exported fixtures loaded as %+v, %v; want two fixtures", loaded, err)
+		}
+		if strings.TrimSpace(string(fx)) == "" {
+			t.Error("exported fixtures file is empty")
+		}
+	})
+
+	t.Run("existing fixtures are not modified", func(t *testing.T) {
+		inputFixtures := writeFile(t, dir, "input-fixtures.json", `[{"name": "a", "input": {"a": "x"}}]`)
+		before, err := os.ReadFile(inputFixtures)
+		if err != nil {
+			t.Fatalf("reading the input fixtures: %v", err)
+		}
+		fixturesOut := filepath.Join(dir, "from-existing.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", spec, "-witness", "-fixtures", inputFixtures, "-witness-fixtures-out", fixturesOut}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		after, err := os.ReadFile(inputFixtures)
+		if err != nil {
+			t.Fatalf("reading the input fixtures again: %v", err)
+		}
+		if string(after) != string(before) {
+			t.Errorf("input fixtures changed to %q, want %q", after, before)
+		}
+		written, err := os.ReadFile(fixturesOut)
+		if err != nil {
+			t.Fatalf("reading the exported fixtures: %v", err)
+		}
+		checkDocument(t, `[{"name": "witness-001", "input": {"b": "x"}}]`, decodeDocument(t, written))
+	})
+}
+
+// TestTraceWitnessFixtureExportNoWitnesses: a report without witnesses creates no
+// fixture file, still writes the witness report to stdout or -out, and fails
+// with no-witnesses and exit 1 in text and JSON error formats.
+func TestTraceWitnessFixtureExportNoWitnesses(t *testing.T) {
+	dir := t.TempDir()
+	gapSpec := writeFile(t, dir, "gap.json", `[{"operation":"shift","spec":{"arr":{"[]":"out"}}}]`)
+	coveredSpec := writeFile(t, dir, "covered.json", `[{"operation":"shift","spec":{"a":"x"}}]`)
+	coveringFixtures := writeFile(t, dir, "cover.json", `[{"name": "a", "input": {"a": "x"}}]`)
+
+	t.Run("all gaps stays a report and creates no file", func(t *testing.T) {
+		fixturesOut := filepath.Join(dir, "gaps.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", gapSpec, "-witness", "-witness-fixtures-out", fixturesOut, "-error-format", "json"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		if witnesses, ok := field(t, decodeDocument(t, stdout.Bytes()), "witnesses").(*golt.Array); !ok || witnesses.Len() != 0 {
+			t.Errorf("witnesses is %v, want an empty list", field(t, decodeDocument(t, stdout.Bytes()), "witnesses"))
+		}
+		detail := traceDetail(t, stderr.String())
+		if detail.Code != errorreport.CodeNoWitnesses || !strings.Contains(detail.Message, fixturesOut) {
+			t.Errorf("detail is %+v, want no-witnesses naming the target", detail)
+		}
+		if _, err := os.Lstat(fixturesOut); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture target stat returned %v, want not exist", err)
+		}
+	})
+
+	t.Run("covered rules create no file and keep -out report", func(t *testing.T) {
+		reportPath := filepath.Join(dir, "covered-report.json")
+		fixturesOut := filepath.Join(dir, "covered.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", coveredSpec, "-witness", "-fixtures", coveringFixtures, "-out", reportPath, "-witness-fixtures-out", fixturesOut}, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty when -out is used", stdout.String())
+		}
+		written, err := os.ReadFile(reportPath)
+		if err != nil {
+			t.Fatalf("reading the witness report: %v", err)
+		}
+		checkWitnessReportDocument(t, `{"schemaVersion": 1, "witnesses": []}`, decodeDocument(t, written))
+		if !strings.HasPrefix(stderr.String(), "golttrace: ") || !strings.Contains(stderr.String(), "no witnesses") {
+			t.Errorf("stderr is %q, want a text no-witnesses error", stderr.String())
+		}
+		if _, err := os.Lstat(fixturesOut); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture target stat returned %v, want not exist", err)
+		}
+	})
+}
+
+// TestTraceWitnessFixtureExportRefusesExistingTargets: an existing file,
+// directory, hard link or symlink destination is refused with output-exists and
+// exit 2, leaving the existing target unchanged and writing no report.
+func TestTraceWitnessFixtureExportRefusesExistingTargets(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"shift","spec":{"a":"x"}}]`)
+
+	t.Run("existing file in json mode", func(t *testing.T) {
+		existing := writeFile(t, dir, "existing.json", `[{"name": "keep", "input": {}}]`)
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", spec, "-witness", "-witness-fixtures-out", existing, "-error-format", "json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := traceDetail(t, stderr.String())
+		if detail.Code != errorreport.CodeOutputExists || !strings.Contains(detail.Message, "already exists") {
+			t.Errorf("detail is %+v, want output-exists", detail)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty", stdout.String())
+		}
+		kept, err := os.ReadFile(existing)
+		if err != nil {
+			t.Fatalf("reading the existing target: %v", err)
+		}
+		if got, want := string(kept), `[{"name": "keep", "input": {}}]`; got != want {
+			t.Errorf("existing target changed to %q, want %q", got, want)
+		}
+	})
+
+	t.Run("existing directory in text mode", func(t *testing.T) {
+		folder := filepath.Join(dir, "folder")
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			t.Fatalf("creating the folder: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", spec, "-witness", "-witness-fixtures-out", folder}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if !strings.HasPrefix(stderr.String(), "golttrace: ") || !strings.Contains(stderr.String(), "already exists") {
+			t.Errorf("stderr is %q, want a text output-exists error", stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty", stdout.String())
+		}
+	})
+
+	t.Run("hard link to existing file", func(t *testing.T) {
+		existing := writeFile(t, dir, "hard-base.json", "keep")
+		link := filepath.Join(dir, "hard-link.json")
+		if err := os.Link(existing, link); err != nil {
+			t.Skipf("hard links are unavailable: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", spec, "-witness", "-witness-fixtures-out", link, "-error-format", "json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if detail := traceDetail(t, stderr.String()); detail.Code != errorreport.CodeOutputExists {
+			t.Errorf("detail is %+v, want output-exists", detail)
+		}
+		if kept, err := os.ReadFile(existing); err != nil || string(kept) != "keep" {
+			t.Errorf("existing target is %q (%v), want it unchanged", kept, err)
+		}
+	})
+
+	t.Run("symlink to existing file", func(t *testing.T) {
+		existing := writeFile(t, dir, "sym-base.json", "keep")
+		link := filepath.Join(dir, "sym-link.json")
+		if err := os.Symlink(existing, link); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-spec", spec, "-witness", "-witness-fixtures-out", link, "-error-format", "json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if detail := traceDetail(t, stderr.String()); detail.Code != errorreport.CodeOutputExists {
+			t.Errorf("detail is %+v, want output-exists", detail)
+		}
+		if kept, err := os.ReadFile(existing); err != nil || string(kept) != "keep" {
+			t.Errorf("existing target is %q (%v), want it unchanged", kept, err)
+		}
+	})
+
+	t.Run("exclusive write refuses a raced target", func(t *testing.T) {
+		existing := writeFile(t, dir, "raced.json", "keep")
+		err := writeWitnessFixtures(existing, []golt.SpecWitness{{Input: decodeDocument(t, []byte(`{"a": 1}`))}})
+		if !errors.Is(err, os.ErrExist) {
+			t.Errorf("writeWitnessFixtures returned %v, want an ErrExist error", err)
+		}
+		if kept, err := os.ReadFile(existing); err != nil || string(kept) != "keep" {
+			t.Errorf("existing target is %q (%v), want it unchanged", kept, err)
+		}
+	})
+}
+
+// TestTraceWitnessFixtureExportUsage: invalid flag combinations and report
+// destinations that resolve to the fixture destination are usage errors (exit
+// 2), including in JSON error mode.
+func TestTraceWitnessFixtureExportUsage(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"shift","spec":{"a":"x"}}]`)
+	table := writeFile(t, dir, "table.json", `{"rules": [{"from": "a", "to": "b"}]}`)
+	input := writeFile(t, dir, "input.json", `{"a": 1}`)
+	target := filepath.Join(dir, "target.witnesses.json")
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"without witness", []string{"-spec", spec, "-witness-fixtures-out", target}, "-witness-fixtures-out requires -witness"},
+		{"with table", []string{"-witness", "-spec", spec, "-table", table, "-witness-fixtures-out", target}, "-witness only works with -spec, not -table"},
+		{"with input", []string{"-witness", "-spec", spec, "-input", input, "-witness-fixtures-out", target}, "-witness does not take -input"},
+		{"with path", []string{"-witness", "-spec", spec, "-path", "$.b", "-witness-fixtures-out", target}, "-witness cannot be combined with -path"},
+		{"with strict", []string{"-witness", "-spec", spec, "-strict", "-witness-fixtures-out", target}, "-witness cannot be combined with -strict"},
+		{"same target as -out", []string{"-witness", "-spec", spec, "-out", target, "-witness-fixtures-out", target}, "must not resolve to the same target"},
+		{"expect report hash without fixtures out", []string{"-witness", "-spec", spec, "-expect-report-hash", "abc"}, "-expect-report-hash requires -witness-fixtures-out"},
+		{"expect report hash empty", []string{"-witness", "-spec", spec, "-witness-fixtures-out", target, "-expect-report-hash", ""}, "-expect-report-hash must not be empty"},
+		{"expect report hash without witness", []string{"-spec", spec, "-input", input, "-expect-report-hash", "abc"}, "-expect-report-hash requires -witness-fixtures-out"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			args := append(append([]string(nil), test.args...), "-error-format", "json")
+			if code := run(args, &stdout, &stderr); code != 2 {
+				t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+			}
+			detail := traceDetail(t, stderr.String())
+			if detail.Code != errorreport.CodeUsage || !strings.Contains(detail.Message, test.want) {
+				t.Errorf("detail is %+v, want usage containing %q", detail, test.want)
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout is %q, want empty", stdout.String())
+			}
+			if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("target stat returned %v, want not exist", err)
+			}
+		})
+	}
+
+	t.Run("same target through a symlinked directory", func(t *testing.T) {
+		realDir := filepath.Join(dir, "real")
+		if err := os.Mkdir(realDir, 0o700); err != nil {
+			t.Fatalf("creating the real directory: %v", err)
+		}
+		linkDir := filepath.Join(dir, "link")
+		if err := os.Symlink(realDir, linkDir); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		args := []string{"-witness", "-spec", spec, "-out", filepath.Join(realDir, "same.json"), "-witness-fixtures-out", filepath.Join(linkDir, "same.json"), "-error-format", "json"}
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if detail := traceDetail(t, stderr.String()); detail.Code != errorreport.CodeUsage {
+			t.Errorf("detail is %+v, want usage", detail)
+		}
+	})
+
+	t.Run("same target through a hard link", func(t *testing.T) {
+		existing := writeFile(t, dir, "alias-base.json", "keep")
+		alias := filepath.Join(dir, "alias-link.json")
+		if err := os.Link(existing, alias); err != nil {
+			t.Skipf("hard links are unavailable: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		args := []string{"-witness", "-spec", spec, "-out", existing, "-witness-fixtures-out", alias, "-error-format", "json"}
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if detail := traceDetail(t, stderr.String()); detail.Code != errorreport.CodeUsage {
+			t.Errorf("detail is %+v, want usage", detail)
+		}
+	})
+
+	t.Run("target inside fixtures directory", func(t *testing.T) {
+		fixturesDir := filepath.Join(dir, "fixtures-dir")
+		if err := os.Mkdir(fixturesDir, 0o700); err != nil {
+			t.Fatalf("creating the fixtures directory: %v", err)
+		}
+		writeFile(t, fixturesDir, "one.json", `{"a": "x"}`)
+		fixturesOut := filepath.Join(fixturesDir, "saved.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		args := []string{"-witness", "-spec", spec, "-fixtures", fixturesDir, "-witness-fixtures-out", fixturesOut, "-error-format", "json"}
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := traceDetail(t, stderr.String())
+		if detail.Code != errorreport.CodeUsage || !strings.Contains(detail.Message, "must not be inside the -fixtures directory") {
+			t.Errorf("detail is %+v, want usage refusing a fixtures directory target", detail)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty", stdout.String())
+		}
+		if _, err := os.Lstat(fixturesOut); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture target stat returned %v, want not exist", err)
+		}
+	})
+
+	t.Run("target inside fixtures directory through a symlink", func(t *testing.T) {
+		fixturesDir := filepath.Join(dir, "fixtures-real")
+		if err := os.Mkdir(fixturesDir, 0o700); err != nil {
+			t.Fatalf("creating the fixtures directory: %v", err)
+		}
+		writeFile(t, fixturesDir, "one.json", `{"a": "x"}`)
+		linkDir := filepath.Join(dir, "fixtures-link")
+		if err := os.Symlink(fixturesDir, linkDir); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+		fixturesOut := filepath.Join(linkDir, "saved.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		args := []string{"-witness", "-spec", spec, "-fixtures", fixturesDir, "-witness-fixtures-out", fixturesOut, "-error-format", "json"}
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		if detail := traceDetail(t, stderr.String()); detail.Code != errorreport.CodeUsage {
+			t.Errorf("detail is %+v, want usage", detail)
+		}
+		if _, err := os.Lstat(filepath.Join(fixturesDir, "saved.witnesses.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture target stat returned %v, want not exist", err)
+		}
+	})
+}
+
+// TestTraceWitnessExpectReportHash: -expect-report-hash guards the fixture
+// write with the reportHash a caller confirmed. A matching hash writes the
+// fixtures; a changed spec or fixture list returns stale-preview (exit 1),
+// creates no fixture file and still reports the current witness report.
+func TestTraceWitnessExpectReportHash(t *testing.T) {
+	dir := t.TempDir()
+	spec := writeFile(t, dir, "spec.json", `[{"operation":"shift","spec":{"a":"x","b":"y"}}]`)
+	confirmed := func(t *testing.T, specPath, fixturesPath string) string {
+		t.Helper()
+		args := []string{"-spec", specPath, "-witness"}
+		if fixturesPath != "" {
+			args = append(args, "-fixtures", fixturesPath)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		hash, ok := field(t, decodeDocument(t, stdout.Bytes()), "reportHash").(string)
+		if !ok || hash == "" {
+			t.Fatalf("reportHash is %v, want a non-empty string", hash)
+		}
+		return hash
+	}
+
+	t.Run("matching hash writes fixtures", func(t *testing.T) {
+		hash := confirmed(t, spec, "")
+		fixturesOut := filepath.Join(dir, "matched.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		args := []string{"-spec", spec, "-witness", "-witness-fixtures-out", fixturesOut, "-expect-report-hash", hash}
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0: %s", code, stderr.String())
+		}
+		written, err := os.ReadFile(fixturesOut)
+		if err != nil {
+			t.Fatalf("reading the exported fixtures: %v", err)
+		}
+		checkDocument(t, `[
+			{"name": "witness-001", "input": {"a": "x"}},
+			{"name": "witness-002", "input": {"b": "x"}}
+		]`, decodeDocument(t, written))
+	})
+
+	t.Run("stale hash after the spec changes writes nothing", func(t *testing.T) {
+		hash := confirmed(t, spec, "")
+		changedSpec := writeFile(t, dir, "changed.json", `[{"operation":"shift","spec":{"a":"x","b":"y","c":"z"}}]`)
+		fixturesOut := filepath.Join(dir, "stale.witnesses.json")
+		reportOut := filepath.Join(dir, "stale-report.json")
+		var stdout, stderr bytes.Buffer
+		args := []string{"-spec", changedSpec, "-witness", "-out", reportOut, "-witness-fixtures-out", fixturesOut, "-expect-report-hash", hash, "-error-format", "json"}
+		if code := run(args, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		detail := traceDetail(t, stderr.String())
+		if detail.Code != errorreport.CodeStalePreview || !strings.Contains(detail.Message, "stale preview") {
+			t.Errorf("detail is %+v, want a stale-preview error", detail)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty when -out is used", stdout.String())
+		}
+		if _, err := os.Lstat(fixturesOut); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture target stat returned %v, want not exist", err)
+		}
+		reportBytes, err := os.ReadFile(reportOut)
+		if err != nil {
+			t.Fatalf("reading the witness report: %v", err)
+		}
+		report := decodeDocument(t, reportBytes)
+		if witnesses, ok := field(t, report, "witnesses").(*golt.Array); !ok || witnesses.Len() != 3 {
+			t.Errorf("witnesses is %v, want three", field(t, report, "witnesses"))
+		}
+		if current, _ := field(t, report, "reportHash").(string); current == hash {
+			t.Errorf("changed report kept reportHash %q", hash)
+		}
+	})
+
+	t.Run("stale hash after the fixtures change writes nothing", func(t *testing.T) {
+		hash := confirmed(t, spec, "")
+		coveringFixtures := writeFile(t, dir, "covering.json", `[{"name":"a","input":{"a":"x"}}]`)
+		fixturesOut := filepath.Join(dir, "stale-fixtures.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		args := []string{"-spec", spec, "-witness", "-fixtures", coveringFixtures, "-witness-fixtures-out", fixturesOut, "-expect-report-hash", hash, "-error-format", "json"}
+		if code := run(args, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		if detail := traceDetail(t, stderr.String()); detail.Code != errorreport.CodeStalePreview {
+			t.Errorf("detail is %+v, want stale-preview", detail)
+		}
+		if _, err := os.Lstat(fixturesOut); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture target stat returned %v, want not exist", err)
+		}
+
+		updated := confirmed(t, spec, coveringFixtures)
+		stdout.Reset()
+		stderr.Reset()
+		args = []string{"-spec", spec, "-witness", "-fixtures", coveringFixtures, "-witness-fixtures-out", fixturesOut, "-expect-report-hash", updated}
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit is %d, want 0 with the current hash: %s", code, stderr.String())
+		}
+		written, err := os.ReadFile(fixturesOut)
+		if err != nil {
+			t.Fatalf("reading the exported fixtures: %v", err)
+		}
+		checkDocument(t, `[{"name": "witness-001", "input": {"b": "x"}}]`, decodeDocument(t, written))
+	})
+
+	t.Run("stale hash wins over no witnesses and writes nothing", func(t *testing.T) {
+		hash := confirmed(t, spec, "")
+		coveringFixtures := writeFile(t, dir, "all-covering.json", `[{"name":"all","input":{"a":"x","b":"y"}}]`)
+		fixturesOut := filepath.Join(dir, "none.witnesses.json")
+		var stdout, stderr bytes.Buffer
+		args := []string{"-spec", spec, "-witness", "-fixtures", coveringFixtures, "-witness-fixtures-out", fixturesOut, "-expect-report-hash", hash, "-error-format", "json"}
+		if code := run(args, &stdout, &stderr); code != 1 {
+			t.Fatalf("exit is %d, want 1: %s", code, stderr.String())
+		}
+		if detail := traceDetail(t, stderr.String()); detail.Code != errorreport.CodeStalePreview {
+			t.Errorf("detail is %+v, want stale-preview", detail)
+		}
+		if _, err := os.Lstat(fixturesOut); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture target stat returned %v, want not exist", err)
+		}
+	})
+}
+
+// TestTraceWitnessReportOutProtection: -out never overwrites the -spec, the
+// -fixtures file or a file inside the -fixtures directory, including through a
+// symlink or hard link, and leaves every protected input unchanged.
+func TestTraceWitnessReportOutProtection(t *testing.T) {
+	dir := t.TempDir()
+	const specContent = `[{"operation":"shift","spec":{"a":"x"}}]`
+	const fixturesContent = `[{"name":"a","input":{"a":"x"}}]`
+	spec := writeFile(t, dir, "spec.json", specContent)
+	fixtures := writeFile(t, dir, "fixtures.json", fixturesContent)
+
+	runProtected := func(t *testing.T, args []string, want string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		args = append(append([]string(nil), args...), "-error-format", "json")
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit is %d, want 2: %s", code, stderr.String())
+		}
+		detail := traceDetail(t, stderr.String())
+		if detail.Code != errorreport.CodeUsage || !strings.Contains(detail.Message, want) {
+			t.Errorf("detail is %+v, want usage containing %q", detail, want)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout is %q, want empty", stdout.String())
+		}
+	}
+	checkFixturesUnchanged := func(t *testing.T) {
+		t.Helper()
+		written, err := os.ReadFile(fixtures)
+		if err != nil || string(written) != fixturesContent {
+			t.Errorf("fixtures is %q (%v), want it unchanged", written, err)
+		}
+	}
+
+	t.Run("report over the fixtures file", func(t *testing.T) {
+		runProtected(t, []string{"-spec", spec, "-witness", "-fixtures", fixtures, "-out", fixtures}, "-out must not resolve to the same target as -fixtures")
+		checkFixturesUnchanged(t)
+	})
+
+	t.Run("report over the fixtures file while exporting", func(t *testing.T) {
+		target := filepath.Join(dir, "export.witnesses.json")
+		runProtected(t, []string{"-spec", spec, "-witness", "-fixtures", fixtures, "-out", fixtures, "-witness-fixtures-out", target}, "-out must not resolve to the same target as -fixtures")
+		checkFixturesUnchanged(t)
+		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture target stat returned %v, want not exist", err)
+		}
+	})
+
+	t.Run("report over the spec", func(t *testing.T) {
+		runProtected(t, []string{"-spec", spec, "-witness", "-out", spec}, "-out must not resolve to the same target as -spec")
+		if written, err := os.ReadFile(spec); err != nil || string(written) != specContent {
+			t.Errorf("spec is %q (%v), want it unchanged", written, err)
+		}
+	})
+
+	t.Run("report through a hard link to fixtures", func(t *testing.T) {
+		alias := filepath.Join(dir, "fixtures-alias.json")
+		if err := os.Link(fixtures, alias); err != nil {
+			t.Skipf("hard links are unavailable: %v", err)
+		}
+		runProtected(t, []string{"-spec", spec, "-witness", "-fixtures", fixtures, "-out", alias}, "-out must not resolve to the same target as -fixtures")
+		checkFixturesUnchanged(t)
+	})
+
+	t.Run("report through a symlink to fixtures", func(t *testing.T) {
+		alias := filepath.Join(dir, "fixtures-symlink.json")
+		if err := os.Symlink(fixtures, alias); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+		runProtected(t, []string{"-spec", spec, "-witness", "-fixtures", fixtures, "-out", alias}, "-out must not resolve to the same target as -fixtures")
+		checkFixturesUnchanged(t)
+	})
+
+	t.Run("report inside the fixtures directory", func(t *testing.T) {
+		fixturesDir := filepath.Join(dir, "fixtures-dir")
+		if err := os.Mkdir(fixturesDir, 0o700); err != nil {
+			t.Fatalf("creating the fixtures directory: %v", err)
+		}
+		caseFile := writeFile(t, fixturesDir, "case.json", `{"a":"x"}`)
+		reportPath := filepath.Join(fixturesDir, "report.json")
+		runProtected(t, []string{"-spec", spec, "-witness", "-fixtures", fixturesDir, "-out", reportPath}, "-out must not be inside the -fixtures directory")
+		if _, err := os.Lstat(reportPath); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("report target stat returned %v, want not exist", err)
+		}
+		if written, err := os.ReadFile(caseFile); err != nil || string(written) != `{"a":"x"}` {
+			t.Errorf("fixture case is %q (%v), want it unchanged", written, err)
+		}
+	})
+
+	t.Run("report inside the fixtures directory through a symlink", func(t *testing.T) {
+		fixturesDir := filepath.Join(dir, "fixtures-real")
+		if err := os.Mkdir(fixturesDir, 0o700); err != nil {
+			t.Fatalf("creating the fixtures directory: %v", err)
+		}
+		writeFile(t, fixturesDir, "case.json", `{"a":"x"}`)
+		linkDir := filepath.Join(dir, "fixtures-link-dir")
+		if err := os.Symlink(fixturesDir, linkDir); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+		reportPath := filepath.Join(fixturesDir, "report.json")
+		runProtected(t, []string{"-spec", spec, "-witness", "-fixtures", linkDir, "-out", reportPath}, "-out must not be inside the -fixtures directory")
+		if _, err := os.Lstat(reportPath); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("report target stat returned %v, want not exist", err)
+		}
+	})
+
+	t.Run("report through a hard link outside the fixtures directory", func(t *testing.T) {
+		fixturesDir := filepath.Join(dir, "fixtures-hardlink")
+		if err := os.Mkdir(fixturesDir, 0o700); err != nil {
+			t.Fatalf("creating the fixtures directory: %v", err)
+		}
+		caseFile := writeFile(t, fixturesDir, "case.json", `{"a":"x"}`)
+		alias := filepath.Join(dir, "report-alias.json")
+		if err := os.Link(caseFile, alias); err != nil {
+			t.Skipf("hard links are unavailable: %v", err)
+		}
+		runProtected(t, []string{"-spec", spec, "-witness", "-fixtures", fixturesDir, "-out", alias}, "-out must not resolve to the same file as -fixtures entry \"case.json\"")
+		if written, err := os.ReadFile(caseFile); err != nil || string(written) != `{"a":"x"}` {
+			t.Errorf("fixture case is %q (%v), want it unchanged", written, err)
+		}
+		if written, err := os.ReadFile(alias); err != nil || string(written) != `{"a":"x"}` {
+			t.Errorf("report alias is %q (%v), want it unchanged", written, err)
+		}
+	})
+
+	t.Run("report through a symlink inside the fixtures directory to an outside path", func(t *testing.T) {
+		fixturesDir := filepath.Join(dir, "fixtures-entry-link")
+		if err := os.Mkdir(fixturesDir, 0o700); err != nil {
+			t.Fatalf("creating the fixtures directory: %v", err)
+		}
+		writeFile(t, fixturesDir, "case.json", `{"a":"x"}`)
+		target := writeFile(t, dir, "outside-report.json", "keep")
+		if err := os.Symlink(target, filepath.Join(fixturesDir, "linked.json")); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+		runProtected(t, []string{"-spec", spec, "-witness", "-fixtures", fixturesDir, "-out", target}, "-out must not resolve to the same file as -fixtures entry \"linked.json\"")
+		if written, err := os.ReadFile(target); err != nil || string(written) != "keep" {
+			t.Errorf("outside report target is %q (%v), want it unchanged", written, err)
 		}
 	})
 }

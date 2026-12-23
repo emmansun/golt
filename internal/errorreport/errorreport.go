@@ -30,6 +30,8 @@ const (
 	CodeUnverifiedCandidate = "unverified-candidate"
 	CodeBlockedCandidate    = "blocked-candidate"
 	CodeStalePreview        = "stale-preview"
+	CodeOutputExists        = "output-exists"
+	CodeNoWitnesses         = "no-witnesses"
 	CodeTransform           = "transform-error"
 	CodeInternal            = "internal-error"
 )

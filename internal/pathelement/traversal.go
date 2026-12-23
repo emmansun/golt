@@ -66,6 +66,12 @@ func NewTraversal(dotNotation string, strategy traversr.Strategy) (*Traversal, e
 // element.
 func (t *Traversal) CanonicalForm() string { return t.canonical }
 
+// Elements returns the parsed path elements in order, for callers that need to
+// inspect the shape of a path rather than evaluate it.
+func (t *Traversal) Elements() []Evaluatable {
+	return append([]Evaluatable(nil), t.elements...)
+}
+
 // LastTransposer returns the last element when it looks its data up elsewhere in
 // the document. A modifier function argument written "@(1,value)" is only a
 // value if that is what it ends with: "@" alone copies a matched element and has

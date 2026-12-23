@@ -18,9 +18,14 @@ Two companions answer narrower questions about the same traced run.
 that touched one document path or a parent or child of it; the report describes
 this run only and is not a complete lineage of the final value.
 [Spec witnesses](#spec-witnesses) (`SpecWitnesses` and `SpecWitnessesJSON`)
-generate minimal inputs for the rules of the first step that no fixture covers,
-tracing each candidate before reporting it; a target listed as unmeasured or as
-a gap is not claimed to be unreachable.
+generate minimal inputs for the uncovered rules of a chainr spec, searching
+earlier steps deterministically within a budget and tracing every candidate
+before reporting it; a target the generator does not model, cannot reach within
+its budget or cannot verify is listed as unmeasured or as a gap, never as
+unreachable. `golttrace -witness-fixtures-out` can save the reported witnesses
+as a new fixture file for `goltverify -fixtures`; `-expect-report-hash` binds a
+confirmed witness report's `reportHash` to that write so a changed report is
+refused instead of written.
 
 ## API
 
@@ -369,8 +374,7 @@ events: 1
 ### Spec witnesses
 
 `SpecWitnesses` compiles a chainr spec, traces the supplied fixtures and
-generates a minimal input for every rule of the **first** step that no fixture
-covered:
+generates a minimal input for every rule no fixture covered:
 
 ```go
 report, err := golt.SpecWitnesses(spec, []golt.Fixture{{"order", document}})
@@ -391,24 +395,46 @@ The report encodes as `"schemaVersion": 1` (`golt.SpecWitnessSchemaVersion`):
 
 | `SpecWitnessReport` / entry field | Meaning |
 | --- | --- |
-| `witnesses` | one traced minimal input per uncovered first-step rule; always a list, possibly empty |
-| `gaps` | uncovered first-step rules whose generated candidate did not verify (`omitempty`) |
-| `unmeasured` | targets this version does not generate inputs for (`omitempty`) |
+| `reportHash` | 64 lowercase hex characters: the canonical SHA-256 of `schemaVersion`, `witnesses`, `gaps` and `unmeasured` in reported order, without `reportHash` itself |
+| `witnesses` | one traced minimal input per uncovered rule the generator supports; always a list, possibly empty |
+| `gaps` | uncovered rules whose generated candidate did not verify (`omitempty`) |
+| `unmeasured` | targets the generator does not model or could not reach within its search budget (`omitempty`) |
 | `SpecWitness`: `step`, `operation`, `rule`, `input` | the rule the witness covers and the input that was traced to confirm it |
 | `SpecWitnessGap`: `step`, `operation`, `rule`, `code`, `reason` | `code` is `trace-failed` when tracing the candidate failed, or `not-covered` when it traced cleanly but the target rule did not match |
-| `UnmeasuredTarget`: `step`, `operation`, `rule`, `reason` | `rule` is absent for a step that reports no rules; `reason` is `unsupported-path`, `requires-earlier-steps` or `no-rule-attribution` |
+| `UnmeasuredTarget`: `step`, `operation`, `rule`, `reason` | `rule` is absent for a step that reports no rules; `reason` is `unsupported-path`, `requires-earlier-steps`, `budget-exhausted` or `no-rule-attribution` |
+
+`reportHash` identifies the report content deterministically: the same
+`witnesses`, `gaps` and `unmeasured` in the same order give the same hash,
+while a changed witness, gap, unmeasured target or `schemaVersion` gives a
+different one. Fixture names do not affect it. Pass the hash of the confirmed
+report as `-expect-report-hash` when saving witnesses so the CLI can refuse a
+write when the report changed after confirmation.
 
 What is measured, and what is not:
 
-- Only the first step runs on the input the chain was given. Uncovered rules of
-  later steps are listed with reason `requires-earlier-steps`, because they run
-  on the previous step's output; fixtures that cover them remove them from the
-  report.
-- Within the first step, only a rule whose left hand side is made of literal
-  keys, escaped literal keys and `[]` segments gets a candidate input. A star, a
-  constant `#(...)`, a path reference, an explicit index, a transpose or an
-  alternation puts the rule and its subtree under `unmeasured` with reason
-  `unsupported-path`.
+- A first-step rule runs on the input the chain was given. For an uncovered
+  rule of a later step, the earlier steps are exercised through a deterministic
+  backward search: shift rules are inverted by their literal output paths
+  (including a prefix of the required target path), while modify rules and
+  steps without rule attribution are passed through as guesses. Every candidate
+  is still traced end to end, so a guess only becomes a witness when the target
+  rule is covered. A later rule that no supported earlier-step mapping could
+  reach is listed with reason `requires-earlier-steps`, because it runs on the
+  previous step's output rather than on the input; fixtures that cover it
+  remove it from the report.
+- The search stops after at most 8 earlier steps, 32 candidate inputs or 256
+  distinct intermediate search states for one target, visiting rules in spec
+  order. An intermediate state is one earlier step together with the path it
+  must supply; revisiting the same state is a no-op, so branching earlier steps
+  that converge on the same required input do not multiply the work. Hitting
+  any budget leaves the target under `unmeasured` with reason
+  `budget-exhausted`; it is not evidence that the target is unreachable.
+- Only a rule whose left hand side is made of literal keys, escaped literal keys
+  and `[]` segments gets a candidate input. A star, a constant `#(...)`, a path
+  reference, an explicit index, a transpose or an alternation puts the rule and
+  its subtree under `unmeasured` with reason `unsupported-path`. An earlier
+  step whose path to a later rule is unsupported leaves the later rule under
+  `unmeasured` with reason `unsupported-path` as well.
 - Every candidate is built as the smallest document that has the rule's path
   (`"x"` at the leaf, one element per `[]` segment) and then traced through the
   compiled chain. A trace failure is a gap with `trace-failed`; a trace that
@@ -423,12 +449,13 @@ What is measured, and what is not:
 A witness is confirmed against the compiled chain before it is reported, but
 only for the rule it names and only in that traced run. An `unmeasured` or
 `gaps` entry is not evidence that a target is unreachable, and a report with an
-empty `witnesses` list only says the fixtures covered every first-step rule
-this version can measure.
+empty `witnesses` list only says the fixtures covered every rule this version
+can measure.
 
 ```json
 {
   "schemaVersion": 1,
+  "reportHash": "0e4a73a20cb573a761509b1e74c303f2d5097e53c29d9dd0cc67fe9fd52f24a3",
   "witnesses": [
     {"step": 0, "operation": "shift", "rule": "$.order.id", "input": {"order": {"id": "x"}}}
   ],
@@ -463,6 +490,8 @@ go run ./cmd/golttrace -spec chainr.json -input in.json -path $.orderId
 go run ./cmd/golttrace -spec chainr.json -input in.json -path $.orderId -text
 go run ./cmd/golttrace -spec chainr.json -witness -fixtures fixtures/
 go run ./cmd/golttrace -spec chainr.json -witness -text
+go run ./cmd/golttrace -spec chainr.json -witness -witness-fixtures-out chainr.witnesses.json -expect-report-hash <reportHash>
+go run ./cmd/golttrace -spec chainr.json -witness -out witness-report.json -witness-fixtures-out chainr.witnesses.json
 ```
 
 | flag | meaning |
@@ -470,11 +499,13 @@ go run ./cmd/golttrace -spec chainr.json -witness -text
 | `-spec` | a chainr spec to trace |
 | `-table` | a mapping table to compile and trace; give exactly one of `-spec` and `-table` |
 | `-input` | the document to transform (required unless `-witness` is given) |
-| `-out` | write the report to this file instead of stdout |
+| `-out` | write the report to this file instead of stdout; with `-witness` it must not resolve to the same target as `-spec`, `-fixtures` or `-witness-fixtures-out`, lie inside a `-fixtures` directory, or resolve to the same file as an entry of that directory (`usage`, exit 2) |
 | `-strict` | exit 1 when the trace has unmatched input or unused rules |
 | `-path` | report the events that touched one document path instead of the trace report |
-| `-witness` | with `-spec`, report minimal inputs for the uncovered first-step rules; refuses `-table`, `-path`, `-input` and `-strict` |
+| `-witness` | with `-spec`, report minimal inputs for uncovered rules, searching earlier steps within a deterministic budget; refuses `-table`, `-path`, `-input` and `-strict` |
 | `-fixtures` | fixture file or directory of fixture documents for `-witness`; requires `-witness` |
+| `-witness-fixtures-out` | write the reported `witnesses` as a new fixture file (`-witness -spec` only); refuses an existing destination or a destination inside the `-fixtures` directory, writes no `gaps`, creates no file when there are no witnesses, and must not resolve to the same target as `-out` |
+| `-expect-report-hash` | with `-witness-fixtures-out`, require the generated witness report's `reportHash` to equal this value before creating the fixture file; requires `-witness-fixtures-out` and a non-empty value, and a mismatch fails with `stale-preview` (exit 1) and creates no file |
 | `-text` | write the report as text instead of JSON; requires `-path` or `-witness` |
 | `-error-format` | write failures to stderr as `text` (the default) or as one JSON object with a stable code and location; see [mapping.md](mapping.md#structured-errors) |
 | `-version` | print the command version and exit |
@@ -518,6 +549,43 @@ report is written to stdout or `-out`. The stderr summary is one line:
 witnesses: 1, gaps: 0, unmeasured: 2
 ```
 
+With `-witness-fixtures-out` the reported `witnesses` are also written to that
+path as a JSON fixture array of `{"name", "input"}` objects, which
+`goltverify -fixtures` accepts directly. Only `witnesses` are written; `gaps`
+and `unmeasured` targets never become fixtures. Each exported fixture gets a
+deterministic, non-empty, unique name in stable target order: `witness-001`,
+`witness-002`, and so on. The option requires `-witness -spec` and refuses
+`-input`, `-path`, `-strict`, `-table`, and `-expect-report-hash` without
+`-witness-fixtures-out` or with an empty value, with `usage` (exit 2). The
+fixture destination and the `-out` report destination must be distinct; an
+`-out` that resolves to the same target as `-witness-fixtures-out`, `-spec` or
+`-fixtures`, including through a symlink or hard link, is refused with `usage`
+(exit 2) before anything is read or written. An `-out` outside a directory given
+to `-fixtures` that resolves to the same file as an entry of that directory,
+through a hard link or a symlink inside the directory, is refused with `usage`
+(exit 2) as well. A destination inside a directory
+given to `-fixtures` is refused with `usage`
+(exit 2) too: the directory loader reads every `*.json` file as one input
+document, so the exported fixture array would later be read as a single
+document. Save the file outside the fixtures directory and select it explicitly
+with `goltverify -fixtures <path>`, or merge it into a fixture source yourself.
+An existing file, directory, symlink or hard link at the destination is refused
+with `output-exists` (exit 2), and the file is created exclusively to avoid
+races. With `-expect-report-hash <reportHash>`, the CLI computes the
+`reportHash` of the report it just generated and compares it before creating
+the fixture file. A mismatch fails with `stale-preview` (exit 1), writes no
+fixture file, and still writes the current witness report to stdout or `-out`
+so the caller can review the changed report and confirm it again. The stale
+check runs before the empty-witness check, so a stale confirmation is reported
+as `stale-preview` even when the current report has no witnesses. If the report
+has no `witnesses` (every candidate is a gap, or there are
+no uncovered rules), no file is created; the witness report is still written to
+stdout or `-out`, and the command fails with `no-witnesses` (exit 1). All of
+these failures use the requested `-error-format` (text or JSON). Saving witnesses
+only adds fixtures; it does not change the source spec or any existing fixture.
+A witness fixture is sample evidence for the rules it covers, not an
+equivalence proof of the two programs it is used to verify.
+
 With `-error-format json` a failure is written to stderr as one compact JSON
 object instead of the text line, with the same exit status; the codes, location
 fields and fallback codes are listed in
@@ -527,8 +595,8 @@ keeps the standard flag error and usage output (exit 2).
 | exit | meaning |
 |---|---|
 | 0 | the run completed (`-h` and `-version` included); with `-strict`, also no coverage gaps |
-| 1 | the spec or table was rejected, the input or a fixture source could not be decoded, a fixture name is invalid or a fixture failed to trace, the transform failed, or `-strict` found unmatched input or unused rules |
-| 2 | the arguments are wrong, or a file could not be read or written |
+| 1 | the spec or table was rejected, the input or a fixture source could not be decoded, a fixture name is invalid or a fixture failed to trace, the transform failed, `-strict` found unmatched input or unused rules, `-witness-fixtures-out` found no witnesses to write, or `-expect-report-hash` did not match the generated witness report (`stale-preview`) |
+| 2 | the arguments are wrong, `-out` or `-witness-fixtures-out` resolves to a protected target, inside the `-fixtures` directory or the same file as a `-fixtures` directory entry, `-witness-fixtures-out` names an existing destination, or a file could not be read or written |
 
 With `-strict` the report is still written before the command exits 1, so a CI
 step can keep the report and fail on it at the same time.

@@ -9,6 +9,7 @@ const test = require("node:test");
 
 const workspaceRoot = path.join(path.parse(process.cwd()).root, "golt-extension-test");
 const extensionPath = require.resolve("../src/extension");
+const DEFAULT_WITNESS_REPORT_HASH = "7c1e9a52b3d8f406".repeat(4);
 
 function loadExtension(vscode, overrides = {}) {
   const originalLoad = Module._load;
@@ -287,11 +288,14 @@ function activateForCommands({
   workflowReport,
   previewResult,
   adoptResult,
+  witnessReport,
+  writeWitnessResult,
   realWebview = false,
   adoptionOverrides = {},
 } = {}) {
   const fake = commandVscode({ activeTextEditor, saveDialogResult, warningAnswer, textDocuments, cliDirectory });
   const adoptionCalls = { preview: [], adopt: [] };
+  const witnessCalls = { generate: [], write: [] };
   const realAdoption = require("../src/adoption");
   const workflow = {
     async runWorkflow(options) {
@@ -339,12 +343,63 @@ function activateForCommands({
   if (!realWebview) {
     overrides.webview = { renderReportHtml: () => "<html>report</html>" };
   }
+  const realWitness = require("../src/witness");
+  const witness = {
+    ...realWitness,
+    async generateWitnessReport(options) {
+      witnessCalls.generate.push(options);
+      if (typeof witnessReport === "function") {
+        return witnessReport(options);
+      }
+      return (
+        witnessReport || {
+          report: {
+            schemaVersion: 1,
+            reportHash: DEFAULT_WITNESS_REPORT_HASH,
+            witnesses: [{ step: 0, operation: "shift", rule: "b", input: { b: "x" } }],
+            gaps: [],
+            unmeasured: [],
+          },
+          witnesses: [{ step: 0, operation: "shift", rule: "b", input: { b: "x" } }],
+          gaps: [],
+          unmeasured: [],
+          tool: { command: "golttrace", version: "0.8.0" },
+          wrapped: false,
+        }
+      );
+    },
+    async writeWitnessFixtures(options) {
+      witnessCalls.write.push(options);
+      if (typeof writeWitnessResult === "function") {
+        return writeWitnessResult(options);
+      }
+      return (
+        writeWitnessResult || {
+          targetPath: path.resolve(options.targetPath),
+          witnesses: 1,
+          gaps: 0,
+          unmeasured: 0,
+          report: {
+            schemaVersion: 1,
+            reportHash: DEFAULT_WITNESS_REPORT_HASH,
+            witnesses: [{ step: 0, operation: "shift", rule: "b", input: { b: "x" } }],
+            gaps: [],
+            unmeasured: [],
+          },
+          tool: { command: "golttrace", version: "0.8.0" },
+          wrapped: false,
+        }
+      );
+    },
+  };
+  overrides.witness = witness;
   const extension = loadExtension(fake.vscode, overrides);
   extension.activate({
     subscriptions: [],
     extensionUri: fake.vscode.Uri.file(path.join(workspaceRoot, "extension")),
   });
   fake.adoptionCalls = adoptionCalls;
+  fake.witnessCalls = witnessCalls;
   return fake;
 }
 
@@ -1061,4 +1116,338 @@ test("the candidate preview discloses a whole-file line diff fallback", async (t
   assert.equal(html.includes("whole-file replacement"), true);
   assert.equal(html.includes("4,000,000 line-pair cell limit"), true);
   assert.equal(html.includes("listing every source line as removed and every candidate line as added"), true);
+});
+
+test("save witness fixtures requires explicit confirmation and writes through the CLI", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  const target = path.join(root, "rules.witnesses.json");
+  fs.writeFileSync(source, '[{"operation":"shift","spec":{"a":"b"}}]\n', "utf8");
+  fs.writeFileSync(fixtures, '[{"name":"one","input":{"a":1}}]\n', "utf8");
+  const beforeListing = fs.readdirSync(root).sort();
+  const { vscode, calls, handlers, witnessCalls } = activateForCommands({
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Witness Fixtures",
+  });
+
+  await handlers.get("golt.saveWitnessFixtures")(vscode.Uri.file(source));
+
+  assert.equal(calls.errors.length, 0);
+  assert.equal(witnessCalls.generate.length, 1, "the confirmed report is generated once and bound to the write");
+  for (const generateCall of witnessCalls.generate) {
+    assert.equal(generateCall.sourcePath, source);
+    assert.deepEqual(generateCall.fixturesSource, { kind: "path", path: fixtures });
+  }
+  assert.equal(witnessCalls.write.length, 1);
+  assert.equal(witnessCalls.write[0].sourcePath, source);
+  assert.equal(witnessCalls.write[0].targetPath, target);
+  assert.equal(witnessCalls.write[0].expectedReportHash, DEFAULT_WITNESS_REPORT_HASH);
+  assert.deepEqual(witnessCalls.write[0].fixturesSource, { kind: "path", path: fixtures });
+
+  assert.equal(calls.saveDialogs.length, 1);
+  assert.equal(calls.saveDialogs[0].defaultUri.fsPath, target);
+  assert.equal(calls.saveDialogs[0].saveLabel, "Write Witness Fixtures");
+  assert.equal(calls.warnings.length, 1);
+  assert.equal(calls.warnings[0][1].modal, true);
+  assert.match(calls.warnings[0][0], /Write 1 witness fixture/);
+  assert.match(calls.warnings[0][0], /rules\.witnesses\.json/);
+  assert.match(calls.warnings[0][1].detail, /witnesses: 1, gaps: 0, unmeasured: 0/);
+  assert.match(calls.warnings[0][1].detail, /gaps and unmeasured targets are never written/);
+  assert.match(calls.warnings[0][1].detail, /existing destination is refused/);
+  assert.match(calls.warnings[0][1].detail, /sample evidence, not an equivalence proof/);
+  assert.equal(calls.warnings[0][2], "Write Witness Fixtures");
+  assert.equal(calls.info.length, 1);
+  assert.match(calls.info[0][0], /witness fixtures written to .*rules\.witnesses\.json/);
+  assert.equal(calls.info[0][0].includes(`goltverify -fixtures "${target}"`), true);
+  assert.match(calls.info[0][0], /sample evidence, not an equivalence proof/);
+  assert.deepEqual(fs.readdirSync(root).sort(), beforeListing, "the extension itself never writes the fixture file");
+  assert.equal(fs.readFileSync(source, "utf8"), '[{"operation":"shift","spec":{"a":"b"}}]\n');
+});
+
+test("save witness fixtures reports no uncovered witnesses without prompting to save", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  const { vscode, calls, handlers, witnessCalls } = activateForCommands({
+    witnessReport: {
+      report: {
+        schemaVersion: 1,
+        witnesses: [],
+        gaps: [{ step: 0, operation: "shift", rule: "arr[]", code: "not-covered", reason: "generated input did not cover the target when traced" }],
+        unmeasured: [
+          { step: 1, operation: "default", reason: "no-rule-attribution" },
+          { step: 9, operation: "shift", rule: "$.a", reason: "budget-exhausted" },
+        ],
+      },
+      witnesses: [],
+      gaps: [{ step: 0, operation: "shift", rule: "arr[]", code: "not-covered", reason: "generated input did not cover the target when traced" }],
+      unmeasured: [
+        { step: 1, operation: "default", reason: "no-rule-attribution" },
+        { step: 9, operation: "shift", rule: "$.a", reason: "budget-exhausted" },
+      ],
+      tool: { command: "golttrace", version: "0.8.0" },
+      wrapped: false,
+    },
+  });
+
+  await handlers.get("golt.saveWitnessFixtures")(vscode.Uri.file(source));
+
+  assert.equal(calls.errors.length, 0);
+  assert.equal(witnessCalls.generate.length, 1);
+  assert.equal(witnessCalls.write.length, 0);
+  assert.equal(calls.saveDialogs.length, 0);
+  assert.equal(calls.warnings.length, 0);
+  assert.match(calls.info[0][0], /no uncovered rule witnesses were found/);
+  assert.match(calls.info[0][0], /no fixture file was written/);
+  assert.match(calls.info[0][0], /gaps: 1 \(not-covered: 1\)/);
+  assert.match(calls.info[0][0], /unmeasured: 2 \(budget-exhausted: 1, no-rule-attribution: 1\)/);
+  assert.match(calls.info[0][0], /not evidence that they are unreachable/);
+  assert.deepEqual(fs.readdirSync(root).sort(), ["rules.json"]);
+});
+
+test("save witness fixtures requires fresh confirmation when witnesses change before writing", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const target = path.join(root, "rules.witnesses.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  const first = { step: 0, operation: "shift", rule: "a", input: { a: "x" } };
+  const second = { step: 0, operation: "shift", rule: "b", input: { b: "x" } };
+  const firstHash = "1".repeat(64);
+  const secondHash = "2".repeat(64);
+  const firstReport = { schemaVersion: 1, reportHash: firstHash, witnesses: [first], gaps: [], unmeasured: [] };
+  const secondReport = { schemaVersion: 1, reportHash: secondHash, witnesses: [first, second], gaps: [], unmeasured: [] };
+  const reports = [
+    { report: firstReport, witnesses: firstReport.witnesses, gaps: [], unmeasured: [], tool: { command: "golttrace", version: "0.8.0" }, wrapped: false },
+    { report: secondReport, witnesses: secondReport.witnesses, gaps: [], unmeasured: [], tool: { command: "golttrace", version: "0.8.0" }, wrapped: false },
+  ];
+  let generatedCount = 0;
+  let writeCount = 0;
+  const { vscode, calls, handlers, witnessCalls } = activateForCommands({
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Witness Fixtures",
+    witnessReport: () => reports[Math.min(generatedCount++, reports.length - 1)],
+    writeWitnessResult: (options) => {
+      writeCount += 1;
+      if (writeCount === 1) {
+        throw codedError("stale-preview", `stale preview: witness reportHash ${secondHash} does not match -expect-report-hash ${firstHash}`);
+      }
+      return {
+        targetPath: path.resolve(options.targetPath),
+        witnesses: secondReport.witnesses.length,
+        gaps: 0,
+        unmeasured: 0,
+        report: secondReport,
+        tool: { command: "golttrace", version: "0.8.0" },
+        wrapped: false,
+      };
+    },
+  });
+
+  await handlers.get("golt.saveWitnessFixtures")(vscode.Uri.file(source));
+
+  assert.equal(calls.errors.length, 0);
+  assert.equal(witnessCalls.generate.length, 2);
+  assert.equal(witnessCalls.write.length, 2);
+  assert.equal(witnessCalls.write[0].expectedReportHash, firstHash);
+  assert.equal(witnessCalls.write[1].expectedReportHash, secondHash);
+  assert.equal(calls.warnings.length, 2);
+  assert.match(calls.warnings[0][0], /Write 1 witness fixture/);
+  assert.match(calls.warnings[1][0], /The uncovered rule witnesses changed/);
+  assert.match(calls.warnings[1][0], /Write 2 witness fixture/);
+  assert.equal(calls.warnings[1][1].modal, true);
+  assert.match(calls.info[0][0], /changed since they were generated/);
+  assert.match(calls.info[0][0], /confirm again/);
+  assert.match(calls.info[calls.info.length - 1][0], /witness fixtures written/);
+});
+
+test("save witness fixtures does not write changed witnesses when the fresh confirmation is declined", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const target = path.join(root, "rules.witnesses.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  const first = { step: 0, operation: "shift", rule: "a", input: { a: "x" } };
+  const second = { step: 0, operation: "shift", rule: "b", input: { b: "x" } };
+  const reports = [
+    { schemaVersion: 1, reportHash: "1".repeat(64), witnesses: [first], gaps: [], unmeasured: [] },
+    { schemaVersion: 1, reportHash: "2".repeat(64), witnesses: [first, second], gaps: [], unmeasured: [] },
+  ];
+  let generatedCount = 0;
+  let prompts = 0;
+  const { vscode, calls, handlers, witnessCalls } = activateForCommands({
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: () => {
+      prompts += 1;
+      return prompts === 1 ? "Write Witness Fixtures" : undefined;
+    },
+    witnessReport: () => {
+      const report = reports[Math.min(generatedCount++, reports.length - 1)];
+      return { report, witnesses: report.witnesses, gaps: [], unmeasured: [], tool: { command: "golttrace", version: "0.8.0" }, wrapped: false };
+    },
+    writeWitnessResult: () => {
+      throw codedError("stale-preview", "stale preview: witness reportHash changed");
+    },
+  });
+
+  await handlers.get("golt.saveWitnessFixtures")(vscode.Uri.file(source));
+
+  assert.equal(calls.errors.length, 0);
+  assert.equal(witnessCalls.generate.length, 2);
+  assert.equal(witnessCalls.write.length, 1, "the declined fresh confirmation starts no second write");
+  assert.equal(witnessCalls.write[0].expectedReportHash, reports[0].reportHash);
+  assert.equal(calls.warnings.length, 2);
+  assert.match(calls.info[0][0], /changed since they were generated/);
+  assert.equal(fs.existsSync(target), false);
+});
+
+test("save witness fixtures stops when a stale write refreshes to no uncovered witnesses", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const target = path.join(root, "rules.witnesses.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  const reports = [
+    {
+      schemaVersion: 1,
+      reportHash: "1".repeat(64),
+      witnesses: [{ step: 0, operation: "shift", rule: "a", input: { a: "x" } }],
+      gaps: [],
+      unmeasured: [],
+    },
+    {
+      schemaVersion: 1,
+      reportHash: "2".repeat(64),
+      witnesses: [],
+      gaps: [],
+      unmeasured: [{ step: 1, operation: "default", reason: "no-rule-attribution" }],
+    },
+  ];
+  let generatedCount = 0;
+  const { vscode, calls, handlers, witnessCalls } = activateForCommands({
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Witness Fixtures",
+    witnessReport: () => {
+      const report = reports[Math.min(generatedCount++, reports.length - 1)];
+      return { report, witnesses: report.witnesses, gaps: [], unmeasured: report.unmeasured, tool: { command: "golttrace", version: "0.8.0" }, wrapped: false };
+    },
+    writeWitnessResult: () => {
+      throw codedError("stale-preview", "stale preview: witness reportHash changed");
+    },
+  });
+
+  await handlers.get("golt.saveWitnessFixtures")(vscode.Uri.file(source));
+
+  assert.equal(calls.errors.length, 0);
+  assert.equal(witnessCalls.generate.length, 2);
+  assert.equal(witnessCalls.write.length, 1);
+  assert.equal(calls.warnings.length, 1);
+  assert.match(calls.info[0][0], /no uncovered rule witnesses remain/);
+  assert.match(calls.info[0][0], /no fixture file was written/);
+  assert.match(calls.info[0][0], /unmeasured: 1/);
+  assert.match(calls.info[0][0], /not evidence that they are unreachable/);
+  assert.equal(fs.existsSync(target), false);
+});
+
+test("save witness fixtures refuses a target inside the discovered fixtures directory", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixturesDir = path.join(root, "fixtures");
+  fs.mkdirSync(fixturesDir);
+  fs.writeFileSync(path.join(fixturesDir, "input.json"), '{"a":1}\n', "utf8");
+  fs.writeFileSync(source, '[{"operation":"shift","spec":{"a":"b"}}]\n', "utf8");
+  const target = path.join(fixturesDir, "rules.witnesses.json");
+  const { vscode, calls, handlers, witnessCalls } = activateForCommands({
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Witness Fixtures",
+  });
+
+  await handlers.get("golt.saveWitnessFixtures")(vscode.Uri.file(source));
+
+  assert.equal(calls.errors.length, 1);
+  assert.match(calls.errors[0][0], /must not be saved inside the fixtures directory/);
+  assert.equal(calls.warnings.length, 0);
+  assert.equal(witnessCalls.generate.length, 1);
+  assert.equal(witnessCalls.write.length, 0);
+  assert.equal(fs.existsSync(target), false);
+});
+
+test("save witness fixtures writes nothing when the save dialog is cancelled or the confirmation is declined", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const target = path.join(root, "rules.witnesses.json");
+  fs.writeFileSync(source, "[]", "utf8");
+
+  const cancelled = activateForCommands({ saveDialogResult: undefined, warningAnswer: "Write Witness Fixtures" });
+  await cancelled.handlers.get("golt.saveWitnessFixtures")(cancelled.vscode.Uri.file(source));
+  assert.equal(cancelled.witnessCalls.generate.length, 1);
+  assert.equal(cancelled.calls.saveDialogs.length, 1);
+  assert.equal(cancelled.calls.warnings.length, 0, "no confirmation is shown without a target path");
+  assert.equal(cancelled.witnessCalls.write.length, 0);
+  assert.equal(cancelled.calls.errors.length, 0);
+  assert.equal(cancelled.calls.info.length, 0);
+
+  const declined = activateForCommands({ saveDialogResult: () => vscodeUri(target), warningAnswer: undefined });
+  await declined.handlers.get("golt.saveWitnessFixtures")(declined.vscode.Uri.file(source));
+  assert.equal(declined.witnessCalls.generate.length, 1);
+  assert.equal(declined.calls.saveDialogs.length, 1);
+  assert.equal(declined.calls.warnings.length, 1);
+  assert.equal(declined.calls.warnings[0][1].modal, true);
+  assert.equal(declined.witnessCalls.write.length, 0);
+  assert.equal(declined.calls.errors.length, 0);
+  assert.equal(fs.existsSync(target), false);
+
+  const dirtySource = makeDocument(source);
+  const dirty = activateForCommands({
+    textDocuments: [dirtySource],
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: (...args) => (/unsaved changes/.test(args[0]) ? undefined : "Write Witness Fixtures"),
+  });
+  await dirty.handlers.get("golt.saveWitnessFixtures")(dirty.vscode.Uri.file(source));
+  assert.equal(dirty.calls.warnings.length, 1);
+  assert.equal(dirty.calls.warnings[0][1].modal, true);
+  assert.match(dirty.calls.warnings[0][0], /witness/);
+  assert.equal(dirtySource.saveCalls, 0);
+  assert.equal(dirty.witnessCalls.generate.length, 0, "a cancelled save prompt prevents any CLI run");
+  assert.equal(dirty.calls.saveDialogs.length, 0);
+  assert.equal(dirty.calls.errors.length, 0);
+});
+
+test("save witness fixtures surfaces CLI refusals and never auto-selects a .witnesses.json companion", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const witnessFixture = path.join(root, "rules.witnesses.json");
+  const target = path.join(root, "copy.witnesses.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(witnessFixture, "[]", "utf8");
+
+  const existing = activateForCommands({
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Witness Fixtures",
+    writeWitnessResult: () => {
+      throw codedError("output-exists", "-witness-fixtures-out target already exists");
+    },
+  });
+  await existing.handlers.get("golt.saveWitnessFixtures")(existing.vscode.Uri.file(source));
+  assert.deepEqual(
+    existing.witnessCalls.generate[0].fixturesSource,
+    null,
+    "a .witnesses.json file is not an automatic fixtures companion"
+  );
+  assert.equal(existing.witnessCalls.write.length, 1);
+  assert.equal(existing.calls.errors.length, 1);
+  assert.match(existing.calls.errors[0][0], /^golt: .*target already exists/);
+  assert.equal(existing.calls.info.length, 0);
+  assert.equal(fs.readFileSync(witnessFixture, "utf8"), "[]");
+
+  const wrongKind = activateForCommands({
+    witnessReport: () => {
+      throw codedError("not-a-spec", "golttrace -witness requires a chainr spec; rules.json is a mapping table.");
+    },
+  });
+  await wrongKind.handlers.get("golt.saveWitnessFixtures")(wrongKind.vscode.Uri.file(source));
+  assert.equal(wrongKind.witnessCalls.generate.length, 1);
+  assert.equal(wrongKind.witnessCalls.write.length, 0);
+  assert.equal(wrongKind.calls.saveDialogs.length, 0);
+  assert.equal(wrongKind.calls.warnings.length, 0);
+  assert.equal(wrongKind.calls.errors.length, 1);
+  assert.match(wrongKind.calls.errors[0][0], /requires a chainr spec/);
 });

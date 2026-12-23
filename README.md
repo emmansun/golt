@@ -214,7 +214,8 @@ goltmap -before old.json -after mapping.json -text       # rule-level diff
 goltmap -table mapping.json -fixtures fixtures/ -text                 # every fixture through the table
 goltmap -before old.json -after mapping.json -fixtures fixtures/ -text  # fixture impact
 goltmap -table mapping.json -witness -fixtures fixtures/ -text         # inputs for uncovered targets
-golttrace -spec spec.json -witness -fixtures fixtures/ -text          # inputs for uncovered first-step rules of a spec
+golttrace -spec spec.json -witness -fixtures fixtures/ -text          # inputs for uncovered rules of a spec
+golttrace -spec spec.json -witness -witness-fixtures-out spec.witnesses.json  # new fixture file from reported witnesses
 golttrace -spec spec.json -input input.json -path '$.target' -text    # events that touched one path
 goltverify -before old.json -after mapping.json -fixtures fixtures/    # strict behaviour diff
 goltverify -optimize -spec spec.json -fixtures fixtures/ -out candidate.json  # proposed spec rewrites, verified on fixtures
@@ -232,9 +233,17 @@ goltverify -lift -spec spec.json -fixtures fixtures/ -out table.json           #
   the table, reports one result per fixture and exits 1 when any fixture fails.
 - `-witness` proposes a traced input for each rule or lookup entry the fixtures missed and
   lists unreachable targets as gaps. `golttrace -spec spec.json -witness` does the same for
-  the first-step rules of a hand written chainr spec: later steps and paths the generator
-  does not model appear under `unmeasured` with a reason, which is not a claim that they are
-  unreachable.
+  the uncovered rules of a hand written chainr spec: earlier steps are searched
+  deterministically within an 8-step, 32-candidate and 256-search-state budget,
+  unsupported paths, missing earlier-step mappings, budget exhaustion and steps without
+  rule attribution appear under `unmeasured` with a reason (not a claim that they are
+  unreachable), and every witness is traced through the compiled chain before it is
+  reported. Adding `-witness-fixtures-out <path>` writes only the reported witnesses as a
+  new fixture file that `goltverify -fixtures` accepts, and refuses an existing destination
+  with `output-exists` or a destination inside the `-fixtures` directory with `usage`; pass
+  the confirmed report's `reportHash` as `-expect-report-hash` to fail with `stale-preview`
+  and create no file when the report changed after confirmation. The report `-out` must not
+  overwrite the spec or fixtures.
 - `golttrace -path` reports the events of the traced run that wrote, changed or failed to
   write one document path or a parent or child of it, with rule attribution for shift and
   modify-* steps; the report describes that one run and is not a complete lineage of the
@@ -354,7 +363,8 @@ goltlint -spec spec.json -apply -out fixed.json            # apply suggestions t
 golttrace -spec spec.json -input input.json -strict        # trace a chainr spec
 golttrace -table mapping.json -input input.json -strict    # trace a mapping table
 golttrace -spec spec.json -input input.json -path '$.a' -text   # events that touched one path
-golttrace -spec spec.json -witness -fixtures fixtures/ -text    # inputs for uncovered first-step rules
+golttrace -spec spec.json -witness -fixtures fixtures/ -text    # inputs for uncovered rules
+golttrace -spec spec.json -witness -witness-fixtures-out spec.witnesses.json  # new fixture file from reported witnesses
 goltverify -before old.json -after mapping.json -fixtures fixtures/   # strict behaviour diff
 goltverify -optimize -spec spec.json -fixtures fixtures/ -out candidate.json   # proposed spec rewrites
 goltverify -lift -spec spec.json -fixtures fixtures/ -out table.json            # proposed mapping table
@@ -461,8 +471,9 @@ moves — in any release, since a difference is a bug rather than a promise.
   `PathRelationAncestor`, `PathRelationDescendant`, `SpecWitnessSchemaVersion`, `Fixture`,
   `FixtureError`, `SpecWitness`, `SpecWitnessGap`, `UnmeasuredTarget`, `SpecWitnessReport`,
   `SpecWitnesses`, `SpecWitnessesJSON`, `UnmeasuredUnsupportedPath`,
-  `UnmeasuredRequiresEarlierSteps`, `UnmeasuredNoRuleAttribution`, `SpecWitnessTraceFailed`
-  and `SpecWitnessNotCovered` — do not change within `0.x`. One may be added in a minor
+  `UnmeasuredRequiresEarlierSteps`, `UnmeasuredNoRuleAttribution`,
+  `UnmeasuredBudgetExhausted`, `SpecWitnessTraceFailed` and `SpecWitnessNotCovered` — do
+  not change within `0.x`. One may be added in a minor
   release; one may be removed or renamed only by raising the minor version.
 - `mapping` carries the same promise for its entry points: `Compile`, `CompileJSON`, `Chain`,
   `ChainJSON`, `Compose`, `ComposeJSON`, `Explain`, `ExplainJSON`, `Diff`, `DiffJSON`,

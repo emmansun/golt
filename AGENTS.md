@@ -40,9 +40,14 @@ Key entry points:
   or review or replay a table (`-explain`, `-graph`, `-before`/`-after`,
   `-witness`, `-fixtures`)
 - `cmd/golttrace`: run a chain or table and write the trace/coverage report;
-  `-path` reports the events that touched one document path of that run, and
+  `-path` reports the events that touched one document path of that run,
   `-spec` with `-witness` (or `-fixtures`) reports minimal inputs for uncovered
-  first-step rules
+  rules, searching earlier steps deterministically within a chain-depth,
+  candidate and search-state budget, and `-witness-fixtures-out` writes only the
+  reported witnesses as a new fixture file outside a `-fixtures` directory after
+  checking an optional `-expect-report-hash` precondition (`stale-preview`, exit
+  1, with no file on mismatch); witness-mode `-out` never overwrites `-spec`
+  or `-fixtures`
 - `cmd/goltlint`: check specs, tables and documents and write the lint report
 - `cmd/goltverify`: compare a before and an after program over fixtures
   (`-before`, `-after`, `-fixtures`, `-fail-on-mismatch`) and report the gate;
@@ -53,8 +58,10 @@ Key entry points:
 - `cmd/goltwasm` and `web/`: browser playground; its Optimize and Lift tabs call the
   same `verify`, `optimize` and `lift` wrappers as `goltverify`
 - `plugins/vscode-golt/`: zero-dependency VS Code extension that renders the CLI JSON
-  reports and adopts verified optimize or lift candidates through `goltverify -out`;
-  its tests run with Node's built-in test runner
+  reports and adopts verified optimize or lift candidates through `goltverify -out`
+  and saves confirmed witness fixtures through `golttrace -witness-fixtures-out`
+  with the confirmed report's `reportHash` as `-expect-report-hash`; its
+  tests run with Node's built-in test runner
 - `internal/`: operations, document model, modifier functions, path elements,
   trace recorder, shared fixture loading (`internal/fixtureio`) and the golden
   harness
@@ -136,9 +143,23 @@ three copies, and CI checks that they match:
 4. Verify with `golttrace` and treat `unmatchedInput`, unused business rules,
    unused lookup entries and unresolved writes as findings, not noise. For a
    hand written chainr spec, `golttrace -spec spec.json -witness -fixtures
-   fixtures/ -text` proposes traced inputs for uncovered first-step rules and
-   lists later steps or unmodelled paths as `unmeasured` with a reason (not a
-   claim that they are unreachable); `golttrace -path` shows which steps wrote,
+   fixtures/ -text` proposes traced inputs for uncovered rules, searching
+   earlier steps deterministically within a chain-depth, candidate and
+   search-state budget, and lists unsupported paths, missing earlier-step
+   mappings, exhausted searches and steps without rule attribution as
+   `unmeasured` with a reason (not a claim that they are unreachable).
+   `-witness-fixtures-out <path>` saves only the reported witnesses as a new
+   fixture file that `goltverify -fixtures` accepts; an existing destination is
+   refused with `output-exists`, a destination inside a `-fixtures` directory is
+   refused with `usage`, and an empty witness set writes no file and fails with
+   `no-witnesses`. Pass the confirmed report's `reportHash` as
+   `-expect-report-hash <reportHash>` to compare it before the fixture file is
+   created: a mismatch fails with `stale-preview` (exit 1), writes no fixture
+   file, and still writes the current report so it can be reviewed and
+   confirmed again. In witness mode `-out` must not resolve to `-spec`,
+   `-fixtures` or `-witness-fixtures-out`, lie inside a `-fixtures` directory, or
+   resolve to the same file as an entry of that directory (`usage`, exit 2).
+   `golttrace -path` shows which steps wrote,
    changed or failed to write one path in a traced run, describing that run only
    and not a complete lineage of the final value.
 5. When editing an existing transformation, follow the safe edit protocol in

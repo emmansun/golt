@@ -157,11 +157,27 @@ source of truth and follow the protocol in `docs/editing.md`:
    no input can reach appears under `gaps` with the reason. Keep a witness
    only after checking its output is the intended one. For a hand-written
    chainr spec, `golttrace -spec spec.json -witness -fixtures fixtures/ -text`
-   proposes inputs for uncovered first-step rules and lists later steps and
-   unmodelled paths under `unmeasured` with a reason (not a claim that they
-   are unreachable); `golttrace -spec spec.json -input fixture.json -path
-   '$.target' -text` shows which steps wrote, changed or failed to write one
-   path in that run, which is not a complete lineage of the final value.
+   proposes inputs for uncovered rules, searching earlier steps
+   deterministically within a chain-depth, candidate and search-state budget,
+   and lists unsupported paths, missing earlier-step mappings, budget
+   exhaustion and steps without rule attribution under `unmeasured` with a
+   reason (not a claim that they are unreachable); every witness is traced
+   through the compiled chain before it is reported.
+   `-witness-fixtures-out <path>` saves only the reported witnesses as a new
+   fixture file (`witness-001`, ...) that `goltverify -fixtures` accepts; it
+   refuses an existing destination with `output-exists` and a destination
+   inside the `-fixtures` directory with `usage` (a directory loader would read
+   the exported array as one input document), writes no file and fails with
+   `no-witnesses` when there is nothing to write, and is sample evidence, not
+   an equivalence proof. Pass the confirmed report's `reportHash` as
+   `-expect-report-hash <reportHash>` so a report that changed after
+   confirmation fails with `stale-preview` (exit 1) and creates no fixture
+   file; witness-mode `-out` must not resolve to `-spec`, `-fixtures` or
+   `-witness-fixtures-out`, lie inside the `-fixtures` directory, or resolve to
+   the same file as an entry of that directory.
+   `golttrace -spec spec.json -input fixture.json -path '$.target' -text`
+   shows which steps wrote, changed or failed to write one path in that run,
+   which is not a complete lineage of the final value.
 
 ## Workflow
 
@@ -266,9 +282,20 @@ Inside a golt checkout without the commands installed, use
    changes marked `attributed: false`. The report covers that run only and
    never claims a complete lineage of the final value. For a hand-written
    spec, `golttrace -spec spec.json -witness -fixtures fixtures/ -text`
-   proposes inputs for uncovered first-step rules and lists later steps and
-   unmodelled paths as `unmeasured` with a reason, which is not a claim that
-   they are unreachable.
+   proposes inputs for uncovered rules, searching earlier steps
+   deterministically within a chain-depth, candidate and search-state budget,
+   and lists unsupported paths, missing earlier-step mappings, exhausted
+   searches and steps without rule attribution as `unmeasured` with a reason,
+   which is not a claim that they are unreachable. Save confirmed witnesses
+   with `golttrace -spec spec.json -witness -witness-fixtures-out
+   spec.witnesses.json -expect-report-hash <reportHash>`: only reported
+   `witnesses` are written as a new fixture file (existing destinations are
+   refused with `output-exists`, a path inside the `-fixtures` directory is
+   refused with `usage`, empty sets fail with `no-witnesses` and write
+   nothing). The report's `reportHash` is a canonical hash of `witnesses`,
+   `gaps` and `unmeasured`; passing the confirmed hash makes a changed report
+   fail with `stale-preview` (exit 1) and create no fixture file. The saved
+   fixture is sample evidence selected explicitly with `goltverify -fixtures`.
 
 7. When changing an existing program, compare the before and after behaviour
    on the fixtures before calling the change done:

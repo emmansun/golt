@@ -3,8 +3,9 @@
 A local, read-only review surface for JOLT JSON transformations (mapping tables and chainr specs). The extension is a
 thin client over the installed `golt` CLI: it runs `goltlint`, `golttrace` and
 `goltverify`, renders their JSON reports in a Webview, and offers to write a
-verified optimize or lift candidate only after explicit confirmation. The CLI
-stays the single source of transformation semantics and adoption gates.
+verified optimize or lift candidate or new witness fixtures only after explicit
+confirmation. The CLI stays the single source of transformation semantics and
+adoption gates.
 
 The extension is an MVP. It does not bundle, download or replace the CLI, and
 it does not add syntax or behavior to mapping tables or chainr specs.
@@ -57,6 +58,7 @@ the source so that the usual review, optimize and lift runs need no dialogs.
 | `golt: Review Transformation` | Lint the mapping table or chainr spec; trace the discovered input document with `golttrace`; compare against a discovered baseline when baseline and fixture inputs are both present. |
 | `golt: Optimize Chainr Spec` | Run `goltverify -optimize` on a chainr spec with discovered fixtures and show the proposal, passes and strict verification gate. |
 | `golt: Lift Chainr Spec to Mapping Table` | Run `goltverify -lift` on a chainr spec with discovered fixtures and show the proposal, rejections, metadata and strict verification gate. |
+| `golt: Save Witness Fixtures for Uncovered Rules` | Run `golttrace -witness` on a chainr spec, suggest `<source-stem>.witnesses.json` beside the source, and after choosing a new path and confirming, have the CLI write only the reported witnesses as a fixture file. |
 | `golt: ... (Choose Inputs...)` / `(Choose Fixtures...)` | The explicit variants open the original file pickers for inputs, fixture files or directories, and baselines. |
 
 Companion discovery is limited to files beside the source file:
@@ -67,6 +69,10 @@ Companion discovery is limited to files beside the source file:
   `<name> - Input.json` files, or `input.json` as a single fixture.
 - Baseline: `baseline.json` or `<source name>.baseline.json`. Review compares only
   when both a baseline and a fixture source are discovered.
+
+A saved `*.witnesses.json` file is not part of companion discovery: it is never
+selected automatically as a fixture source. Select it explicitly with the
+`Choose Fixtures...` picker, or pass it to `goltverify -fixtures` directly.
 
 A fixture file holds a JSON array of `{"name", "input"}` objects; a fixture
 directory holds one input document per `*.json` file, named after the file without
@@ -86,6 +92,49 @@ for `goltverify -out` while still refusing the wrapper file as a target.
 When a selected or discovered source, input, baseline or fixture document has
 unsaved editor changes, the command asks to save or cancel before reading files
 from disk.
+
+## Saving witness fixtures
+
+`golt: Save Witness Fixtures for Uncovered Rules` turns the witnesses reported
+by `golttrace -witness` into a fixture file without hand-writing inputs:
+
+1. The command runs `golttrace -witness` on the chainr spec with the discovered
+   fixture source as the covered set and shows an error if the CLI refuses it.
+2. When there are no uncovered rule witnesses, it shows an information message
+   with the report summary instead and writes nothing: the counts and reasons
+   for `gaps` and `unmeasured` are shown, and an `unmeasured` target is not
+   evidence that it is unreachable.
+3. Otherwise a save dialog suggests `<source-stem>.witnesses.json` beside the
+   source. The chosen path must be a new file outside the discovered fixtures
+   directory: a path inside that directory is refused before the CLI runs because
+   the directory fixture loader would read the exported fixture array as one
+   input document, and an existing file, directory, symlink or hard link is
+   refused by the CLI with `output-exists`.
+4. A modal confirmation names the number of witnesses plus the summary counts
+   and reasons for `witnesses`, `gaps` and `unmeasured`, and states that only
+   the reported `witnesses` are written; `gaps` and `unmeasured` targets are
+   never written and the source spec and existing fixtures are not modified.
+5. On confirmation the extension runs `golttrace -witness-fixtures-out <path>`
+   with the confirmed report's `reportHash` as `-expect-report-hash`. The CLI
+   recomputes the report and compares its `reportHash` before creating the
+   fixture file; the fixture array holds `{"name", "input"}` objects with
+   deterministic names `witness-001`, `witness-002`, and so on in stable target
+   order. If the report changed after confirmation, the CLI fails with
+   `stale-preview` and creates no file. The extension then regenerates the
+   report, shows the updated summary and requires a fresh confirmation;
+   declining writes nothing, and when no witnesses remain it reports that and
+   writes nothing.
+6. After a successful write the extension compares the written report and its
+   `reportHash` with the confirmed one as a defensive guard; if they differ it
+   reports the mismatch and asks you to review the file and generate the
+   witness fixtures again.
+7. The success message shows the saved path, a `goltverify -fixtures "<path>"`
+   example and the `Choose Fixtures...` picker as the explicit way to select the
+   file.
+
+The extension itself never writes the fixture file: only the CLI does after the
+confirmation. A witness fixture is sample evidence for the rule it targets, not
+an equivalence proof.
 
 ## Settings
 
@@ -187,7 +236,8 @@ available, or the report data is incomplete, the candidate is not written and
 the source file and fixtures stay unchanged. The extension never overwrites
 the source transformation, never re-encodes the candidate in JavaScript, and
 never writes files itself; only `goltverify -out` performs the gate check and
-the write. A target path that resolves to, is a symlink or hard link to the
+the write, and only `golttrace -witness-fixtures-out` writes a confirmed witness
+fixture file. A target path that resolves to, is a symlink or hard link to the
 source file or any fixtures file, or that lands inside a fixtures directory,
 is refused before the CLI runs. An existing independent output file is
 replaced only after the CLI hash checks pass. Previewing or adopting a wrapped
@@ -221,8 +271,9 @@ changed-candidate refusal and candidate writes; they skip the tag case when the
 tag is not available and skip when `go` is not on `PATH`. The unit tests cover missing tools,
 unknown or old CLI versions, CLI failures, unverified gates, lift adoption
 blocks, source and fixtures overwrite refusal, changed-candidate refusal,
-unsaved editor changes, companion discovery, temporary fixture staging, exact
-JSON previews and report escaping.
+witness report generation and confirmation, witness export refusals, unsaved
+editor changes, companion discovery, temporary fixture staging, exact JSON
+previews and report escaping.
 
 To run the extension from a checkout, open the `plugins/vscode-golt` folder in
 VS Code and start the Extension Development Host (`F5`). To package a `.vsix`

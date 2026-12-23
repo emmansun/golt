@@ -101,6 +101,49 @@ paraphrase a report that was not produced.
    not proven reachable or unreachable, and `unmatchedInput: null` must be
    reported as not measured, never as covered.
 
+   For a hand-written chainr spec, measure uncovered rule witnesses with:
+
+   ```sh
+   golttrace -spec spec.json -witness -fixtures fixtures/ -error-format json
+   ```
+
+   Read `witnesses`, `gaps` and `unmeasured`. A `witnesses` entry was traced
+   through the compiled chain to cover its named rule; a `gaps` entry carries
+   `trace-failed` or `not-covered`; an `unmeasured` entry carries
+   `unsupported-path`, `requires-earlier-steps`, `budget-exhausted` or
+   `no-rule-attribution` and says the generator could not measure the target,
+   never that it is unreachable. The search over earlier steps is
+   deterministic within its chain-depth, candidate and search-state budget.
+
+   When the user explicitly asks to save witnesses as fixtures, write them
+   only through the CLI after confirmation, to a new path such as
+   `<source-stem>.witnesses.json` beside the source:
+
+   ```sh
+   golttrace -spec spec.json -witness -fixtures fixtures/ -witness-fixtures-out spec.witnesses.json -error-format json
+   ```
+
+   Only reported `witnesses` are written (never `gaps` or `unmeasured`), in
+   stable target order with deterministic names `witness-001`, `witness-002`,
+   and so on. An existing file, directory, symlink or hard link is refused
+   with `output-exists` (exit 2), and an empty witness set writes no file and
+   fails with `no-witnesses` (exit 1) while the report is still written. The
+   report carries a canonical `reportHash`; pass the confirmed report's hash as
+   `-expect-report-hash <reportHash>` so the CLI checks it before creating the
+   fixture file: a mismatch fails with `stale-preview` (exit 1), creates no
+   fixture file, and still writes the current report so it can be reviewed and
+   confirmed again. In witness mode `-out` must not resolve to `-spec`,
+   `-fixtures` or `-witness-fixtures-out`, lie inside a `-fixtures` directory,
+   or resolve to the same file as an entry of that directory (`usage`, exit 2).
+   When
+   `-fixtures` names a directory, a destination inside it is refused with
+   `usage` (exit 2): the directory loader would later read the exported array
+   as one input document, so save the file outside the fixtures directory. Do
+   not select a saved `.witnesses.json` file automatically: choose it
+   explicitly with `goltverify -fixtures <path>`. Report the saved path and
+   that `goltverify -fixtures` command, and state that witness fixtures are
+   sample evidence, not an equivalence proof.
+
 3. **Compare behaviour on fixtures** when a baseline is selected:
 
    ```sh
@@ -221,7 +264,11 @@ path and that the source is unchanged.
   the two programs produced the same output on the supplied fixtures; it is
   sample evidence on those inputs and does not prove equivalence on every
   input.
-- Report trace coverage as one run's observations, not reachability proof.
+- Report trace coverage as one run's observations, not reachability proof;
+  an `unmeasured` witness reason says the generator could not measure the
+  target, never that it is unreachable.
+- A witness fixture is sample evidence for the rule it targets, not an
+  equivalence proof.
 - Report lint as static checks; it does not run the transformation.
 - Report the difference kinds literally: `order` and `literal` matter even
   when a JSON parser would consider both sides equal.
@@ -237,7 +284,9 @@ Report partial results only for the sections that succeeded, and label the
 failed section with its error; do not turn a failed comparison into
 `unverified` evidence or a passed gate. A preview or adoption failure such as
 `stale-preview`, `duplicate-key` or `missing-hashes` is reported with its code
-and leaves the workspace unchanged.
+and leaves the workspace unchanged. A witness export refusal such as
+`output-exists` or `no-witnesses` is reported with its code and leaves the
+workspace unchanged.
 
 ## Review output
 

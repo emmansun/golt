@@ -32,6 +32,7 @@ test("extension manifest matches the commands and settings the extension registe
     "golt.optimizeSpecWithOptions",
     "golt.reviewTransformation",
     "golt.reviewTransformationWithOptions",
+    "golt.saveWitnessFixtures",
   ]);
   for (const command of manifest.contributes.commands) {
     assert.match(command.title, /^[A-Z]/, "command titles rely on their category instead of repeating golt:");
@@ -43,7 +44,7 @@ test("extension manifest matches the commands and settings the extension registe
     assert.ok(entries, `${menu} should expose the one-click commands`);
     assert.deepEqual(
       entries.map((entry) => entry.command),
-      ["golt.reviewTransformation", "golt.optimizeSpec", "golt.liftSpec"],
+      ["golt.reviewTransformation", "golt.optimizeSpec", "golt.liftSpec", "golt.saveWitnessFixtures"],
       `${menu} should expose auto-discovery commands only`
     );
     for (const entry of entries) {
@@ -76,6 +77,7 @@ test("every shipped file exists and passes a JavaScript syntax check", () => {
     "src/discovery.js",
     "src/workflow.js",
     "src/wrapper.js",
+    "src/witness.js",
     "src/webview.js",
     "src/extension.js",
     "media/report.js",
@@ -101,6 +103,7 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   const webview = source("src/webview.js");
   const reportScript = source("media/report.js");
   const diff = source("src/diff.js");
+  const witness = source("src/witness.js");
 
   // No module writes candidate files itself; goltverify -out is the only writer.
   // Only wrapper.js writes temporary read-only spec and fixture views.
@@ -109,6 +112,7 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   assert.equal(/writeFile/.test(diff), false);
   assert.equal(/writeFile/.test(workflow), false);
   assert.equal(/writeFile/.test(source("src/discovery.js")), false);
+  assert.equal(/writeFile/.test(witness), false, "witness files are written only by golttrace -witness-fixtures-out");
   const wrapper = source("src/wrapper.js");
   assert.match(wrapper, /mkdtempSync/);
   assert.match(wrapper, /writeFileSync/);
@@ -139,6 +143,11 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   assert.match(webview, /Candidate preview/);
   assert.match(webview, /Exact candidate JSON from goltverify/);
   assert.match(webview, /cancel-preview-button/);
+  assert.match(witness, /"-witness-fixtures-out"/);
+  assert.match(witness, /golttrace -witness/);
+  assert.match(extension, /saveWitnessFixtures\(/);
+  assert.match(extension, /suggestWitnessFixturesPath\(/);
+  assert.match(extension, /writeWitnessFixtures\(/);
 
   // Review runs are read-only and every report-shaped command asks for JSON errors.
   assert.equal(/["']-out["']/.test(workflow), false);
@@ -165,6 +174,7 @@ test("plugin sources contain no host-specific absolute paths", () => {
     "src/discovery.js",
     "src/workflow.js",
     "src/wrapper.js",
+    "src/witness.js",
     "src/webview.js",
     "src/extension.js",
     "media/report.js",

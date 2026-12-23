@@ -56,6 +56,11 @@
         "command": "golt.liftSpecWithOptions",
         "title": "Lift Chainr Spec to Mapping Table (Choose Fixtures...)",
         "category": "golt"
+      },
+      {
+        "command": "golt.saveWitnessFixtures",
+        "title": "Save Witness Fixtures for Uncovered Rules",
+        "category": "golt"
       }
     ],
     "menus": {
@@ -74,6 +79,11 @@
           "command": "golt.liftSpec",
           "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
           "group": "golt@3"
+        },
+        {
+          "command": "golt.saveWitnessFixtures",
+          "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
+          "group": "golt@4"
         }
       ],
       "editor/context": [
@@ -91,6 +101,11 @@
           "command": "golt.liftSpec",
           "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
           "group": "golt@3"
+        },
+        {
+          "command": "golt.saveWitnessFixtures",
+          "when": "resourceScheme == file && (resourceExtname == .json || resourceExtname == .jsonc)",
+          "group": "golt@4"
         }
       ]
     },
