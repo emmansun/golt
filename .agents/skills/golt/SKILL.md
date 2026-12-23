@@ -1,6 +1,6 @@
 ---
 name: golt
-description: Writes and verifies JOLT JSON-to-JSON transformations with golt, including mapping tables, chainr specs, trace reports and coverage checks. Use when reshaping or converting JSON documents, authoring a mapping table or chainr spec, debugging transform output, or verifying that every input leaf and rule is covered.
+description: Writes and verifies JOLT JSON-to-JSON transformations with golt, including mapping tables, chainr specs, trace reports and coverage checks. Use when reshaping or converting JSON documents, turning a natural-language goal and input/output examples into a confirmed and verified mapping table or chainr spec, debugging transform output, or verifying that every input leaf and rule is covered.
 ---
 
 # golt transformations
@@ -14,6 +14,169 @@ when a table cannot express the transform.
 Reference documents are under `docs/` in a golt checkout; outside one, read
 them at <https://github.com/emmansun/golt/tree/main/docs> (also listed under
 References).
+
+## Guided authoring workflow
+
+Use this workflow when the user describes a transformation goal in natural
+language, or supplies input and expected-output samples, rather than a complete
+table or spec. It is a conversation with the user in whichever coding agent
+they use; it needs no platform-specific agent, editor UI or extra tooling. The
+CLI remains the authority for compiling, linting, tracing and verification, and
+this skill never invents business rules to fill gaps. For reviewing an existing
+transformation, use the `golt-review` skill instead.
+
+### 1. Collect the goal and samples
+
+Ask for what is missing instead of assuming it:
+
+- the transformation goal in the user's words (what the output should mean);
+- at least one representative input document and its expected output, pasted
+  inline or pointed to by path;
+- any existing spec, table, fixtures or baseline paths that should be kept.
+
+If the user has no expected output yet, ask for one concrete pair or for
+permission to draft rules from the goal alone, and state that the draft is
+unverified until examples exist. Never invent business data or keys to fill a
+sample. Treat samples as evidence: keep member order, number literals, key
+names, case and nested arrays exactly as given, and do not re-encode them
+through another JSON parser.
+
+If the user chooses to draft from the goal alone with no input or expected
+output at all, continue through confirmation and drafting, but skip the runtime
+verification steps that need an input document and report the result as an
+unverified draft until an example is supplied.
+
+If the goal and rules are already unambiguous, state the summary in step 3
+directly; still confirm it before writing files.
+
+### 2. Find ambiguities that change the result
+
+Ask only about choices that change the output or verification, batching the
+related ones into one concise round. Offer concrete options, with the safest or
+most literal reading first, and say what each option would produce. Typical
+questions:
+
+- Should missing or `null` values be filled, dropped or left as they are? A
+  table `default` fills both missing and `null` members; say so if the user
+  requires the two to be treated differently.
+- Which values convert, and how? For example numeric strings to numbers, trim
+  or case before a lookup, non-numeric input on a conversion, or empty arrays.
+- Should input leaves no rule claims be dropped from the output or kept in the
+  output? A mapping table writes only target paths its rules name, so unclaimed
+  input is dropped; `unmatchedInput` in a trace reports what was unclaimed but
+  does not copy anything to the output. Keeping arbitrary unknown keys requires
+  a chainr spec, or an explicit target rule for each key known in advance.
+- For arrays: one-to-one mapping in order, gather into one array, flatten, or
+  index-based access? Does an empty or mismatched-length array need special
+  handling?
+- For lookups: is the unknown value kept, dropped or replaced by a default?
+  Are keys matched exactly or normalized?
+- Which source keys and target keys are in scope, and do any keys contain
+  characters a mapping table path cannot name?
+- When two samples imply contradictory rules for the same relevant values (for
+  example the same input document, or the same values at the paths a rule
+  reads, must produce different outputs), which one is authoritative? Different
+  documents with different field values normally produce different outputs;
+  do not report them as a conflict.
+
+If an answer does not affect output or how it is verified, do not ask; record
+it as an assumption instead. If the user cannot decide yet, mark the open
+question as blocking rather than guessing.
+
+### 3. Summarize rules and assumptions, then ask for confirmation
+
+Before writing a table or spec file, present a short summary in the user's
+vocabulary:
+
+- each agreed rule as source path, target path and transformation (copy,
+  conversion or function with arguments, default, drop, lookup), plus lookups
+  and array behaviour;
+- every assumption the rules rely on, marked as assumed unless corrected, and
+  any blocking question still open;
+- the choice from step 4 and, for a chainr spec, the one-line reason a table
+  cannot express it;
+- the proposed file path and the examples that will verify it, or that no
+  example exists yet and the draft will stay unverified.
+
+Ask the user to confirm or correct the summary. Do not create or modify files
+until they confirm; if they change a rule, update the summary and re-confirm
+the changed parts. Optionally record confirmed intent in a table's top-level
+`title`, `description` and `intent` members, which never change compilation.
+
+### 4. Choose a mapping table, or a chainr spec only when needed
+
+Default to a mapping table: it covers copies, function conversions, defaults,
+drops, lookups (runtime or stock, with optional `dedupe`) and templates, and
+the compiler refuses conflicts at compile time. Choose a hand-written chainr
+spec only when the confirmed rules need something a table cannot express, such
+as `cardinality`, `sort`, `modify-define-beta`, indexed or transpose shift
+paths, or another chainr operation; say why in the reply. A compiled table is
+still the source of truth when one is chosen: never hand-edit its generated
+spec.
+
+### 5. Build, then verify with the CLI
+
+Choose an explicit target path with the user (for example `mapping.json` or
+`spec.json`); do not overwrite an existing transformation unless the user asked
+to edit it, in which case follow "Editing an existing table" below. Then run
+this loop and report the actual results:
+
+When the user has no sample input at all and approved drafting from the goal
+alone, still complete items 1 and 2 (compile and lint), skip the sample runs,
+tracing and fixture replay in items 3-5 because there is no input document to
+run, and report the file as an unverified draft with its assumptions listed.
+Do not invent an input document to exercise the rules; ask for one concrete
+input and expected output to finish verification.
+
+1. Compile the table with `goltmap -table mapping.json`; fix every `mapping:`
+   error in the table, not in the generated spec. A chainr spec is compiled by
+   running it over an input (`golttrace -spec spec.json -input input.json`);
+   when no input document exists yet, compile it with `goltverify -before
+   spec.json -after spec.json` instead. That comparison has no fixtures, so its
+   gate is `unverified` and only confirms the spec compiles, not that any
+   output is right. A rejected spec means fix the spec before continuing.
+2. Lint it: `goltlint -table mapping.json` (and `goltlint -spec spec.json`
+   when a spec file exists or was hand-written). Fix error findings and review
+   warnings; when a finding has a suggestion, prefer `goltlint -table
+   mapping.json -apply -out fixed.json` (or `-spec spec.json`) on the original
+   text and re-lint before replacing the source.
+3. Run every sample and compare the output with the expected sample using the
+   same contract as `verify`: object member order, array order, number
+   literals, types and member presence all count as differences, while
+   whitespace, comments and the way a string is escaped (`"a"` and
+   `"\u0061"`) do not. Run `goltmap -table mapping.json -input input.json`
+   (it prints the document for a table) or `golttrace -spec spec.json -input
+   input.json` (its report carries `output` for a chainr spec). Fix the rules
+   until each sample matches or the user confirms an intended difference.
+4. Trace coverage and treat it as part of the answer: `golttrace -table
+   mapping.json -input input.json -strict` (or `-spec spec.json`). Report
+   `unmatchedInput` (`null` means not measured, never covered), unused
+   business rules, `unresolved` writes and uncovered lookup entries; fix real
+   gaps, and record intentional gaps rather than hiding them. Add `-path
+   '$.target'` when one output value disagrees. Use `-witness` to propose
+   inputs for uncovered rules (`goltmap -table ... -witness` with `-fixtures`
+   for a table, `golttrace -spec ... -witness -fixtures ...` for a spec) and
+   review each proposed witness output before keeping it; save confirmed spec
+   witnesses only through `golttrace -witness-fixtures-out` with
+   `-expect-report-hash` as described under "Workflow".
+5. Keep the three kinds of evidence separate in your report and never present
+   one as another:
+
+   - **Sample matches**: for each supplied input/expected-output pair run in
+     step 3, report whether the output matched the expected sample under that
+     verify comparison contract.
+   - **Fixture replay**: `goltmap -table mapping.json -fixtures fixtures/ -text`
+     only runs each fixture input through the program and reports whether it
+     ran (`ok`, `out` or `error`). Fixtures carry input documents only and no
+     expected outputs, so a successful replay is not verification of
+     correctness.
+   - **Before/after gate**: when editing against an existing transformation,
+     also run `goltverify -before old.json -after mapping.json -fixtures
+     fixtures/ -text`. Report the gate as it is: for `verified`, say verified
+     on those fixtures (never equivalent); for `mismatch` or `unverified`,
+     report that gate with the differences or reason, never as verified.
+
+   List any open assumptions or intentional coverage gaps in the final answer.
 
 ## Mapping table first
 
@@ -304,8 +467,10 @@ Inside a golt checkout without the commands installed, use
    goltverify -before old.json -after mapping.json -fixtures fixtures/ -text
    ```
 
-   Either side may be a mapping table or a chainr spec. Report the result as
-   verified on those fixtures; never as equivalent. Use `-fail-on-mismatch`
+   Either side may be a mapping table or a chainr spec. Report the gate as it
+   is: `verified` means verified on those fixtures, never equivalent, while
+   `mismatch` or `unverified` is reported as that gate with its differences or
+   reason, never as verified. Use `-fail-on-mismatch`
    when a script should exit 1 for a gate other than `verified` after writing
    the report. For a hand-written chainr spec,
    `goltverify -optimize -spec spec.json -fixtures fixtures/ -out

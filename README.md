@@ -117,8 +117,9 @@ them.
 
 ### Shortest path: let an agent write it
 
-The repository ships a `golt` skill that teaches an AI coding agent the mapping table
-syntax, the compiler's refusals, the safe edit protocol and the lint/trace/coverage loop.
+The repository ships a `golt` skill that teaches an AI coding agent guided
+authoring from a goal and samples, the mapping table syntax, the compiler's
+refusals, the safe edit protocol and the lint/trace/coverage loop.
 The canonical file is `.agents/skills/golt/SKILL.md`; it is copied to the paths agents read
 at `.claude/skills/golt/SKILL.md`, `.github/skills/golt/SKILL.md` and
 `.qoder/skills/golt/SKILL.md`, and [AGENTS.md](AGENTS.md) points to the same skill.
@@ -137,12 +138,15 @@ Open your project in a coding agent that reads project instructions or skills (C
 Codex, Copilot, Qoder and similar), or tell the agent to read the `SKILL.md` path. Then ask
 for what you need in natural language, for example "write a mapping table that renames
 `order.id` to `orderId` and drops `order.secret`", or "change the currency default and show
-the rule-level diff". The agent compiles and validates the table, runs lint, trace and
-coverage checks, and uses the edit protocol from `docs/editing.md` when changing an existing
-table. The skill calls the installed `goltmap`, `goltlint`, `golttrace` and `goltverify`
-commands and links the reference docs on GitHub, so it works outside this repository. Clone this
-repository only if you want the full local documentation, to contribute, or to work without
-installing the tools.
+the rule-level diff". When you only have a goal and a sample input/output, the skill guides
+you through collecting samples, asking about ambiguities that change the result, summarizing
+the rules and assumptions for confirmation, choosing a mapping table or chainr spec, then
+compiling, linting, tracing and verifying with the CLI. The agent compiles and validates the
+table, runs lint, trace and coverage checks, and uses the edit protocol from `docs/editing.md`
+when changing an existing table. The skill calls the installed `goltmap`, `goltlint`,
+`golttrace` and `goltverify` commands and links the reference docs on GitHub, so it works
+outside this repository. Clone this repository only if you want the full local documentation,
+to contribute, or to work without installing the tools.
 
 ### Reviewing an existing transformation with Qoder, another agent or VS Code
 

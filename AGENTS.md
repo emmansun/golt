@@ -128,12 +128,17 @@ verified on the supplied fixtures, and blocks adoption without fixtures or
 with a lift `adoptionBlock`.
 
 When the task is to author or debug a JSON transformation rather than modify
-the library, follow the project skill at `.agents/skills/golt/SKILL.md`. Each
+the library, follow the project skill at `.agents/skills/golt/SKILL.md`. When
+the user starts from a natural-language goal and input/output samples instead
+of a complete spec, use its guided authoring workflow: collect the goal and
+samples, ask about output-changing ambiguities, summarize rules and assumptions
+for explicit confirmation, choose a mapping table or a chainr spec, then compile,
+lint, trace and verify with the CLI. Each
 skill is copied to `.claude/skills/`, `.github/skills/` and `.qoder/skills/`
 for the agents that read those paths; edit the `.agents` copy, refresh the
 three copies, and CI checks that they match:
 
-1. Prefer a mapping table for copies, functions, defaults and drops.
+1. Prefer a mapping table for copies, functions, defaults, drops and lookups.
 2. Compile with `goltmap`; fix every `mapping:` error before running input.
 3. Run `goltlint` over the table or spec; fix every error and review warnings
    such as escaped JSON before proceeding. When a finding carries a suggestion,

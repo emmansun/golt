@@ -154,8 +154,9 @@ visible as a business rule difference before it reaches a fixture or a spec.
    wrote, changed or failed to write it; the report describes that one run only
    and is not a complete lineage of the final value.
 8. Compare the before and after behaviour on the fixtures before calling the
-   change done, then report the result as verified on those fixtures, never as
-   equivalent:
+   change done, then report the gate as it is: `verified` means verified on
+   those fixtures, never equivalent, while `mismatch` or `unverified` is
+   reported as that gate with its differences or reason, never as verified:
 
    ```sh
    goltverify -before old.json -after mapping.json -fixtures fixtures/ -text
