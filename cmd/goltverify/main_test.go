@@ -1425,10 +1425,10 @@ func TestVerifyExpectHashFlagUsageErrors(t *testing.T) {
 		args []string
 		msg  string
 	}{
-		{"only before hash", append([]string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "h1"}), "must be given together"},
-		{"only after hash", append([]string{"-optimize", "-spec", spec, "-out", out, "-expect-after-hash", "h2"}), "must be given together"},
-		{"only fixtures hash", append([]string{"-lift", "-spec", spec, "-out", out, "-expect-fixtures-hash", "h3"}), "must be given together"},
-		{"two of three hashes", append([]string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "h1", "-expect-after-hash", "h2"}), "must be given together"},
+		{"only before hash", []string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "h1"}, "must be given together"},
+		{"only after hash", []string{"-optimize", "-spec", spec, "-out", out, "-expect-after-hash", "h2"}, "must be given together"},
+		{"only fixtures hash", []string{"-lift", "-spec", spec, "-out", out, "-expect-fixtures-hash", "h3"}, "must be given together"},
+		{"two of three hashes", []string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "h1", "-expect-after-hash", "h2"}, "must be given together"},
 		{"empty hash value", []string{"-optimize", "-spec", spec, "-out", out, "-expect-before-hash", "", "-expect-after-hash", "h2", "-expect-fixtures-hash", "h3"}, "must not be empty"},
 		{"optimize without out", withOut([]string{"-optimize", "-spec", spec}), "require -out with -optimize"},
 		{"lift without out", withOut([]string{"-lift", "-spec", spec}), "require -out with -lift"},
