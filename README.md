@@ -63,9 +63,10 @@ import it as a `golt-workspace.json` file.
 ## Authoring a mapping table or spec
 
 Start with a mapping table when copies, functions, lookups and defaults cover the job;
-templates keep repeated groups short. Write a chainr spec by hand when a table cannot
-express the transform — `cardinality`, `sort`, indexed or transpose shift paths, or
-multi-step logic. Both forms support lint and trace; mapping tables additionally offer explain,
+templates keep repeated groups short. Tables also support index-aligned array mappings.
+Write a chainr spec by hand when a table cannot express the transform — `cardinality`,
+`sort`, custom index or transpose shift paths, or multi-step logic. Both forms support lint
+and trace; mapping tables additionally offer explain,
 diff, witnesses and graph. A table file can be completed and checked structurally in an
 editor with the shipped JSON Schema,
 [schema/mapping-table.schema.json](schema/mapping-table.schema.json) (see
@@ -395,6 +396,9 @@ accept a spec that JOLT would reject.
 
 ## Documentation
 
+- [docs/dsl.md](docs/dsl.md) — guided tour of the JOLT JSON Transform DSL for golt
+  readers: mental model, every operation, mapping tables, diagrams, a worked
+  example, pitfalls and a cheat sheet
 - [docs/mapping.md](docs/mapping.md) — mapping table syntax, lookups, templates, compiler
   refusals, structured errors, explain, diff, witnesses, fixture replay and impact, relation
   graph and metadata

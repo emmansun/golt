@@ -168,6 +168,7 @@ three copies, and CI checks that they match:
 ## Documentation map
 
 - `README.md`: overview, usage, milestone checklist, versioning promise
+- `docs/dsl.md`: guided tour of the JOLT JSON Transform DSL for golt readers: mental model, chainr operations, mapping tables, diagrams, worked example, pitfalls, cheat sheet
 - `docs/semantics.md`: JOLT compatibility contract
 - `docs/mapping.md`: mapping table syntax, compiler refusals, structured errors, provenance, composition, rule-level diff, coverage witnesses, fixture replay and impact, rule relation graph, metadata, generated chain
 - `docs/editing.md`: safe edit protocol for agents and reviewers changing mapping tables
