@@ -253,6 +253,126 @@ window.GOLT_EXAMPLES = [
 }`
 	},
 	{
+		group: "optimize",
+		name: "Merge adjacent default and remove steps",
+		note: "Two adjacent default steps and two adjacent remove steps touch disjoint literal keys, so the Optimize tab can merge each run into one step (4 -> 2) with the same output. Open Optimize to see the applied merge-steps rewrite and its verified gate.",
+		spec: `[
+  {
+    "operation": "default",
+    "spec": {
+      "currency": "USD",
+      "status": "new"
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "channel": "api"
+    }
+  },
+  {
+    "operation": "remove",
+    "spec": {
+      "debug": ""
+    }
+  },
+  {
+    "operation": "remove",
+    "spec": {
+      "trace": ""
+    }
+  }
+]`,
+		input: `{
+  "status": "accepted",
+  "debug": "secret",
+  "trace": "line"
+}`
+	},
+	{
+		group: "optimize",
+		name: "Share a repeated lookup dispatch",
+		note: "Two legacy constant dispatch nodes repeat the same US/FR dictionary alongside an ordinary copy rule. Open Optimize to see lookup-shape-dedupe rewrite the shift into gather, dictionary and scatter shifts: the dictionary is stored once and bytes shrink, while the step count grows from 1 to 3.",
+		spec: `[
+  {
+    "operation": "shift",
+    "spec": {
+      "orderId": "orderId",
+      "shipper": {
+        "US": {
+          "#(United States)": "shipperCountry"
+        },
+        "FR": {
+          "#(France)": "shipperCountry"
+        },
+        "*": {
+          "@(1)": "shipperCountry"
+        }
+      },
+      "consignee": {
+        "US": {
+          "#(United States)": "consigneeCountry"
+        },
+        "FR": {
+          "#(France)": "consigneeCountry"
+        },
+        "*": {
+          "@(1)": "consigneeCountry"
+        }
+      }
+    }
+  }
+]`,
+		input: `{
+  "orderId": "A1",
+  "shipper": "US",
+  "consignee": "FR"
+}`
+	},
+	{
+		group: "lift",
+		name: "Lift a table-generated spec",
+		note: "This is the shape mapping.Compile emits for a stock mapping table with a copy, a lookup and a default; the final remove only deletes compiler scaffolding. Open Lift to see the three steps accepted and a mapping table proposed (the lookup name is synthesized because the compiled spec carries only the expanded entries).",
+		spec: `[
+  {
+    "operation": "shift",
+    "spec": {
+      "order": {
+        "id": "orderId"
+      },
+      "country": {
+        "#(_golt_p1)": "_golt_mapping.p1",
+        "\\\\U\\\\S": {
+          "#(United States)": "countryName"
+        },
+        "\\\\F\\\\R": {
+          "#(France)": "countryName"
+        },
+        "*": {
+          "@(1)": "countryName"
+        }
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "currency": "USD"
+    }
+  },
+  {
+    "operation": "remove",
+    "spec": {
+      "_golt_mapping": ""
+    }
+  }
+]`,
+		input: `{
+  "order": {"id": "A1"},
+  "country": "US"
+}`
+	},
+	{
 		group: "mapping",
 		mode: "mapping",
 		name: "Compile a mapping table",

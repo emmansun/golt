@@ -55,9 +55,16 @@ func TestLookupShapeDedupeRewritesStockExpansion(t *testing.T) {
 	if count := strings.Count(string(after), "#(US)"); count != 1 {
 		t.Fatalf("candidate repeats the shared dictionary %d times, want 1:\n%s", count, after)
 	}
-	for _, needle := range []string{`"_golt_input"`, `"_golt_dict"`, `"_golt_codes"`} {
+	for _, needle := range []string{
+		`"_golt_input"`,
+		`"_golt_dict"`,
+		`"_golt_codes.g0.&2"`,
+		`@(4,_golt_codes.g0.r0)`,
+		`@(3,_golt_codes.g0.r2)`,
+		`"#(_golt_p0)"`,
+	} {
 		if !strings.Contains(string(after), needle) {
-			t.Fatalf("candidate is missing staging member %s:\n%s", needle, after)
+			t.Fatalf("candidate is missing %s:\n%s", needle, after)
 		}
 	}
 	decoded, err := golt.Decode(after)
@@ -191,8 +198,13 @@ func TestLookupShapeDedupeHandWrittenWithoutPlaceholders(t *testing.T) {
 		t.Fatalf("expected a candidate: %+v", proposal.Passes)
 	}
 	after := candidateJSON(t, proposal)
-	if !strings.Contains(string(after), `"*":null`) {
-		t.Fatalf("reduced node without placeholders should write nothing:\n%s", after)
+	for _, needle := range []string{`@(3,_golt_codes.g0.r0)`, `@(3,_golt_codes.g0.r1)`, `"_golt_dict"`, `"#(United States)"`} {
+		if !strings.Contains(string(after), needle) {
+			t.Fatalf("candidate is missing %s:\n%s", needle, after)
+		}
+	}
+	if strings.Contains(string(after), `_golt_p`) {
+		t.Fatalf("legacy nodes without placeholders must not gain placeholders:\n%s", after)
 	}
 	requireVerified(t, input, after, fixturesFor(t,
 		`{"a":"US","c":"FR"}`,
@@ -201,6 +213,150 @@ func TestLookupShapeDedupeHandWrittenWithoutPlaceholders(t *testing.T) {
 		`{}`,
 		`{"a":null,"c":3}`,
 		`{"a":{"US":1},"c":["US"]}`,
+		`{"a":{"US":1,"other":2},"c":{"US":3,"extra":4}}`,
+		`{"a":{"other":2,"US":1},"c":["index0","US"]}`,
+		`null`,
+		`"US"`,
+		`[1,2]`,
+	))
+	second, err := optimize.ProposeJSON(after, optimize.Options{})
+	if err != nil {
+		t.Fatalf("second propose: %v", err)
+	}
+	if second.Candidate != nil {
+		t.Fatalf("second proposal applied a rewrite: %+v", second.Passes)
+	}
+}
+
+func TestLookupShapeDedupeMixedShiftKeepsOtherRulesInPlace(t *testing.T) {
+	spec := `[{"operation":"shift","spec":{
+		"rawFirst":"copied.rawFirst",
+		"first":{"\\U\\S":{"#(USA)":"codes.first"},"\\F\\R":{"#(FRA)":"codes.first"},"*":{"@(1)":"codes.first"}},
+		"label":"copied.label",
+		"second":{"\\U\\S":{"#(USA)":"codes.second"},"*":{"#(UNK)":"codes.second"}},
+		"extras":{"*":"wild.&0"},
+		"firstAgain":{"US":{"#(USA)":"codes.firstAgain"},"FR":{"#(FRA)":"codes.firstAgain"},"*":{"@(1)":"codes.firstAgain"}},
+		"rawLast":"copied.rawLast",
+		"secondAgain":{"US":{"#(USA)":"codes.secondAgain"},"*":{"#(UNK)":"codes.secondAgain"}}
+	}}]`
+	input := []byte(spec)
+	proposal, err := optimize.ProposeJSON(input, optimize.Options{})
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if proposal.Candidate == nil {
+		t.Fatalf("expected a candidate: %+v", proposal.Passes)
+	}
+	results := passResult(t, proposal, "lookup-shape-dedupe")
+	if len(results) != 1 || results[0].Status != optimize.PassApplied {
+		t.Fatalf("lookup results = %+v", results)
+	}
+	after := candidateJSON(t, proposal)
+	for _, needle := range []string{`"rawFirst":"copied.rawFirst"`, `"label":"copied.label"`, `"extras":{"*":"wild.&0"}`, `"rawLast":"copied.rawLast"`} {
+		if !strings.Contains(string(after), needle) {
+			t.Fatalf("candidate dropped or moved remaining rule %s:\n%s", needle, after)
+		}
+	}
+	if strings.Contains(string(after), `_golt_p`) {
+		t.Fatalf("legacy nodes without placeholders must not gain placeholders:\n%s", after)
+	}
+	requireVerified(t, input, after, fixturesFor(t,
+		`{"rawFirst":"r1","first":"US","label":"l","second":"FR","extras":{"one":1,"two":2},"rawLast":"r2"}`,
+		`{"rawLast":"r2","extras":{"b":2,"a":1},"second":"US","first":"FR","label":null}`,
+		`{"first":"XX","second":"YY","extras":{}}`,
+		`{"first":null,"second":null}`,
+		`{"first":3,"second":true}`,
+		`{"first":{"US":1,"other":2,"FR":3,"alt":4},"second":{"US":5,"x":6,"y":7}}`,
+		`{"first":{"other":2,"US":1},"second":["US","ZZ"]}`,
+		`{"first":["US","FR"],"second":{"z":1}}`,
+		`{"extras":[10,20],"first":"US"}`,
+		`{}`,
+		`null`,
+		`"first"`,
+		`[1,2]`,
+	))
+	second, err := optimize.ProposeJSON(after, optimize.Options{})
+	if err != nil {
+		t.Fatalf("second propose: %v", err)
+	}
+	if second.Candidate != nil {
+		t.Fatalf("second proposal applied a rewrite: %+v", second.Passes)
+	}
+}
+
+func TestLookupShapeDedupeNonContiguousGroupsPreserveOrder(t *testing.T) {
+	spec := `[{"operation":"shift","spec":{
+		"a":{"\\U\\S":{"#(X)":"t0"}},
+		"b":{"\\D\\E":{"#(Y)":"t1"}},
+		"c":{"\\U\\S":{"#(X)":"t2"}},
+		"d":{"\\D\\E":{"#(Y)":"t3"}}
+	}}]`
+	input := []byte(spec)
+	proposal, err := optimize.ProposeJSON(input, optimize.Options{})
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if proposal.Candidate == nil {
+		t.Fatalf("expected a candidate: %+v", proposal.Passes)
+	}
+	after := candidateJSON(t, proposal)
+	for _, needle := range []string{`"g0"`, `"g1"`, `"@(3,_golt_codes.g0.r0)"`, `"@(3,_golt_codes.g1.r1)"`, `"@(3,_golt_codes.g0.r2)"`, `"@(3,_golt_codes.g1.r3)"`} {
+		if !strings.Contains(string(after), needle) {
+			t.Fatalf("candidate is missing %s:\n%s", needle, after)
+		}
+	}
+	// The scatter input keeps the original member order a, b, c, d, so the
+	// output targets are created in the same order as the original step.
+	order := []string{`"a":{"@(3,_golt_codes.g0.r0)"`, `"b":{"@(3,_golt_codes.g1.r1)"`, `"c":{"@(3,_golt_codes.g0.r2)"`, `"d":{"@(3,_golt_codes.g1.r3)"`}
+	last := -1
+	for _, needle := range order {
+		index := strings.LastIndex(string(after), needle)
+		if index <= last {
+			t.Fatalf("scatter member %s is not in original order:\n%s", needle, after)
+		}
+		last = index
+	}
+	requireVerified(t, input, after, fixturesFor(t,
+		`{"a":"US","b":"DE","c":"US","d":"DE"}`,
+		`{"d":"DE","c":"US","b":"DE","a":"US"}`,
+		`{"a":"FR","b":"DE","c":"XX","d":null}`,
+		`{"a":null,"b":{"DE":1},"c":["US"],"d":{}}`,
+		`{}`,
+		`{"a":"US"}`,
+		`{"b":"DE","d":"DE"}`,
+		`null`,
+	))
+}
+
+func TestLookupShapeDedupeKeepsStockPlaceholdersSeparateFromLegacyNodes(t *testing.T) {
+	spec := `[
+		{"operation":"shift","spec":{
+			"a":{"#(_golt_p0)":"tmp.keep","\\U\\S":{"#(USA)":"codes.a"},"*":{"@(1)":"codes.a"}},
+			"c":{"\\U\\S":{"#(USA)":"codes.c"},"*":{"@(1)":"codes.c"}}
+		}},
+		{"operation":"remove","spec":{"tmp":{"keep":""}}}
+	]`
+	input := []byte(spec)
+	proposal, err := optimize.ProposeJSON(input, optimize.Options{})
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if proposal.Candidate == nil {
+		t.Fatalf("expected a candidate: %+v", proposal.Passes)
+	}
+	after := candidateJSON(t, proposal)
+	if count := strings.Count(string(after), `_golt_p0`); count != 1 {
+		t.Fatalf("stock placeholder should be preserved exactly once, got %d:\n%s", count, after)
+	}
+	if count := strings.Count(string(after), `"#(USA)"`); count != 1 {
+		t.Fatalf("shared dictionary should appear once, got %d:\n%s", count, after)
+	}
+	requireVerified(t, input, after, fixturesFor(t,
+		`{"a":"US","c":"FR"}`,
+		`{"a":"FR","c":"US"}`,
+		`{"a":null,"c":null}`,
+		`{}`,
+		`{"a":{"US":1,"other":2},"c":{"US":3,"other":4}}`,
 		`null`,
 	))
 }
@@ -225,6 +381,12 @@ func TestLookupShapeDedupeCandidates(t *testing.T) {
 			location: "$[0].spec.a",
 		},
 		{
+			name:     "different entry order",
+			spec:     `[{"operation":"shift","spec":{"a":{"\\A":{"#(1)":"b"},"\\B":{"#(2)":"b"}},"c":{"\\B":{"#(2)":"d"},"\\A":{"#(1)":"d"}}}}]`,
+			reason:   "lookup dispatch is not repeated with the same dictionary and unknown policy",
+			location: "$[0].spec.a",
+		},
+		{
 			name:     "writers differ inside node",
 			spec:     `[{"operation":"shift","spec":{"a":{"\\U\\S":{"#(X)":"b"},"\\F\\R":{"#(X)":"c"}}}}]`,
 			reason:   "entries and fallback write to different targets",
@@ -243,28 +405,16 @@ func TestLookupShapeDedupeCandidates(t *testing.T) {
 			location: "$[0].spec",
 		},
 		{
-			name:     "other rules in step",
-			spec:     `[{"operation":"shift","spec":{"a":{"\\U\\S":{"#(X)":"b"}},"c":{"\\U\\S":{"#(X)":"d"}},"other":"copy"}}]`,
-			reason:   "step contains rules outside lookup dispatch nodes",
-			location: "$[0]",
-		},
-		{
 			name:     "wildcard source",
 			spec:     `[{"operation":"shift","spec":{"*":{"\\U\\S":{"#(X)":"b"},"\\F\\R":{"#(X)":"b"}}}}]`,
-			reason:   "step contains rules outside lookup dispatch nodes",
-			location: "$[0]",
+			reason:   "lookup source path is not a plain literal path",
+			location: "$[0].spec[\"*\"]",
 		},
 		{
 			name:     "target conflict",
 			spec:     `[{"operation":"shift","spec":{"a":{"\\U\\S":{"#(X)":"b"}},"c":{"\\U\\S":{"#(X)":"b.c"}}}}]`,
 			reason:   `lookup target "b.c" conflicts with target "b"`,
 			location: "$[0].spec.c",
-		},
-		{
-			name:     "interleaved groups",
-			spec:     `[{"operation":"shift","spec":{"a":{"\\U\\S":{"#(X)":"t0"}},"b":{"\\D\\E":{"#(Y)":"t1"}},"c":{"\\U\\S":{"#(X)":"t2"}},"d":{"\\D\\E":{"#(Y)":"t3"}}}}]`,
-			reason:   "lookup dispatch groups are interleaved so output member order could change",
-			location: "$[0]",
 		},
 	}
 	for _, testCase := range cases {

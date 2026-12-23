@@ -139,46 +139,86 @@ same missing or null targets with the same first-wins values, so the output is
 unchanged. A run that fails any condition is reported `skipped` with the reason
 at the location of its first step.
 
-### `lookup-shape-dedupe` (version 1)
+### `lookup-shape-dedupe` (version 2)
 
-Rewrites a `shift` step made only of repeated literal lookup dispatch nodes
-into gather, dictionary and scatter `shift` steps. The recognized node shape is
-the one the mapping compiler's `stockExpansion` produces (`mapping/compile.go`):
+Rewrites repeated literal lookup dispatch nodes inside a `shift` step into
+gather, dictionary and scatter `shift` steps. The step may mix lookup nodes
+with ordinary rules and other shift rules; only nodes that satisfy every
+condition below are rewritten, and everything else stays in place, replayed
+through a staged input member in the scatter step.
 
-- a literal source path of plain keys ends in a node whose members are literal
-  entry keys, each mapping to one `{"#(<escaped value>)": "<target>"}` writer;
-- the node may hold placeholder keys (`#(_golt_p<rule>)` to a temporary worker
-  path) and an optional `*` fallback with `{"@(1)": "<target>"}` (unknown
-  `keep`) or `{"#(<escaped default>)": "<target>"}` (unknown `default`);
-- every entry and fallback writer in one node writes to the same plain literal
-  target path;
-- the source path and target paths are plain literal paths, do not use the
-  staging members `_golt_input`, `_golt_dict` and `_golt_codes`, and targets do
-  not overlap between nodes.
+A lookup node is recognized in two shapes that share one recognizer and
+grouping logic:
 
-Nodes are grouped by dictionary signature: the decoded set of entry keys and
-values plus the unknown policy and default value, the same grouping the mapping
-compiler's `dedupe` option uses. The rewrite is applied only when every group
-has at least two nodes, the groups are contiguous in node order (interleaved
-groups could change output member order), and targets do not overlap. Then the
-step becomes three `shift` steps: a gather shift that copies the sources into
-`_golt_input` and stages node values into `_golt_dict.g<id>.r<slot>`, one
-dictionary shift that holds `_golt_dict.g<id>` once per group and writes
-matched values to `_golt_codes.g<id>.&2`, and a scatter shift that maps the
-staged codes to the original target paths while claiming the same source paths
-as before. The reduced dispatch keeps placeholder claims when the step had
-placeholders and writes nothing (`"*": null`) for hand-written nodes without
-placeholders. Top-level staging members are ignored, so an already deduped
-chain is not rewritten again. The output of the rewritten chain is unchanged
-for every input the original shift handled, including unknown values, missing
-members, nulls and containers; the output member order is preserved.
+- the mapping compiler's `stockExpansion` shape (`mapping/compile.go`): a
+  literal source path of plain keys ends in a node with literal entry keys
+  mapping to one `{"#(<escaped value>)": "<target>"}` writer, optional
+  placeholder keys (`#(_golt_p<rule>)` to a temporary worker path) and an
+  optional `*` fallback with `{"@(1)": "<target>"}` (unknown `keep`) or
+  `{"#(<escaped default>)": "<target>"}` (unknown `default`);
+- a legacy constant dispatch shape: the same node without placeholders whose
+  keys are literal constants (`US`, `FR`, or their escaped forms) and whose
+  fallback may also be `{"@(1)": "<target>"}` or
+  `{"#(<escaped value>)": "<target>"}`.
 
-An arbitrary repeated subtree is not treated as a lookup. Anything the shape
-does not prove — a dictionary used only once, differing unknown policies,
-entries and fallback writing to different targets, a wildcard target, a
-dispatch at the root of the step, rules outside dispatch nodes, a wildcard
-source, a target conflict or interleaved groups — is reported as `candidate`
-with the reason at the relevant location and the step is left alone.
+The two shapes are kept distinct: a stock node keeps its placeholder children
+and writers, and a legacy node gains no placeholder children, so the rewrite
+does not import the placeholder container-seeding difference that lifting a
+legacy dispatch to a stock lookup has. In both shapes every entry and fallback
+writer in one node must write to the same plain literal target path. Within one
+node, entry keys must decode to distinct literal keys; the shift compiler
+refuses a spec whose keys decode to the same canonical key, so a node that
+repeats a decoded literal never reaches the optimizer. Across nodes, entry keys
+are compared by their decoded literal so escaped and plain spellings can share
+one dictionary; the signature uses the decoded entries in their original order
+plus the unknown policy and default value, because entry order is observable for
+some container inputs.
+
+The static conditions for rewriting a `shift` step are:
+
+- source paths, targets and placeholder paths are plain literal paths
+  (`[A-Za-z0-9_-]` segments), and source, target and placeholder paths do not
+  use the staging members `_golt_input`, `_golt_dict` and `_golt_codes`;
+- dictionary entry keys and constants round-trip through the shift parser
+  escaping, contain no `|`, do not use placeholder or wildcard keys, and decode
+  to distinct literals within one node;
+- every recognized node is valid, its dictionary group has at least two
+  nodes, and every node of the group shares the same ordered signature; nodes
+  that are invalid or occur once stay in place and are reported as
+  `candidate`;
+- selected targets do not overlap each other or any placeholder writer, both
+  within a node and across nodes;
+- selected targets are disjoint from every writer that stays in the step:
+  plain writers are compared directly, and a writer with dynamic parts is
+  accepted only when its fixed literal prefix differs from the target before
+  either path ends;
+- any remaining rule key or writer that keeps its place resolves to the same
+  level after the step is nested under the staging input, so top-level key
+  references (`$` or `&1`), top-level value references (`@(1,..)`) and other
+  references that would change meaning make the step a `candidate` instead;
+- groups do not have to be contiguous. Each selected node writes its mapped
+  code at its original position through an embedded transpose
+  (`@(<depth>,_golt_codes.g<id>.r<slot>)`), so the scatter step replays the
+  staged values in original node order and output member order is preserved.
+
+When every condition holds, the step is replaced by three `shift` steps: a
+gather shift that copies the sources into `_golt_input` and stages node
+values into `_golt_dict.g<id>.r<slot>`, one dictionary shift that holds
+`_golt_dict.g<id>` once per group and writes matched values to
+`_golt_codes.g<id>.&2`, and a scatter shift that applies the reduced original
+spec (selected nodes replaced by their placeholder children and the embedded
+transpose, all other rules untouched) to `_golt_input`. A transpose that
+cannot read a code match writes nothing and creates no container, so misses,
+missing fields, `null` inputs, container values and same-level wildcards keep
+the original dispatch behaviour. Top-level staging members are ignored, so an
+already deduped chain is not rewritten again.
+
+Anything the shape does not prove — a dictionary used only once, differing
+unknown policies, entries and fallback writing to different targets, a
+wildcard source or target, a dispatch at the root of the step, a target
+conflict, an ambiguous writer prefix or a reference that would move level — is
+reported as `candidate` with the reason at the relevant location and the step
+is left alone.
 
 ## Byte counts and cost
 
@@ -191,11 +231,13 @@ with the reason at the relevant location and the step is left alone.
   `ProposeJSON`, and is the length of the original input text.
 
 A rewrite can increase the number of steps or the byte count; the report shows
-that honestly. `lookup-shape-dedupe` replaces one shift with three, so it adds
-two steps, and on a small spec the gather, dictionary and scatter scaffolding
-can be larger than the repeated dispatch it replaces even though the shared
-dictionary appears once. `merge-steps` and `empty-step` reduce steps and bytes.
-Step count and size are information for a reviewer, not the adoption rule.
+that honestly. `lookup-shape-dedupe` replaces a rewritten shift step with
+three, so it adds two steps per rewritten step, and on a small spec the
+gather, dictionary and scatter scaffolding can be larger than the repeated
+dispatch it replaces even though the shared dictionary appears once. A byte
+saving from lookup deduplication is not a promise of faster execution.
+`merge-steps` and `empty-step` reduce steps and bytes. Step count and size are
+information for a reviewer, not the adoption rule.
 
 ## Report schema
 

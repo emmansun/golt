@@ -21,9 +21,10 @@ id instead of a mapped value. With `"mode": "stock"` the lookup is expanded at
 compile time into literal shift rules: the generated spec calls no function, so
 it is ordinary stock JOLT and can run anywhere, at the cost of a larger spec and
 the limitations described under [Lookup modes](#lookup-modes). For a stock
-table whose scalar lookup rules share a table, `"dedupe": true` compiles each
-group of such rules as one dictionary instead of repeating the entries in every
-rule; the output is unchanged (see [Stock dictionary sharing](#stock-dictionary-sharing)).
+table whose lookup rules have no `[]` in either `from` or `to` and share a
+table, `"dedupe": true` compiles each group of such rules as one dictionary
+instead of repeating the entries in every rule; the output is unchanged (see
+[Stock dictionary sharing](#stock-dictionary-sharing)).
 
 The [playground](https://emmansun.github.io/golt/) runs the same compiler in
 the browser: switch the rules select to **Mapping table**, open **Compiled
@@ -305,11 +306,12 @@ Stock mode imposes these restrictions, refused when the table is compiled:
   A value that cannot be expressed is refused; runtime mode handles every
   string.
 - The top-level `"dedupe"` member must be a boolean and is allowed only with
-  `"mode": "stock"`. With `true`, scalar lookup rules that share a table, an
-  `unknown` policy and (for `default`) the same default text form groups; only
-  a group of at least two rules shares a dictionary. Lookup rules with `[]` on
-  either side stay inline, and a table where no group forms compiles byte for
-  byte as `"dedupe": false` (see [Stock dictionary sharing](#stock-dictionary-sharing)).
+  `"mode": "stock"`. With `true`, lookup rules whose `from` and `to` paths
+  contain no `[]` that share a table, an `unknown` policy and (for `default`) the
+  same default text form groups; only a group of at least two rules shares a
+  dictionary. Lookup rules with `[]` on either side stay inline, and a table
+  where no group forms compiles byte for byte as `"dedupe": false` (see
+  [Stock dictionary sharing](#stock-dictionary-sharing)).
 - A source node that has both a stock lookup and an ordinary writer cannot use
   both `@` and `@(0,)` as entry keys, because both forms the ordinary writer
   could take are already used.

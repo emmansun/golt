@@ -10,7 +10,8 @@
 // Mermaid and DOT text, rule-level table diffs and their text reports, the
 // verification, optimization and lift exports with their gates, rejections and
 // raw text of values beyond JavaScript's safe number range. Spec examples also
-// go through goltOptimize and goltLift. It is a build step, not a test of the
+// go through goltOptimize and goltLift; examples in the optimize and lift groups
+// must propose a verified candidate. It is a build step, not a test of the
 // library: the corpus in testdata/ is what holds the transform behaviour.
 //
 // Usage: node tools/checkplayground/check-examples.js web/golt.wasm
@@ -570,8 +571,8 @@ globalThis.goltReady = () => markReady();
 			}
 			const optimizeReport = JSON.parse(optimized.out);
 			const liftReport = JSON.parse(lifted.out);
-			const optimizeValid = optimizeReport.proposal && Array.isArray(optimizeReport.proposal.passes) && optimizeReport.verification && (!optimizeReport.proposal.candidateText || optimizeReport.verification.gate === "verified");
-			const liftValid = liftReport.proposal && Array.isArray(liftReport.proposal.steps) && liftReport.verification && (!liftReport.proposal.liftable || (liftReport.proposal.candidateText && liftReport.verification.gate === "verified"));
+			const optimizeValid = optimizeReport.proposal && Array.isArray(optimizeReport.proposal.passes) && optimizeReport.verification && (!optimizeReport.proposal.candidateText || optimizeReport.verification.gate === "verified") && (example.group !== "optimize" || optimizeReport.proposal.candidateText);
+			const liftValid = liftReport.proposal && Array.isArray(liftReport.proposal.steps) && liftReport.verification && (!liftReport.proposal.liftable || (liftReport.proposal.candidateText && liftReport.verification.gate === "verified")) && (example.group !== "lift" || (liftReport.proposal.liftable && liftReport.proposal.candidateText && liftReport.verification.gate === "verified" && !liftReport.proposal.adoptionBlock));
 			if (!optimizeValid || !liftValid) {
 				failedExamples++;
 				console.log(`FAIL  ${label}`);
