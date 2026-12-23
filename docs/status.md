@@ -176,6 +176,10 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P19 | Rule-level review and the edit loop: `mapping.Diff`, `Explain`, `Witnesses` and `AffectedFixtures`, `goltmap` review flags, optional table metadata, lint replace suggestions and `docs/editing.md` | `[x]` |
 | P20 | Rule relation graph: `mapping.Graph`/`GraphJSON` and `Mermaid()`/`DOT()`, with `goltmap -graph` in json, mermaid or dot form | `[x]` |
 
+Forward-looking product priorities are tracked in [roadmap.md](./roadmap.md).
+This matrix records delivered capability milestones; the roadmap records active
+and future work.
+
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
 

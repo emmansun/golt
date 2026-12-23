@@ -179,6 +179,7 @@ three copies, and CI checks that they match:
   rejection matrix, report schema, adoption gate and `goltverify -lift`
 - `docs/lint.md`: lint findings, suggestion kinds, applying suggestions on the original text, duplicate kinds, intentional markers and CLI
 - `docs/status.md`: implementation status and stock functions
+- `docs/roadmap.md`: current capability snapshot, active product milestones, release mapping and exit criteria
 - `docs/runner.md`: corpus runner
 - `docs/performance.md`: measured performance notes
 - `plugins/vscode-golt/README.md`: VS Code extension commands, report reading, adoption gates and development

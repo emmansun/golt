@@ -412,6 +412,7 @@ accept a spec that JOLT would reject.
   and rejection matrix, report schema, adoption gate and `goltverify -lift`
 - [docs/semantics.md](docs/semantics.md) — JOLT compatibility contract and deviations
 - [docs/status.md](docs/status.md) — capability matrix and milestone history
+- [docs/roadmap.md](docs/roadmap.md) — priorities for closing the remaining authoring, evidence and editor-workflow gaps
 - [docs/release-notes/](docs/release-notes/) — per-version release notes
 - [docs/performance.md](docs/performance.md) — measured performance notes
 - [docs/runner.md](docs/runner.md) — differential corpus runner
