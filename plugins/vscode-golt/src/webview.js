@@ -357,7 +357,62 @@ function renderReviewBanner(report) {
   </section>`;
 }
 
-function renderAdoption(report) {
+function renderPreviewChanges(changes) {
+  if (!Array.isArray(changes) || changes.length === 0) {
+    return `<p class="muted">The candidate JSON is unchanged from the source.</p>`;
+  }
+  const rows = changes
+    .map((change) => {
+      const before = change.before === null || change.before === undefined ? `<span class="muted">(none)</span>` : `<code>${escapeHtml(change.before)}</code>`;
+      const after = change.after === null || change.after === undefined ? `<span class="muted">(none)</span>` : `<code>${escapeHtml(change.after)}</code>`;
+      const tone = change.kind === "removed" || change.kind === "type-changed" ? "bad" : change.kind === "added" ? "ok" : "warn";
+      return `<tr><td><code>${escapeHtml(change.path)}</code></td><td>${badge(change.kind || "changed", tone)}</td><td>${before}</td><td>${after}</td></tr>`;
+    })
+    .join("");
+  return `<table class="diff-changes">
+    <thead><tr><th>Location</th><th>Change</th><th>Before</th><th>After</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+function renderLineDiff(lineDiff) {
+  if (!Array.isArray(lineDiff) || lineDiff.length === 0) {
+    return `<p class="muted">No line differences.</p>`;
+  }
+  const rows = lineDiff
+    .map((line) => {
+      const kind = line.kind === "add" ? "add" : line.kind === "remove" ? "remove" : "same";
+      const marker = kind === "add" ? "+" : kind === "remove" ? "-" : " ";
+      const number = kind === "add" ? line.afterLine : kind === "remove" ? line.beforeLine : line.afterLine;
+      return `<div class="diff-line diff-${kind}"><span class="diff-gutter">${escapeHtml(marker)} ${escapeHtml(number === null || number === undefined ? "" : number)}</span><code class="diff-text">${escapeHtml(line.text)}</code></div>`;
+    })
+    .join("\n");
+  return `<div class="line-diff">${rows}</div>`;
+}
+
+function renderCandidatePreview(report, preview) {
+  const mode = report.mode;
+  const changes = Array.isArray(preview.changes) ? preview.changes : [];
+  const lineDiff = Array.isArray(preview.lineDiff) ? preview.lineDiff : [];
+  const candidateText = typeof preview.candidateText === "string" ? preview.candidateText : "";
+  return `<section class="banner banner-ok" id="preview">
+    <div class="banner-head"><h2>Candidate preview</h2>${badge(`${changes.length} change(s)`, changes.length > 0 ? "warn" : "neutral")}</div>
+    <p>Preview only: nothing has been written. <code>goltverify -${escapeHtml(mode)} -out</code> produced this candidate in a temporary location, which was read and removed after the preview was built.</p>
+    <p>Confirm to choose a new file path and write the candidate; cancel to discard this preview without touching any file.</p>
+    <p class="caveat">${escapeHtml(CAVEAT)}</p>
+    <h3>Changed locations</h3>
+    ${renderPreviewChanges(changes)}
+    <h3>Diff</h3>
+    ${renderLineDiff(lineDiff)}
+    <details><summary>Exact candidate JSON from goltverify</summary><pre class="candidate-json">${escapeHtml(candidateText)}</pre></details>
+    <div class="preview-actions">
+      <button id="confirm-adopt-button" class="primary" type="button" data-adopt-allowed="true">Adopt candidate as new file...</button>
+      <button id="cancel-preview-button" type="button">Cancel preview</button>
+    </div>
+  </section>`;
+}
+
+function renderAdoption(report, preview = null) {
   const gate = gateForReport(report);
   if (!gate) {
     return "";
@@ -373,6 +428,9 @@ function renderAdoption(report) {
     ? "Write a new candidate file with goltverify -out. The source transformation is never modified."
     : `Adoption is blocked: ${gate.reasons.map((item) => item.code).join(", ")}`;
   if (gate.allowed) {
+    if (preview && typeof preview === "object" && preview.mode === mode) {
+      return renderCandidatePreview(report, preview);
+    }
     return `<section class="banner banner-ok" id="adoption">
       <div class="banner-head"><h2>Adoption allowed</h2>${badge(`verified on ${fixtureWord}`, "ok")}</div>
       <p>Each adopt action asks for a new file path, confirms it, and writes the candidate by running <code>goltverify -${escapeHtml(mode)} -out</code>. The source transformation is never modified.</p>
@@ -399,7 +457,7 @@ function renderTools(tools) {
   return `<ul class="plain-list tool-list">${items}</ul>`;
 }
 
-function renderReportHtml(report, assets = {}) {
+function renderReportHtml(report, assets = {}, preview = null) {
   const mode = report && typeof report.mode === "string" ? report.mode : "review";
   const modeTitle = mode === "optimize" ? "golt optimize" : mode === "lift" ? "golt lift" : "golt review";
   const source = (report && report.source) || {};
@@ -444,7 +502,7 @@ function renderReportHtml(report, assets = {}) {
   </header>
   <p class="notice">Read-only review report produced by the golt CLI. Nothing is written unless you explicitly confirm writing a candidate file.</p>
   ${renderReviewBanner(report)}
-  ${renderAdoption(report)}
+  ${renderAdoption(report, preview)}
   <section class="card" id="lint">
     <h2>Lint</h2>
     ${renderLint(report && report.lint)}

@@ -208,3 +208,76 @@ button:disabled {
 .report-footer {
   margin-top: 20px;
 }
+
+.diff-changes {
+  width: 100%;
+  margin: 8px 0 12px;
+  border-collapse: collapse;
+}
+
+.diff-changes th,
+.diff-changes td {
+  padding: 4px 8px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.diff-changes th {
+  color: var(--vscode-descriptionForeground);
+  font-weight: 600;
+}
+
+.line-diff {
+  margin: 8px 0 12px;
+  padding: 6px 0;
+  overflow: auto;
+  background: var(--vscode-textCodeBlock-background);
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 4px;
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size, inherit);
+}
+
+.diff-line {
+  display: flex;
+  gap: 10px;
+  padding: 0 10px;
+  white-space: pre;
+}
+
+.diff-gutter {
+  flex: 0 0 auto;
+  min-width: 3.5em;
+  color: var(--vscode-descriptionForeground);
+  user-select: none;
+  text-align: right;
+}
+
+.diff-text {
+  flex: 1 1 auto;
+  white-space: pre;
+}
+
+.diff-add {
+  background: var(--vscode-diffEditor-insertedLineBackground, rgba(155, 185, 85, 0.2));
+}
+
+.diff-remove {
+  background: var(--vscode-diffEditor-removedLineBackground, rgba(255, 0, 0, 0.2));
+}
+
+.diff-same {
+  color: var(--vscode-descriptionForeground);
+}
+
+.preview-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.candidate-json {
+  max-height: 360px;
+}

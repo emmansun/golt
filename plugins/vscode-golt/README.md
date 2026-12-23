@@ -126,13 +126,47 @@ gates:
   compared, the fixture gate is `verified`, and the proposal has no
   `adoptionBlock`.
 
-With no fixtures the gate is `unverified` and adoption stays blocked. Clicking
-Adopt asks for a new file path and a modal confirmation, then runs
-`goltverify -optimize|-lift -out <new path>`. The extension never overwrites
+With no fixtures the gate is `unverified` and adoption stays blocked.
+
+Clicking Adopt does not write a candidate into the workspace. It runs
+`goltverify -optimize|-lift -out <temporary path>` with the same gates into a
+disposable directory, reads the exact candidate bytes back, removes the
+temporary output, and replaces the Adopt button with a candidate preview:
+
+- **Changed locations**: the JSON path of every added, removed, changed,
+  reordered or type-changed value, with the before and after values.
+- **Diff**: a line diff between the pretty-printed source and candidate.
+- **Exact candidate JSON**: the candidate text exactly as `goltverify -out`
+  wrote it.
+- **Adopt candidate as new file...** asks for a new file path and a modal
+  confirmation, then runs `goltverify -out` again before writing.
+- **Cancel preview** discards the preview and restores the report; no file or
+  fixture changes.
+
+The preview and diff are built from raw JSON tokens, not by parsing and
+re-serializing through JavaScript, so object member order and number literals
+such as `9007199254740993` and `1.0` stay exactly as the CLI wrote them.
+
+Confirming a preview re-runs the gated `goltverify -optimize|-lift -out` check
+against the current source spec and fixtures, so an old report is not trusted
+on its own. Before writing the chosen target it compares the fresh candidate
+bytes with the previewed candidate; if the candidate changed after the
+preview, nothing is written, the stale preview is discarded, and the report
+asks for a new preview. After `goltverify -out` writes the target, the
+extension reads it back and compares the bytes with the preview again; if an
+external change raced the write, it reports a `candidate-changed` error,
+leaves the mismatched file at the target for inspection instead of succeeding
+silently, discards the stale preview, and asks for a new preview. If fresh
+verification fails, no fixtures are
+available, or the report data is incomplete, the candidate is not written and
+the source file and fixtures stay unchanged. The extension never overwrites
 the source transformation, never re-encodes the candidate in JavaScript, and
-never writes files itself; `goltverify -out` performs the gate check and the
-write. A target path that resolves to, or is a hard link to, the source file is
-refused before the CLI runs.
+never writes files itself; only `goltverify -out` performs the gate check and
+the write. A target path that resolves to, or is a hard link to, the source
+file or any fixtures file, or that lands inside a fixtures directory, is
+refused before the CLI runs. Previewing or adopting a wrapped spec stages a
+temporary copy of `conversionRules` for the CLI and removes it afterwards;
+the wrapper file is never modified.
 
 ## Agent skills
 
@@ -156,20 +190,28 @@ node --test
 ```
 
 The integration tests build the local CLI commands with Go and exercise the
-real reports, gates and candidate writes; they skip when `go` is not on `PATH`.
-The unit tests cover missing tools, unknown or old CLI versions, CLI failures,
-unverified gates, lift adoption blocks, source overwrite refusal, unsaved
-editor changes, companion discovery, temporary fixture staging and report
-escaping.
+real reports, gates, previews, changed-candidate refusal and candidate writes;
+they skip when `go` is not on `PATH`. The unit tests cover missing tools,
+unknown or old CLI versions, CLI failures, unverified gates, lift adoption
+blocks, source and fixtures overwrite refusal, changed-candidate refusal,
+unsaved editor changes, companion discovery, temporary fixture staging, exact
+JSON previews and report escaping.
 
 To run the extension from a checkout, open the `plugins/vscode-golt` folder in
 VS Code and start the Extension Development Host (`F5`). To package a `.vsix`
 for local installation, use `npx @vscode/vsce package` from this directory
 (require network access for `vsce`) and install the archive with
-`code --install-extension vscode-golt-0.1.0.vsix`. The `VS Code Extension`
-GitHub Actions workflow packages the same VSIX on pull requests and manual runs;
-`release.yml` calls it so tagged GitHub Releases publish the VSIX alongside the
-CLI archives and `SHA256SUMS`. Do not commit a packaged `.vsix` or `node_modules`.
+`code --install-extension vscode-golt-0.1.0.vsix`. Do not commit a packaged
+`.vsix` or `node_modules`.
+
+The `.github/workflows/vsix.yml` workflow runs the full extension test suite
+(including the Go-built CLI integration tests) and packages the VSIX when
+`plugins/vscode-golt/**` changes are pushed to `main`, on pull requests, on
+manual runs, and when `release.yml` calls it. It fails on test or packaging
+errors, verifies the VSIX contains the runtime files (including `src/diff.js`)
+and no tests or dependencies, installs the VSIX into a downloaded VS Code CLI
+as a smoke test, and uploads the archive as a workflow artifact. `release.yml`
+publishes that same VSIX alongside the CLI archives and `SHA256SUMS`.
 
 ## Scope
 

@@ -3,12 +3,13 @@
 const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const Module = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 const { after, before, test } = require("node:test");
 
-const { CliError, checkCommand } = require("../src/cli");
-const { AdoptionError, adoptCandidate } = require("../src/adoption");
+const { CliError, checkCommand, runCommand } = require("../src/cli");
+const { AdoptionError, adoptCandidate, previewCandidate } = require("../src/adoption");
 const { discoverCompanions } = require("../src/discovery");
 const { runWorkflow } = require("../src/workflow");
 
@@ -24,6 +25,10 @@ const REMOVE_SPEC =
   '[{"operation":"shift","spec":{"a":"b"}},{"operation":"remove","spec":{"a":""}}]\n';
 const LEGACY_DISPATCH_SPEC =
   '[{"operation":"shift","spec":{"status":{"Issued":{"#NEW":"action"}}}}]\n';
+// A default step carries values verbatim; the candidate written by goltverify
+// must keep the large integer literal, the 1.0 literal and member order.
+const PRECISION_SPEC =
+  '[{"operation":"default","spec":{"big":9007199254740993,"ratio":1.0,"small":1}},{"operation":"shift","spec":{"a":"b"}},{"operation":"modify-overwrite-beta","spec":{}}]\n';
 const TABLE_AB = '{"rules":[{"from":"a","to":"b"}]}\n';
 const TABLE_AC = '{"rules":[{"from":"a","to":"c"}]}\n';
 const FIXTURE_ONE = JSON.stringify([{ name: "one", input: { a: 1 } }]);
@@ -32,6 +37,7 @@ const FIXTURE_STATUS = JSON.stringify([{ name: "issued", input: { status: "Issue
 let rootDir;
 let binDir;
 let devDir;
+let oldDir;
 
 function integration(name, fn) {
   if (!goReady) {
@@ -48,8 +54,10 @@ before(() => {
   rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "golt-plugin-integration-"));
   binDir = path.join(rootDir, "bin");
   devDir = path.join(rootDir, "dev");
+  oldDir = path.join(rootDir, "old");
   fs.mkdirSync(binDir);
   fs.mkdirSync(devDir);
+  fs.mkdirSync(oldDir);
 
   const ldflags = "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.7.0";
   execFileSync(
@@ -60,6 +68,23 @@ before(() => {
       ldflags,
       "-o",
       binDir + path.sep,
+      "./cmd/goltlint",
+      "./cmd/golttrace",
+      "./cmd/goltverify",
+    ],
+    { cwd: repoRoot, stdio: "pipe" }
+  );
+
+  // An otherwise valid CLI stamped with an older version must be refused by
+  // the extension commands before any candidate can be written.
+  execFileSync(
+    "go",
+    [
+      "build",
+      "-ldflags",
+      "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.6.0",
+      "-o",
+      oldDir + path.sep,
       "./cmd/goltlint",
       "./cmd/golttrace",
       "./cmd/goltverify",
@@ -519,4 +544,571 @@ integration("discovered input documents verify optimize candidates and adoption 
   assert.equal(fs.readFileSync(sourcePath, "utf8"), wrapperText, "the source wrapper is never modified");
   assert.equal(fs.readFileSync(path.join(dir, "input.json"), "utf8"), inputText, "the input document is never modified");
   assert.equal(Array.isArray(JSON.parse(fs.readFileSync(targetPath, "utf8"))), true);
+});
+
+integration("preview and adopt preserve exact JSON number literals and object member order", async () => {
+  const dir = workspace({
+    "spec.json": PRECISION_SPEC,
+    "fixtures.json": FIXTURE_ONE,
+  });
+  const sourcePath = path.join(dir, "spec.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const beforeListing = fs.readdirSync(dir).sort();
+
+  const report = await runWorkflow({
+    mode: "optimize",
+    sourcePath,
+    fixturesPath,
+    cliDirectory: binDir,
+  });
+  assert.equal(report.comparison.ok, true);
+  assert.equal(report.comparison.report.verification.gate, "verified");
+  assert.equal(report.adoption.allowed, true);
+
+  const preview = await previewCandidate({
+    mode: "optimize",
+    sourcePath,
+    fixturesPath,
+    report: report.comparison.report,
+    cliDirectory: binDir,
+  });
+  assert.equal(preview.candidateText.includes('"big":9007199254740993'), true);
+  assert.equal(preview.candidateText.includes('"ratio":1.0'), true);
+  assert.equal(preview.candidateText.includes('"small":1'), true);
+  const bigIndex = preview.candidateText.indexOf('"big"');
+  const ratioIndex = preview.candidateText.indexOf('"ratio"');
+  const smallIndex = preview.candidateText.indexOf('"small"');
+  assert.ok(bigIndex >= 0 && bigIndex < ratioIndex && ratioIndex < smallIndex, "member order must be preserved");
+  assert.equal(preview.candidateText.includes("9007199254740992"), false, "the large integer must not be rounded");
+  assert.equal(preview.beforePretty.includes('"big": 9007199254740993'), true);
+  assert.equal(preview.afterPretty.includes('"big": 9007199254740993'), true);
+  assert.equal(preview.afterPretty.includes('"ratio": 1.0'), true);
+  assert.equal(preview.changes.some((change) => change.kind === "removed" && change.path === "$[2]"), true);
+  assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing, "preview must not write into the workspace");
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), PRECISION_SPEC);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
+
+  const targetPath = path.join(dir, "candidate.json");
+  await adoptCandidate({
+    mode: "optimize",
+    sourcePath,
+    fixturesPath,
+    targetPath,
+    report: report.comparison.report,
+    cliDirectory: binDir,
+  });
+  assert.equal(
+    fs.readFileSync(targetPath, "utf8"),
+    preview.candidateText,
+    "adoption writes exactly the bytes the preview showed"
+  );
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), PRECISION_SPEC);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
+});
+
+integration("adoptCandidate re-verifies the current spec and fixtures before writing", async () => {
+  // Changing the spec after the report makes goltverify answer no-candidate.
+  const changed = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
+  const changedSource = path.join(changed, "spec.json");
+  const changedFixtures = path.join(changed, "fixtures.json");
+  const changedReport = await runWorkflow({
+    mode: "optimize",
+    sourcePath: changedSource,
+    fixturesPath: changedFixtures,
+    cliDirectory: binDir,
+  });
+  assert.equal(changedReport.adoption.allowed, true);
+  await previewCandidate({
+    mode: "optimize",
+    sourcePath: changedSource,
+    fixturesPath: changedFixtures,
+    report: changedReport.comparison.report,
+    cliDirectory: binDir,
+  });
+  fs.writeFileSync(changedSource, SHIFT_SPEC);
+  const changedTarget = path.join(changed, "candidate.json");
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: changedSource,
+        fixturesPath: changedFixtures,
+        targetPath: changedTarget,
+        report: changedReport.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError && err.code === "no-candidate"
+  );
+  assert.equal(fs.existsSync(changedTarget), false, "a candidate refused by fresh verification is not written");
+  assert.equal(fs.readFileSync(changedSource, "utf8"), SHIFT_SPEC);
+  assert.equal(fs.readFileSync(changedFixtures, "utf8"), FIXTURE_ONE);
+
+  // Removing the fixtures after the report must fail before goltverify runs.
+  const missing = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
+  const missingSource = path.join(missing, "spec.json");
+  const missingFixtures = path.join(missing, "fixtures.json");
+  const missingReport = await runWorkflow({
+    mode: "optimize",
+    sourcePath: missingSource,
+    fixturesPath: missingFixtures,
+    cliDirectory: binDir,
+  });
+  fs.rmSync(missingFixtures);
+  const missingTarget = path.join(missing, "candidate.json");
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: missingSource,
+        fixturesPath: missingFixtures,
+        targetPath: missingTarget,
+        report: missingReport.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "fixtures-not-found"
+  );
+  assert.equal(fs.existsSync(missingTarget), false);
+  assert.equal(fs.readFileSync(missingSource, "utf8"), OPTIMIZE_SPEC);
+
+  // Breaking the fixtures makes the fresh goltverify gate fail.
+  const broken = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
+  const brokenSource = path.join(broken, "spec.json");
+  const brokenFixtures = path.join(broken, "fixtures.json");
+  const brokenReport = await runWorkflow({
+    mode: "optimize",
+    sourcePath: brokenSource,
+    fixturesPath: brokenFixtures,
+    cliDirectory: binDir,
+  });
+  fs.writeFileSync(brokenFixtures, "{ not json\n");
+  const brokenTarget = path.join(broken, "candidate.json");
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: brokenSource,
+        fixturesPath: brokenFixtures,
+        targetPath: brokenTarget,
+        report: brokenReport.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof CliError
+  );
+  assert.equal(fs.existsSync(brokenTarget), false);
+  assert.equal(fs.readFileSync(brokenSource, "utf8"), OPTIMIZE_SPEC);
+  assert.equal(fs.readFileSync(brokenFixtures, "utf8"), "{ not json\n");
+
+  // An incomplete report is rejected without invoking goltverify.
+  const incomplete = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
+  const incompleteSource = path.join(incomplete, "spec.json");
+  const incompleteFixtures = path.join(incomplete, "fixtures.json");
+  const incompleteReport = await runWorkflow({
+    mode: "optimize",
+    sourcePath: incompleteSource,
+    fixturesPath: incompleteFixtures,
+    cliDirectory: binDir,
+  });
+  const truncated = {
+    ...incompleteReport.comparison.report,
+    verification: { ...incompleteReport.comparison.report.verification, results: [] },
+  };
+  const incompleteTarget = path.join(incomplete, "candidate.json");
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: incompleteSource,
+        fixturesPath: incompleteFixtures,
+        targetPath: incompleteTarget,
+        report: truncated,
+        cliDirectory: binDir,
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.some((item) => item.code === "incomplete-verification")
+  );
+  assert.equal(fs.existsSync(incompleteTarget), false);
+  assert.equal(fs.readFileSync(incompleteSource, "utf8"), OPTIMIZE_SPEC);
+  assert.equal(fs.readFileSync(incompleteFixtures, "utf8"), FIXTURE_ONE);
+});
+
+integration("adoptCandidate refuses a changed candidate and any fixtures overwrite", async () => {
+  const dir = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
+  const sourcePath = path.join(dir, "spec.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const report = await runWorkflow({ mode: "optimize", sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.equal(report.adoption.allowed, true);
+
+  const preview = await previewCandidate({
+    mode: "optimize",
+    sourcePath,
+    fixturesPath,
+    report: report.comparison.report,
+    cliDirectory: binDir,
+  });
+  const changedSpec = '[{"operation":"shift","spec":{"a":"c"}},{"operation":"modify-overwrite-beta","spec":{}}]\n';
+  fs.writeFileSync(sourcePath, changedSpec);
+  const targetPath = path.join(dir, "candidate.json");
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath,
+        fixturesPath,
+        targetPath,
+        expectedCandidateText: preview.candidateText,
+        report: report.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "candidate-changed"
+  );
+  assert.equal(fs.existsSync(targetPath), false, "a candidate different from the preview is not written");
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), changedSpec);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
+
+  const freshDir = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
+  const freshSource = path.join(freshDir, "spec.json");
+  const freshFixtures = path.join(freshDir, "fixtures.json");
+  const freshReport = await runWorkflow({
+    mode: "optimize",
+    sourcePath: freshSource,
+    fixturesPath: freshFixtures,
+    cliDirectory: binDir,
+  });
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: freshSource,
+        fixturesPath: freshFixtures,
+        targetPath: freshFixtures,
+        report: freshReport.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "overwrite-fixtures"
+  );
+  assert.equal(fs.readFileSync(freshFixtures, "utf8"), FIXTURE_ONE, "fixtures are never overwritten by a candidate");
+  assert.equal(fs.readFileSync(freshSource, "utf8"), OPTIMIZE_SPEC);
+});
+
+integration("adoptCandidate rejects written bytes that differ from the preview", async () => {
+  const dir = workspace({ "spec.json": OPTIMIZE_SPEC, "fixtures.json": FIXTURE_ONE });
+  const sourcePath = path.join(dir, "spec.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const targetPath = path.join(dir, "candidate.json");
+  const report = await runWorkflow({ mode: "optimize", sourcePath, fixturesPath, cliDirectory: binDir });
+  const preview = await previewCandidate({
+    mode: "optimize",
+    sourcePath,
+    fixturesPath,
+    report: report.comparison.report,
+    cliDirectory: binDir,
+  });
+  const changedSpec = '[{"operation":"shift","spec":{"a":"c"}},{"operation":"modify-overwrite-beta","spec":{}}]\n';
+  let candidateRuns = 0;
+  const racingRun = async (command, args, options) => {
+    if (args.includes("-optimize")) {
+      candidateRuns += 1;
+      if (candidateRuns === 2) {
+        // Simulate an external process changing the spec after the pre-write
+        // verification but before the target is written.
+        fs.writeFileSync(sourcePath, changedSpec);
+      }
+    }
+    return runCommand(command, args, options);
+  };
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath,
+        fixturesPath,
+        targetPath,
+        expectedCandidateText: preview.candidateText,
+        report: report.comparison.report,
+        cliDirectory: binDir,
+        runCommand: racingRun,
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "candidate-changed" &&
+      /does not match the preview/i.test(err.message) &&
+      /left at/i.test(err.message) &&
+      /preview the candidate again/i.test(err.message)
+  );
+  assert.equal(candidateRuns, 2);
+  assert.equal(fs.existsSync(targetPath), true, "the mismatched written file is reported rather than silently accepted");
+  assert.match(fs.readFileSync(targetPath, "utf8"), /"c"/);
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), changedSpec);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_ONE);
+});
+
+integration("lift preview refuses an adoptionBlock despite a verified fixture gate", async () => {
+  const dir = workspace({ "spec.json": LEGACY_DISPATCH_SPEC, "fixtures.json": FIXTURE_STATUS });
+  const sourcePath = path.join(dir, "spec.json");
+  const fixturesPath = path.join(dir, "fixtures.json");
+  const beforeListing = fs.readdirSync(dir).sort();
+  const report = await runWorkflow({ mode: "lift", sourcePath, fixturesPath, cliDirectory: binDir });
+  assert.equal(report.comparison.report.verification.gate, "verified");
+  assert.equal(report.adoption.allowed, false);
+
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        mode: "lift",
+        sourcePath,
+        fixturesPath,
+        report: report.comparison.report,
+        cliDirectory: binDir,
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.some((item) => item.code === "adoption-block")
+  );
+  assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing);
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), LEGACY_DISPATCH_SPEC);
+  assert.equal(fs.readFileSync(fixturesPath, "utf8"), FIXTURE_STATUS);
+});
+
+function fileUri(fsPath) {
+  return { scheme: "file", fsPath, toString: () => `file:///${fsPath.replace(/\\/g, "/")}` };
+}
+
+function cliVscode({ cliDirectory, saveTarget } = {}) {
+  const calls = { errors: [], info: [], saveDialogs: [], warnings: [], opened: [] };
+  const handlers = new Map();
+  const webview = {
+    cspSource: "vscode-webview://test",
+    html: "",
+    onDidReceiveMessage(handler) {
+      this.messageHandler = handler;
+      return { dispose() {} };
+    },
+    asWebviewUri(uri) {
+      return uri;
+    },
+    postMessage() {},
+  };
+  const panel = {
+    title: "",
+    webview,
+    viewColumn: 1,
+    onDidDispose() {
+      return { dispose() {} };
+    },
+    reveal() {},
+  };
+  const vscode = {
+    workspace: {
+      textDocuments: [],
+      getConfiguration() {
+        return { get(key, fallback) { return key === "cliDirectory" ? (cliDirectory || "") : fallback; } };
+      },
+      async openTextDocument(uri) {
+        return { uri };
+      },
+    },
+    window: {
+      async showOpenDialog() {
+        return undefined;
+      },
+      async showQuickPick() {
+        return undefined;
+      },
+      async showSaveDialog(options) {
+        calls.saveDialogs.push(options);
+        return saveTarget ? fileUri(saveTarget) : undefined;
+      },
+      async showWarningMessage(...args) {
+        calls.warnings.push(args);
+        return "Write Candidate";
+      },
+      async showErrorMessage(...args) {
+        calls.errors.push(args);
+        return undefined;
+      },
+      async showInformationMessage(...args) {
+        calls.info.push(args);
+      },
+      async withProgress(_options, task) {
+        return task();
+      },
+      createWebviewPanel() {
+        return panel;
+      },
+      async showTextDocument(document) {
+        calls.opened.push(document.uri.fsPath);
+      },
+    },
+    commands: {
+      registerCommand(name, handler) {
+        handlers.set(name, handler);
+        return { dispose() {} };
+      },
+      async executeCommand() {},
+    },
+    Uri: {
+      file: fileUri,
+      joinPath(base, ...segments) {
+        return fileUri(path.join(base.fsPath, ...segments));
+      },
+    },
+    ViewColumn: { One: 1, Two: 2, Beside: -2 },
+    ProgressLocation: { Notification: 15 },
+  };
+  return { vscode, calls, handlers, panel };
+}
+
+function activateCliExtension(options = {}) {
+  const fake = cliVscode(options);
+  const extensionPath = require.resolve("../src/extension");
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "vscode") {
+      return fake.vscode;
+    }
+    return originalLoad.apply(this, arguments);
+  };
+  delete require.cache[extensionPath];
+  let extension;
+  try {
+    extension = require("../src/extension");
+  } finally {
+    Module._load = originalLoad;
+  }
+  extension.activate({
+    subscriptions: [],
+    extensionUri: fake.vscode.Uri.file(path.join(pluginRoot, "extension")),
+  });
+  return fake;
+}
+
+integration("extension commands run Review, Optimize and Lift against the real CLI and preview before adopting", async () => {
+  const dir = workspace({
+    "table.json": TABLE_AB,
+    "input.json": JSON.stringify({ a: 1 }),
+    "rules.json": OPTIMIZE_SPEC,
+    "lift.json": SHIFT_SPEC,
+    "fixtures.json": FIXTURE_ONE,
+  });
+  const target = path.join(dir, "optimized.json");
+  const cli = activateCliExtension({ cliDirectory: binDir, saveTarget: target });
+
+  await cli.handlers.get("golt.reviewTransformation")(fileUri(path.join(dir, "table.json")));
+  assert.equal(cli.calls.errors.length, 0);
+  assert.equal(cli.panel.title, "golt: review - table.json");
+  assert.match(cli.panel.webview.html, /<h1>golt review<\/h1>/);
+  assert.match(cli.panel.webview.html, /id="lint"/);
+  assert.match(cli.panel.webview.html, /id="trace"/);
+
+  await cli.handlers.get("golt.optimizeSpec")(fileUri(path.join(dir, "rules.json")));
+  assert.equal(cli.calls.errors.length, 0);
+  assert.equal(cli.panel.title, "golt: optimize - rules.json");
+  assert.match(cli.panel.webview.html, /<h1>golt optimize<\/h1>/);
+  assert.match(cli.panel.webview.html, /Optimization proposal/);
+  assert.match(cli.panel.webview.html, /Adoption allowed/);
+  assert.match(cli.panel.webview.html, /id="adopt-button"/);
+
+  const listingBeforePreview = fs.readdirSync(dir).sort();
+  await cli.panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(cli.calls.errors.length, 0);
+  assert.match(cli.panel.webview.html, /<h2>Candidate preview<\/h2>/);
+  assert.match(cli.panel.webview.html, /confirm-adopt-button/);
+  assert.equal(fs.existsSync(target), false, "preview writes no candidate file");
+  assert.equal(cli.calls.saveDialogs.length, 0);
+  assert.deepEqual(fs.readdirSync(dir).sort(), listingBeforePreview);
+
+  await cli.panel.webview.messageHandler({ type: "cancel-preview" });
+  assert.match(cli.panel.webview.html, /id="adopt-button"/);
+  assert.equal(fs.existsSync(target), false);
+
+  await cli.panel.webview.messageHandler({ type: "adopt" });
+  await cli.panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(cli.calls.errors.length, 0);
+  assert.equal(cli.calls.saveDialogs.length, 1);
+  assert.equal(cli.calls.saveDialogs[0].title, "Save the verified optimize candidate as a new file");
+  assert.match(cli.calls.info[cli.calls.info.length - 1][0], /candidate written to/);
+  assert.equal(fs.existsSync(target), true);
+  const optimizedText = fs.readFileSync(target, "utf8");
+  assert.equal(optimizedText.includes("modify-overwrite-beta"), false);
+  assert.equal(optimizedText.includes('"operation":"shift"'), true);
+  assert.equal(fs.readFileSync(path.join(dir, "rules.json"), "utf8"), OPTIMIZE_SPEC);
+
+  await cli.handlers.get("golt.liftSpec")(fileUri(path.join(dir, "lift.json")));
+  assert.equal(cli.calls.errors.length, 0);
+  assert.equal(cli.panel.title, "golt: lift - lift.json");
+  assert.match(cli.panel.webview.html, /<h1>golt lift<\/h1>/);
+  assert.match(cli.panel.webview.html, /Lift proposal/);
+  assert.match(cli.panel.webview.html, /liftable/);
+  assert.match(cli.panel.webview.html, /Adoption allowed/);
+
+  await cli.panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(cli.calls.errors.length, 0);
+  assert.match(cli.panel.webview.html, /<h2>Candidate preview<\/h2>/);
+  assert.match(cli.panel.webview.html, /rules/);
+  assert.equal(fs.existsSync(path.join(dir, "lift.lifted.json")), false);
+  await cli.panel.webview.messageHandler({ type: "cancel-preview" });
+  assert.match(cli.panel.webview.html, /id="adopt-button"/);
+});
+
+integration("extension confirm refuses a candidate that changed after preview", async () => {
+  const dir = workspace({
+    "rules.json": OPTIMIZE_SPEC,
+    "fixtures.json": FIXTURE_ONE,
+  });
+  const sourcePath = path.join(dir, "rules.json");
+  const target = path.join(dir, "optimized.json");
+  const cli = activateCliExtension({ cliDirectory: binDir, saveTarget: target });
+
+  await cli.handlers.get("golt.optimizeSpec")(fileUri(sourcePath));
+  assert.equal(cli.calls.errors.length, 0);
+  await cli.panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(cli.calls.errors.length, 0);
+  assert.match(cli.panel.webview.html, /<h2>Candidate preview<\/h2>/);
+
+  const changedSpec = '[{"operation":"shift","spec":{"a":"c"}},{"operation":"modify-overwrite-beta","spec":{}}]\n';
+  fs.writeFileSync(sourcePath, changedSpec);
+  await cli.panel.webview.messageHandler({ type: "confirm-adopt" });
+
+  assert.equal(cli.calls.errors.length, 1);
+  assert.match(cli.calls.errors[0][0], /changed since the preview/);
+  assert.match(cli.calls.errors[0][0], /preview the candidate again/);
+  assert.equal(fs.existsSync(target), false, "a candidate that differs from the preview is never written");
+  assert.equal(fs.readFileSync(sourcePath, "utf8"), changedSpec);
+  assert.equal(fs.readFileSync(path.join(dir, "fixtures.json"), "utf8"), FIXTURE_ONE);
+  assert.match(cli.panel.webview.html, /id="adopt-button"/);
+  assert.equal(cli.panel.webview.html.includes("Candidate preview"), false, "the stale preview is discarded");
+});
+
+integration("extension commands refuse a missing or outdated CLI without creating candidates", async () => {
+  const dir = workspace({
+    "table.json": TABLE_AB,
+    "input.json": JSON.stringify({ a: 1 }),
+    "spec.json": OPTIMIZE_SPEC,
+    "lift.json": SHIFT_SPEC,
+    "fixtures.json": FIXTURE_ONE,
+  });
+  const beforeListing = fs.readdirSync(dir).sort();
+  const emptyDir = path.join(rootDir, "empty-cli");
+  fs.mkdirSync(emptyDir, { recursive: true });
+
+  for (const [label, cliDirectory, pattern] of [
+    ["missing", emptyDir, /golt: Could not find goltlint.*golt v0\.7\.0/],
+    ["old", oldDir, /golt: goltlint 0\.6\.0 is older than the required golt v0\.7\.0/],
+  ]) {
+    const cli = activateCliExtension({ cliDirectory, saveTarget: path.join(dir, "should-not-exist.json") });
+    await cli.handlers.get("golt.reviewTransformation")(fileUri(path.join(dir, "table.json")));
+    await cli.handlers.get("golt.optimizeSpec")(fileUri(path.join(dir, "spec.json")));
+    await cli.handlers.get("golt.liftSpec")(fileUri(path.join(dir, "lift.json")));
+
+    assert.equal(cli.calls.errors.length, 3, `${label} CLI must fail all three commands`);
+    for (const args of cli.calls.errors) {
+      assert.match(args[0], pattern, `${label} CLI error must be explicit`);
+    }
+    assert.equal(cli.calls.saveDialogs.length, 0, `${label} CLI must not ask for a candidate path`);
+    assert.equal(cli.calls.warnings.length, 0, `${label} CLI must not ask to write a candidate`);
+    assert.deepEqual(fs.readdirSync(dir).sort(), beforeListing, `${label} CLI must not create candidate files`);
+  }
 });

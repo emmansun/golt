@@ -35,6 +35,13 @@ const COMPARISON_REPORT = {
   results: [],
 };
 
+function verificationResults(gate, fixtures) {
+  return Array.from({ length: fixtures }, (_, index) => ({
+    name: `fixture-${index + 1}`,
+    status: gate === "verified" ? "equal" : "different",
+  }));
+}
+
 function optimizeReport({ gate = "verified", fixtures = 2, candidate = [{ operation: "shift", spec: { a: "b" } }] } = {}) {
   const report = {
     schemaVersion: 1,
@@ -44,7 +51,7 @@ function optimizeReport({ gate = "verified", fixtures = 2, candidate = [{ operat
       after: { steps: 1, compactBytes: 40 },
       passes: [],
     },
-    verification: { schemaVersion: 1, gate, fixtures, results: [] },
+    verification: { schemaVersion: 1, gate, fixtures, results: verificationResults(gate, fixtures) },
   };
   if (candidate !== null) {
     report.proposal.candidate = candidate;
@@ -61,7 +68,7 @@ function liftReport({ gate = "verified", fixtures = 2, liftable = true, candidat
       steps: [],
       metadata: { recoverable: [], unrecoverable: [] },
     },
-    verification: { schemaVersion: 1, gate, fixtures, results: [] },
+    verification: { schemaVersion: 1, gate, fixtures, results: verificationResults(gate, fixtures) },
   };
   if (candidate !== null) {
     report.proposal.candidate = candidate;

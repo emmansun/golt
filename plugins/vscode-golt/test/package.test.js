@@ -72,6 +72,7 @@ test("every shipped file exists and passes a JavaScript syntax check", () => {
   const files = [
     "src/cli.js",
     "src/adoption.js",
+    "src/diff.js",
     "src/discovery.js",
     "src/workflow.js",
     "src/wrapper.js",
@@ -99,11 +100,13 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   const workflow = source("src/workflow.js");
   const webview = source("src/webview.js");
   const reportScript = source("media/report.js");
+  const diff = source("src/diff.js");
 
   // No module writes candidate files itself; goltverify -out is the only writer.
   // Only wrapper.js writes temporary read-only spec and fixture views.
   assert.equal(/writeFile/.test(extension), false);
   assert.equal(/writeFile/.test(adoption), false);
+  assert.equal(/writeFile/.test(diff), false);
   assert.equal(/writeFile/.test(workflow), false);
   assert.equal(/writeFile/.test(source("src/discovery.js")), false);
   const wrapper = source("src/wrapper.js");
@@ -115,6 +118,10 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   assert.match(adoption, /"-out", targetPath/);
   assert.equal(/JSON\.stringify/.test(extension), false);
   assert.equal(/JSON\.stringify/.test(adoption), false);
+  // The preview diff is built from raw JSON tokens, never from a JS round-trip,
+  // so number literals and object member order stay exactly as the CLI wrote them.
+  assert.equal(/JSON\.stringify/.test(diff), false);
+  assert.equal(/JSON\.parse/.test(diff), false);
 
   // Adoption requires a chosen new target, a modal confirmation and the gate.
   assert.match(extension, /showSaveDialog/);
@@ -122,7 +129,16 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   assert.match(extension, /modal:\s*true/);
   assert.match(extension, /evaluateOptimizeGate/);
   assert.match(extension, /evaluateLiftGate/);
+  assert.match(extension, /previewCandidate\(/);
   assert.match(extension, /adoptCandidate\(/);
+  assert.match(extension, /expectedCandidateText/);
+  assert.match(extension, /"confirm-adopt"/);
+  assert.match(extension, /"cancel-preview"/);
+  assert.match(adoption, /candidate-changed/);
+  assert.match(adoption, /overwrite-fixtures/);
+  assert.match(webview, /Candidate preview/);
+  assert.match(webview, /Exact candidate JSON from goltverify/);
+  assert.match(webview, /cancel-preview-button/);
 
   // Review runs are read-only and every report-shaped command asks for JSON errors.
   assert.equal(/["']-out["']/.test(workflow), false);
@@ -132,8 +148,11 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   // The Webview is local-only and the script only posts messages.
   assert.equal(/https?:\/\//.test(webview), false);
   assert.equal(/https?:\/\//.test(reportScript), false);
+  assert.equal(/https?:\/\//.test(diff), false);
   assert.match(reportScript, /acquireVsCodeApi/);
   assert.match(reportScript, /postMessage\(\{ type: "adopt" \}\)/);
+  assert.match(reportScript, /postMessage\(\{ type: "confirm-adopt" \}\)/);
+  assert.match(reportScript, /postMessage\(\{ type: "cancel-preview" \}\)/);
   assert.match(reportScript, /postMessage\(\{ type: "open-source" \}\)/);
   assert.equal(/innerHTML|eval\(|new Function/.test(reportScript), false);
 });
@@ -142,6 +161,7 @@ test("plugin sources contain no host-specific absolute paths", () => {
   const files = [
     "src/cli.js",
     "src/adoption.js",
+    "src/diff.js",
     "src/discovery.js",
     "src/workflow.js",
     "src/wrapper.js",

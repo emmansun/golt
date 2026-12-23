@@ -1,11 +1,17 @@
 name: VS Code Extension
 
 # release.yml calls this workflow so tagged releases publish the VSIX with the
-# CLI archives and SHA256SUMS. Pull requests touching the extension and manual
-# runs package the same artifact without creating a release.
+# CLI archives and SHA256SUMS. Pull requests, pushes to main and manual runs
+# test the extension and package the same artifact without creating a release.
 on:
   workflow_call:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "plugins/vscode-golt/**"
+      - ".github/workflows/vsix.yml"
   pull_request:
     paths:
       - "plugins/vscode-golt/**"
@@ -23,21 +29,91 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          # golt has no third-party dependencies, so there is no go.sum to cache.
+          cache: false
+
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
+      # The integration tests build the local CLI commands with Go, so the full
+      # extension suite runs here before packaging rather than packaging alone.
+      - name: Run extension tests
+        working-directory: plugins/vscode-golt
+        run: node --test
+
       - name: Package the extension
         shell: bash
+        working-directory: plugins/vscode-golt
         run: |
           set -euo pipefail
-          cd plugins/vscode-golt
-          node --test test/package.test.js
           version="$(node -p "require('./package.json').version")"
           mkdir -p ../../dist
           npx --yes @vscode/vsce@4.1.1 package --out "../../dist/vscode-golt-${version}.vsix"
           ls -l ../../dist
+
+      - name: Verify the VSIX archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./plugins/vscode-golt/package.json').version")"
+          vsix="dist/vscode-golt-${version}.vsix"
+          unzip -t "$vsix" > /dev/null
+          listing="$(unzip -Z1 "$vsix")"
+          for required in \
+            "extension/package.json" \
+            "extension/src/extension.js" \
+            "extension/src/adoption.js" \
+            "extension/src/diff.js" \
+            "extension/media/report.js" \
+            "extension/media/report.css" \
+            "extension/README.md"; do
+            if ! grep -Fxq "$required" <<< "$listing"; then
+              echo "VSIX is missing $required" >&2
+              exit 1
+            fi
+          done
+          if grep -Eq '^extension/(test/|\.vscode/|node_modules/)' <<< "$listing"; then
+            echo "VSIX must not ship tests, workspace settings or dependencies" >&2
+            exit 1
+          fi
+          if grep -Eq '\.vsix$' <<< "$listing"; then
+            echo "VSIX must not contain another VSIX" >&2
+            exit 1
+          fi
+
+      - name: Smoke test installing the VSIX
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./plugins/vscode-golt/package.json').version")"
+          vsix="$PWD/dist/vscode-golt-${version}.vsix"
+          code_root="$RUNNER_TEMP/vscode-smoke"
+          mkdir -p "$code_root/vscode" "$code_root/extensions" "$code_root/user-data"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://update.code.visualstudio.com/latest/linux-x64/stable" \
+            -o "$code_root/vscode.tar.gz"
+          tar -xzf "$code_root/vscode.tar.gz" -C "$code_root/vscode" --strip-components=1
+          code="$code_root/vscode/bin/code"
+          "$code" --no-sandbox --disable-gpu \
+            --user-data-dir "$code_root/user-data" \
+            --extensions-dir "$code_root/extensions" \
+            --install-extension "$vsix" --force
+          installed="$("$code" --no-sandbox --disable-gpu \
+            --user-data-dir "$code_root/user-data" \
+            --extensions-dir "$code_root/extensions" \
+            --list-extensions --show-versions)"
+          if ! grep -Fxq "emmansun.vscode-golt@${version}" <<< "$installed"; then
+            echo "installed extension list did not contain emmansun.vscode-golt@${version}" >&2
+            echo "$installed" >&2
+            exit 1
+          fi
+          test -f "$code_root/extensions/emmansun.vscode-golt-${version}/src/extension.js"
 
       - name: Upload the VSIX
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

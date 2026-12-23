@@ -10,9 +10,11 @@ const {
   AdoptionError,
   adoptCandidate,
   candidateArguments,
+  ensureFixturesSource,
   ensureSafeTargetPath,
   evaluateLiftGate,
   evaluateOptimizeGate,
+  previewCandidate,
   suggestCandidatePath,
 } = require("../src/adoption");
 
@@ -46,6 +48,13 @@ function fakeCliDirectory(t) {
   return directory;
 }
 
+function verificationResults(gate, fixtures) {
+  return Array.from({ length: fixtures }, (_, index) => ({
+    name: `fixture-${index + 1}`,
+    status: gate === "verified" ? "equal" : "different",
+  }));
+}
+
 function optimizeReport({ candidate = [{ operation: "shift", spec: { a: "b" } }], gate = "verified", fixtures = 2 } = {}) {
   const report = {
     schemaVersion: 1,
@@ -55,7 +64,7 @@ function optimizeReport({ candidate = [{ operation: "shift", spec: { a: "b" } }]
       after: { steps: 1, compactBytes: 30 },
       passes: [],
     },
-    verification: { schemaVersion: 1, gate, fixtures, results: [] },
+    verification: { schemaVersion: 1, gate, fixtures, results: verificationResults(gate, fixtures) },
   };
   if (candidate !== null) {
     report.proposal.candidate = candidate;
@@ -78,7 +87,7 @@ function liftReport({
       steps: [],
       metadata: { recoverable: [], unrecoverable: [] },
     },
-    verification: { schemaVersion: 1, gate, fixtures, results: [] },
+    verification: { schemaVersion: 1, gate, fixtures, results: verificationResults(gate, fixtures) },
   };
   if (candidate !== null) {
     report.proposal.candidate = candidate;
@@ -89,7 +98,7 @@ function liftReport({
   return report;
 }
 
-function fakeRunner({ write = true, result = null } = {}) {
+function fakeRunner({ write = true, result = null, candidateText = "candidate\n" } = {}) {
   const calls = [];
   const run = async (command, args, options) => {
     calls.push({ command, args: [...args], options });
@@ -101,7 +110,7 @@ function fakeRunner({ write = true, result = null } = {}) {
     }
     const targetIndex = args.indexOf("-out");
     if (write && targetIndex !== -1) {
-      fs.writeFileSync(args[targetIndex + 1], "candidate\n", "utf8");
+      fs.writeFileSync(args[targetIndex + 1], candidateText, "utf8");
     }
     return { command, args: [...args], exitCode: 0, stdout: "{}", stderr: "" };
   };
@@ -229,6 +238,63 @@ test("ensureSafeTargetPath refuses overwriting the source and unsafe targets", (
   );
 });
 
+test("ensureSafeTargetPath refuses naming, aliasing or entering a fixtures path", (t) => {
+  const directory = tempDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const fixturesDirectory = path.join(directory, "fixtures");
+  const fixturesText = '[{"name":"one","input":{}}]\n';
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, fixturesText, "utf8");
+  fs.mkdirSync(fixturesDirectory);
+  fs.writeFileSync(path.join(fixturesDirectory, "one.json"), "{}\n", "utf8");
+  const options = { protectedPaths: [fixtures, fixturesDirectory] };
+
+  assert.equal(
+    ensureSafeTargetPath(source, path.join(directory, "candidate.json"), options),
+    path.resolve(directory, "candidate.json")
+  );
+
+  for (const [targetPath, platform] of [
+    [fixtures, process.platform],
+    [path.join(directory, ".", "fixtures.json"), process.platform],
+    [path.join(directory, "FIXTURES.JSON"), "win32"],
+    [path.join(fixturesDirectory, "candidate.json"), process.platform],
+  ]) {
+    assert.throws(
+      () => ensureSafeTargetPath(source, targetPath, { ...options, platform }),
+      (err) => err instanceof AdoptionError && err.code === "overwrite-fixtures",
+      `expected ${targetPath} to be refused`
+    );
+  }
+
+  const hardLinked = path.join(directory, "fixtures-hardlink.json");
+  if (hardLink(t, fixtures, hardLinked)) {
+    assert.throws(
+      () => ensureSafeTargetPath(source, hardLinked, options),
+      (err) => err instanceof AdoptionError && err.code === "overwrite-fixtures"
+    );
+  }
+
+  const symlinkPath = path.join(directory, "fixtures-symlink.json");
+  let linked = false;
+  try {
+    fs.symlinkSync(fixtures, symlinkPath, "file");
+    linked = true;
+  } catch (err) {
+    if (!["EPERM", "EACCES", "ENOTSUP", "EINVAL"].includes(err && err.code)) {
+      throw err;
+    }
+  }
+  if (linked) {
+    assert.throws(
+      () => ensureSafeTargetPath(source, symlinkPath, options),
+      (err) => err instanceof AdoptionError && err.code === "overwrite-fixtures"
+    );
+  }
+  assert.equal(fs.readFileSync(fixtures, "utf8"), fixturesText);
+});
+
 test("adoptCandidate refuses blocked reports and source overwrite without running the CLI", async (t) => {
   const directory = tempDirectory(t);
   const source = path.join(directory, "spec.json");
@@ -317,6 +383,76 @@ test("adoptCandidate refuses a hard-link target for a wrapped spec before stagin
   assert.equal(fs.readFileSync(target, "utf8"), wrapper);
 });
 
+test("adoptCandidate refuses a target that names or aliases fixtures before running the CLI", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const fixturesDirectory = path.join(directory, "fixtures");
+  const inputPath = path.join(directory, "input.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]\n", "utf8");
+  fs.mkdirSync(fixturesDirectory);
+  fs.writeFileSync(path.join(fixturesDirectory, "one.json"), "{}\n", "utf8");
+  fs.writeFileSync(inputPath, '{"a":1}\n', "utf8");
+  const runner = fakeRunner();
+  const report = optimizeReport();
+
+  const hardLinked = path.join(directory, "fixtures-link.json");
+  const fixturesAliases = [fixtures, path.join(directory, ".", "fixtures.json")];
+  if (hardLink(t, fixtures, hardLinked)) {
+    fixturesAliases.push(hardLinked);
+  }
+  for (const targetPath of fixturesAliases) {
+    await assert.rejects(
+      () =>
+        adoptCandidate({
+          mode: "optimize",
+          sourcePath: source,
+          fixturesSource: { kind: "path", path: fixtures },
+          targetPath,
+          report,
+          cliDirectory,
+          runCommand: runner.run,
+        }),
+      (err) => err instanceof AdoptionError && err.code === "overwrite-fixtures"
+    );
+  }
+
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesSource: { kind: "path", path: fixturesDirectory },
+        targetPath: path.join(fixturesDirectory, "candidate.json"),
+        report,
+        cliDirectory,
+        runCommand: runner.run,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "overwrite-fixtures"
+  );
+
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesSource: { kind: "input-file", inputPath },
+        targetPath: inputPath,
+        report,
+        cliDirectory,
+        runCommand: runner.run,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "overwrite-fixtures"
+  );
+
+  assert.equal(runner.calls.length, 0, "fixtures protection happens before the CLI is started");
+  assert.equal(fs.readFileSync(fixtures, "utf8"), "[]\n");
+  assert.equal(fs.readFileSync(inputPath, "utf8"), '{"a":1}\n');
+  assert.equal(fs.readFileSync(path.join(fixturesDirectory, "one.json"), "utf8"), "{}\n");
+});
+
 test("adoptCandidate writes through goltverify -out and surfaces CLI failures", async (t) => {
   const directory = tempDirectory(t);
   const cliDirectory = fakeCliDirectory(t);
@@ -396,4 +532,424 @@ test("adoptCandidate writes through goltverify -out and surfaces CLI failures", 
       }),
     (err) => err instanceof AdoptionError && err.code === "candidate-not-written"
   );
+});
+
+test("adoptCandidate writes the target only after the fresh candidate matches the preview", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const target = path.join(directory, "spec.optimized.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+
+  const runner = fakeRunner({ candidateText: "candidate\n" });
+  const written = await adoptCandidate({
+    mode: "optimize",
+    sourcePath: source,
+    fixturesPath: fixtures,
+    targetPath: target,
+    expectedCandidateText: "candidate\n",
+    report: optimizeReport(),
+    cliDirectory,
+    runCommand: runner.run,
+  });
+  assert.equal(written.targetPath, path.resolve(target));
+  assert.equal(written.tool.version, "0.7.0");
+  assert.equal(fs.readFileSync(target, "utf8"), "candidate\n");
+
+  const candidateCalls = runner.calls.filter((call) => call.args.includes("-optimize"));
+  assert.equal(candidateCalls.length, 2, "confirmation checks the candidate before it writes the target");
+  const verificationOut = candidateCalls[0].args[candidateCalls[0].args.indexOf("-out") + 1];
+  assert.notEqual(path.resolve(verificationOut), path.resolve(target));
+  assert.equal(fs.existsSync(path.dirname(verificationOut)), false, "temporary verification output is removed");
+  const writeOut = candidateCalls[1].args[candidateCalls[1].args.indexOf("-out") + 1];
+  assert.equal(path.resolve(writeOut), path.resolve(target));
+  assert.equal(
+    runner.calls.filter((call) => call.args.includes("-version")).length,
+    1,
+    "the CLI version is checked once per confirmation"
+  );
+});
+
+test("adoptCandidate refuses a candidate that differs from the confirmed preview", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const target = path.join(directory, "candidate.json");
+  const existing = path.join(directory, "existing.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  fs.writeFileSync(existing, "keep me\n", "utf8");
+
+  const changed = fakeRunner({ candidateText: "changed\n" });
+  for (const targetPath of [target, existing]) {
+    await assert.rejects(
+      () =>
+        adoptCandidate({
+          mode: "optimize",
+          sourcePath: source,
+          fixturesPath: fixtures,
+          targetPath,
+          expectedCandidateText: "previewed\n",
+          report: optimizeReport(),
+          cliDirectory,
+          runCommand: changed.run,
+        }),
+      (err) =>
+        err instanceof AdoptionError &&
+        err.code === "candidate-changed" &&
+        /preview the candidate again/i.test(err.message)
+    );
+  }
+  assert.equal(fs.existsSync(target), false);
+  assert.equal(fs.readFileSync(existing, "utf8"), "keep me\n", "an existing target is not overwritten");
+  assert.equal(fs.readFileSync(source, "utf8"), "[]");
+  assert.equal(fs.readFileSync(fixtures, "utf8"), "[]");
+
+  const candidateCalls = changed.calls.filter((call) => call.args.includes("-optimize"));
+  assert.equal(candidateCalls.length, 2);
+  for (const call of candidateCalls) {
+    const outPath = call.args[call.args.indexOf("-out") + 1];
+    assert.notEqual(path.resolve(outPath), path.resolve(target));
+    assert.equal(fs.existsSync(path.dirname(outPath)), false, "temporary candidate output is removed");
+  }
+});
+
+test("adoptCandidate rejects a target whose written bytes differ from the preview", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const target = path.join(directory, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+
+  const calls = [];
+  let candidateRuns = 0;
+  const racingRun = async (command, args) => {
+    calls.push([...args]);
+    if (args.length === 1 && args[0] === "-version") {
+      return { command, args: [...args], exitCode: 0, stdout: `${command} 0.7.0\n`, stderr: "" };
+    }
+    if (args.includes("-optimize")) {
+      candidateRuns += 1;
+      const outputPath = args[args.indexOf("-out") + 1];
+      fs.writeFileSync(outputPath, candidateRuns === 1 ? "previewed\n" : "written later\n", "utf8");
+    }
+    return { command, args: [...args], exitCode: 0, stdout: "{}", stderr: "" };
+  };
+
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: fixtures,
+        targetPath: target,
+        expectedCandidateText: "previewed\n",
+        report: optimizeReport(),
+        cliDirectory,
+        runCommand: racingRun,
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "candidate-changed" &&
+      /does not match the preview/i.test(err.message) &&
+      /left at/i.test(err.message) &&
+      /preview the candidate again/i.test(err.message) &&
+      err.targetPath === path.resolve(target)
+  );
+  assert.equal(candidateRuns, 2);
+  assert.equal(fs.readFileSync(target, "utf8"), "written later\n", "the mismatched file is retained only with an explicit error");
+  assert.equal(fs.readFileSync(source, "utf8"), "[]");
+  assert.equal(fs.readFileSync(fixtures, "utf8"), "[]");
+  const candidateCalls = calls.filter((args) => args.includes("-optimize"));
+  const writeOut = candidateCalls[1][candidateCalls[1].indexOf("-out") + 1];
+  assert.equal(path.resolve(writeOut), path.resolve(target));
+});
+
+test("previewCandidate returns exact CLI bytes and a token-preserving diff without writing files", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const beforeText = '{\n  "big": 9007199254740993,\n  "ratio": 1.0,\n  "b": "old"\n}\n';
+  const candidateText = '{"big":9007199254740993,"ratio":1.0,"b":"new"}\n';
+  fs.writeFileSync(source, beforeText, "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const runner = fakeRunner({ candidateText });
+
+  const preview = await previewCandidate({
+    mode: "optimize",
+    sourcePath: source,
+    fixturesPath: fixtures,
+    report: optimizeReport(),
+    cliDirectory,
+    runCommand: runner.run,
+  });
+
+  assert.equal(preview.mode, "optimize");
+  assert.equal(preview.gate.allowed, true);
+  assert.equal(preview.tool.version, "0.7.0");
+  assert.equal(preview.beforeText, beforeText);
+  assert.equal(preview.candidateText, candidateText);
+  assert.equal(preview.beforePretty.includes('"big": 9007199254740993'), true);
+  assert.equal(preview.afterPretty.includes('"big": 9007199254740993'), true);
+  assert.equal(preview.afterPretty.includes('"ratio": 1.0'), true);
+  assert.equal(preview.afterPretty.includes('"b": "new"'), true);
+  assert.deepEqual(preview.changes, [
+    { path: "$.b", kind: "changed", before: '"old"', after: '"new"' },
+  ]);
+  assert.equal(preview.lineDiff.some((line) => line.kind === "remove" && line.text.includes('"b": "old"')), true);
+  assert.equal(preview.lineDiff.some((line) => line.kind === "add" && line.text.includes('"b": "new"')), true);
+  const candidateCall = runner.calls.find((call) => call.args.includes("-optimize"));
+  assert.ok(candidateCall, "goltverify -optimize should have been called");
+  const outPath = candidateCall.args[candidateCall.args.indexOf("-out") + 1];
+  assert.notEqual(path.resolve(outPath), path.resolve(source));
+  assert.equal(fs.existsSync(path.dirname(outPath)), false, "the temporary preview directory is removed");
+  assert.equal(fs.readFileSync(source, "utf8"), beforeText);
+  assert.equal(fs.readFileSync(fixtures, "utf8"), "[]");
+  assert.deepEqual(fs.readdirSync(directory).sort(), ["fixtures.json", "spec.json"]);
+});
+
+test("previewCandidate refuses blocked reports, lift adoption blocks and incomplete reports without running the CLI", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const runner = fakeRunner();
+  const base = { sourcePath: source, fixturesPath: fixtures, cliDirectory, runCommand: runner.run };
+
+  await assert.rejects(
+    () => previewCandidate({ ...base, mode: "optimize", report: optimizeReport({ gate: "unverified", fixtures: 0 }) }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.map((item) => item.code).join(",") === "no-fixtures"
+  );
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        ...base,
+        mode: "lift",
+        report: liftReport({ adoptionBlock: { code: "placeholder-container-seeding", reason: "known difference" } }),
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.map((item) => item.code).join(",") === "adoption-block"
+  );
+
+  const incompleteVerification = optimizeReport();
+  incompleteVerification.verification.results = incompleteVerification.verification.results.slice(0, 1);
+  await assert.rejects(
+    () => previewCandidate({ ...base, mode: "optimize", report: incompleteVerification }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.map((item) => item.code).join(",") === "incomplete-verification"
+  );
+
+  const missingSchema = optimizeReport();
+  delete missingSchema.schemaVersion;
+  await assert.rejects(
+    () => previewCandidate({ ...base, mode: "optimize", report: missingSchema }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.map((item) => item.code).join(",") === "incomplete-report"
+  );
+
+  assert.equal(runner.calls.length, 0, "no CLI process runs for a blocked preview");
+  assert.deepEqual(fs.readdirSync(directory).sort(), ["fixtures.json", "spec.json"]);
+  assert.equal(fs.readFileSync(source, "utf8"), "[]");
+  assert.equal(fs.readFileSync(fixtures, "utf8"), "[]");
+});
+
+test("previewCandidate and adoptCandidate require an existing fixture source before any CLI call", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const target = path.join(directory, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const runner = fakeRunner();
+  const report = optimizeReport();
+
+  assert.deepEqual(ensureFixturesSource({ kind: "path", path: fixtures }), { kind: "path", path: fixtures });
+
+  await assert.rejects(
+    () => previewCandidate({ mode: "optimize", sourcePath: source, report, cliDirectory, runCommand: runner.run }),
+    (err) => err instanceof AdoptionError && err.code === "missing-fixtures"
+  );
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: path.join(directory, "missing.json"),
+        report,
+        cliDirectory,
+        runCommand: runner.run,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "fixtures-not-found"
+  );
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        targetPath: target,
+        report,
+        cliDirectory,
+        runCommand: runner.run,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "missing-fixtures"
+  );
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: path.join(directory, "missing.json"),
+        targetPath: target,
+        report,
+        cliDirectory,
+        runCommand: runner.run,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "fixtures-not-found"
+  );
+
+  fs.rmSync(fixtures);
+  await assert.rejects(
+    () => previewCandidate({ mode: "optimize", sourcePath: source, fixturesPath: fixtures, report, cliDirectory, runCommand: runner.run }),
+    (err) => err instanceof AdoptionError && err.code === "fixtures-not-found"
+  );
+
+  assert.equal(runner.calls.length, 0, "fixture checks happen before the CLI is started");
+  assert.equal(fs.existsSync(target), false);
+  assert.equal(fs.readFileSync(source, "utf8"), "[]");
+});
+
+test("adoptCandidate refuses incomplete reports before writing anything", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const target = path.join(directory, "candidate.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const runner = fakeRunner();
+  const report = optimizeReport();
+  report.verification.results = [];
+
+  await assert.rejects(
+    () =>
+      adoptCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: fixtures,
+        targetPath: target,
+        report,
+        cliDirectory,
+        runCommand: runner.run,
+      }),
+    (err) =>
+      err instanceof AdoptionError &&
+      err.code === "adoption-blocked" &&
+      err.reasons.map((item) => item.code).includes("incomplete-verification")
+  );
+  assert.equal(runner.calls.length, 0);
+  assert.equal(fs.existsSync(target), false);
+  assert.equal(fs.readFileSync(source, "utf8"), "[]");
+  assert.equal(fs.readFileSync(fixtures, "utf8"), "[]");
+});
+
+test("previewCandidate cleans up its temporary output on CLI failure", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "spec.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  fs.writeFileSync(source, "[]", "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+
+  const failing = fakeRunner({
+    write: false,
+    result: {
+      exitCode: 1,
+      stdout: "{}",
+      stderr: JSON.stringify({ error: { code: "unverified-candidate", message: "gate changed" } }),
+    },
+  });
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: fixtures,
+        report: optimizeReport(),
+        cliDirectory,
+        runCommand: failing.run,
+      }),
+    (err) => err.code === "unverified-candidate" && /gate changed/.test(err.message)
+  );
+  const failedCall = failing.calls.find((call) => call.args.includes("-optimize"));
+  assert.ok(failedCall);
+  const failedOut = failedCall.args[failedCall.args.indexOf("-out") + 1];
+  assert.equal(fs.existsSync(path.dirname(failedOut)), false, "temporary preview output is removed after failure");
+
+  const silent = fakeRunner({ write: false });
+  await assert.rejects(
+    () =>
+      previewCandidate({
+        mode: "optimize",
+        sourcePath: source,
+        fixturesPath: fixtures,
+        report: optimizeReport(),
+        cliDirectory,
+        runCommand: silent.run,
+      }),
+    (err) => err instanceof AdoptionError && err.code === "candidate-not-written"
+  );
+  const silentCall = silent.calls.find((call) => call.args.includes("-optimize"));
+  const silentOut = silentCall.args[silentCall.args.indexOf("-out") + 1];
+  assert.equal(fs.existsSync(path.dirname(silentOut)), false);
+  assert.deepEqual(fs.readdirSync(directory).sort(), ["fixtures.json", "spec.json"]);
+  assert.equal(fs.readFileSync(source, "utf8"), "[]");
+});
+
+test("previewCandidate compares the raw conversionRules of a wrapped spec without modifying the wrapper", async (t) => {
+  const directory = tempDirectory(t);
+  const cliDirectory = fakeCliDirectory(t);
+  const source = path.join(directory, "rule.json");
+  const fixtures = path.join(directory, "fixtures.json");
+  const wrapperText = '{\n  "ruleSetId": "demo",\n  "conversionRules": [{"operation":"shift","spec":{"a":"b"}}]\n}\n';
+  const candidateText = '[{"operation":"shift","spec":{"a":"c"}}]\n';
+  fs.writeFileSync(source, wrapperText, "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+
+  const preview = await previewCandidate({
+    mode: "optimize",
+    sourcePath: source,
+    fixturesPath: fixtures,
+    report: optimizeReport(),
+    cliDirectory,
+    runCommand: fakeRunner({ candidateText }).run,
+  });
+
+  assert.equal(preview.beforeText, '[{"operation":"shift","spec":{"a":"b"}}]\n');
+  assert.equal(preview.candidateText, candidateText);
+  assert.equal(
+    preview.changes.some(
+      (change) => change.path === "$[0].spec.a" && change.before === '"b"' && change.after === '"c"'
+    ),
+    true
+  );
+  assert.equal(fs.readFileSync(source, "utf8"), wrapperText);
+  assert.deepEqual(fs.readdirSync(directory).sort(), ["fixtures.json", "rule.json"]);
 });

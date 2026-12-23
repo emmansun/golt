@@ -4,7 +4,13 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const vscode = require("vscode");
 
-const { adoptCandidate, evaluateLiftGate, evaluateOptimizeGate, suggestCandidatePath } = require("./adoption");
+const {
+  adoptCandidate,
+  evaluateLiftGate,
+  evaluateOptimizeGate,
+  previewCandidate,
+  suggestCandidatePath,
+} = require("./adoption");
 const { discoverCompanions, fixtureSourcePaths } = require("./discovery");
 const { runWorkflow } = require("./workflow");
 const { renderReportHtml } = require("./webview");
@@ -39,33 +45,36 @@ function ensurePanel() {
       localResourceRoots: [mediaRoot],
     }
   );
-  const state = { panel, mediaRoot, report: null };
+  const state = { panel, mediaRoot, report: null, preview: null };
   reportPanel = state;
   panel.onDidDispose(() => {
     if (reportPanel === state) {
       reportPanel = null;
     }
   });
-  panel.webview.onDidReceiveMessage((message) => {
-    void handleWebviewMessage(state, message);
-  });
+  panel.webview.onDidReceiveMessage((message) => handleWebviewMessage(state, message));
   return state;
 }
 
-function showReport(report) {
+function showReport(report, preview = null) {
   const state = ensurePanel();
   state.report = report;
+  state.preview = preview || null;
   state.panel.title = `golt: ${report.mode} - ${path.basename(report.source.path)}`;
   const webview = state.panel.webview;
   const nonce = crypto.randomBytes(16).toString("base64");
   const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(state.mediaRoot, "report.js"));
   const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(state.mediaRoot, "report.css"));
-  webview.html = renderReportHtml(report, {
-    nonce,
-    cspSource: webview.cspSource,
-    reportScriptUri: scriptUri.toString(),
-    reportStyleUri: styleUri.toString(),
-  });
+  webview.html = renderReportHtml(
+    report,
+    {
+      nonce,
+      cspSource: webview.cspSource,
+      reportScriptUri: scriptUri.toString(),
+      reportStyleUri: styleUri.toString(),
+    },
+    state.preview
+  );
   state.panel.reveal(vscode.ViewColumn.Beside, true);
 }
 
@@ -95,7 +104,20 @@ async function handleWebviewMessage(state, message) {
     return;
   }
   if (message.type === "adopt") {
+    await previewFromReport(state, state.report);
+    return;
+  }
+  if (message.type === "confirm-adopt") {
+    if (!state.preview) {
+      return;
+    }
     await adoptFromReport(state, state.report);
+    return;
+  }
+  if (message.type === "cancel-preview") {
+    if (state.preview) {
+      showReport(state.report);
+    }
   }
 }
 
@@ -105,20 +127,75 @@ function notifyEnableAdopt(state) {
   }
 }
 
+function reportSelections(report) {
+  const inputs = (report && report.inputs) || {};
+  const source = (report && report.source) || {};
+  return {
+    sourcePath: source.path,
+    inputPath: inputs.inputPath,
+    fixturesPath: inputs.fixturesPath,
+    fixturesSource: inputs.fixturesSource || undefined,
+    baselinePath: inputs.baselinePath,
+  };
+}
+
+function gateForAdoptableReport(report) {
+  if (!report.comparison || !report.comparison.ok) {
+    const message = report.comparison && report.comparison.error ? report.comparison.error.message : "No comparison report was produced.";
+    throw new Error(message);
+  }
+  const gate = report.mode === "optimize"
+    ? evaluateOptimizeGate(report.comparison.report)
+    : evaluateLiftGate(report.comparison.report);
+  if (!gate.allowed) {
+    throw new Error(`Adoption is blocked: ${gate.reasons.map((item) => item.code).join(", ")}.`);
+  }
+  return gate;
+}
+
+async function previewFromReport(state, report) {
+  try {
+    if (report.mode !== "optimize" && report.mode !== "lift") {
+      return;
+    }
+    if (!(await ensureSelectedFilesSaved(report.mode, reportSelections(report)))) {
+      return;
+    }
+    gateForAdoptableReport(report);
+    const preview = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `golt: previewing ${report.mode} candidate` },
+      () => previewCandidate({
+        mode: report.mode,
+        sourcePath: report.source.path,
+        fixturesPath: report.inputs.fixturesPath || undefined,
+        fixturesSource: report.inputs.fixturesSource || undefined,
+        report: report.comparison.report,
+        cliDirectory: configuredCliDirectory(),
+      })
+    );
+    showReport(report, preview);
+    vscode.window.showInformationMessage(
+      `golt: candidate preview ready (${preview.changes.length} change(s)). Nothing was written; confirm to choose a new file path.`
+    );
+  } catch (err) {
+    vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`);
+  } finally {
+    notifyEnableAdopt(state);
+  }
+}
+
 async function adoptFromReport(state, report) {
   try {
     if (report.mode !== "optimize" && report.mode !== "lift") {
       return;
     }
-    if (!report.comparison || !report.comparison.ok) {
-      const message = report.comparison && report.comparison.error ? report.comparison.error.message : "No comparison report was produced.";
-      throw new Error(message);
+    const preview = state.preview;
+    if (!preview || typeof preview.candidateText !== "string") {
+      return;
     }
-    const gate = report.mode === "optimize"
-      ? evaluateOptimizeGate(report.comparison.report)
-      : evaluateLiftGate(report.comparison.report);
-    if (!gate.allowed) {
-      throw new Error(`Adoption is blocked: ${gate.reasons.map((item) => item.code).join(", ")}.`);
+    const gate = gateForAdoptableReport(report);
+    if (!(await ensureSelectedFilesSaved(report.mode, reportSelections(report)))) {
+      return;
     }
 
     const target = await vscode.window.showSaveDialog({
@@ -153,15 +230,22 @@ async function adoptFromReport(state, report) {
         fixturesPath: report.inputs.fixturesPath || undefined,
         fixturesSource: report.inputs.fixturesSource || undefined,
         targetPath: target.fsPath,
+        expectedCandidateText: preview.candidateText,
         report: report.comparison.report,
         cliDirectory: configuredCliDirectory(),
       })
     );
+    state.preview = null;
+    showReport(report);
     await openFile(written.targetPath, editorColumnBeside(state.panel));
     vscode.window.showInformationMessage(
       `golt: candidate written to ${written.targetPath}. Verified on ${written.gate.fixtures} fixture(s), not an equivalence proof.`
     );
   } catch (err) {
+    if (err && err.code === "candidate-changed" && state.preview) {
+      state.preview = null;
+      showReport(report);
+    }
     vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`);
   } finally {
     notifyEnableAdopt(state);

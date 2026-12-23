@@ -16,7 +16,14 @@ function lintReport(overrides = {}) {
   return { schemaVersion: 1, findings: [], duplicates: [], largest: [], ...overrides };
 }
 
-function verificationReport({ gate = "verified", fixtures = 2, results = [] } = {}) {
+function verificationResults(gate, fixtures) {
+  return Array.from({ length: fixtures }, (_, index) => ({
+    name: `fixture-${index + 1}`,
+    status: gate === "verified" ? "equal" : "different",
+  }));
+}
+
+function verificationReport({ gate = "verified", fixtures = 2, results } = {}) {
   return {
     schemaVersion: 1,
     gate,
@@ -24,7 +31,7 @@ function verificationReport({ gate = "verified", fixtures = 2, results = [] } = 
     afterHash: "after-hash",
     fixturesHash: "fixtures-hash",
     fixtures,
-    results,
+    results: results === undefined ? verificationResults(gate, fixtures) : results,
   };
 }
 
@@ -89,6 +96,29 @@ function baseReport(overrides = {}) {
 function buttonTag(html) {
   const match = html.match(/<button id="adopt-button"[^>]*>/);
   return match ? match[0] : null;
+}
+
+function candidatePreview(overrides = {}) {
+  return {
+    mode: "optimize",
+    gate: { allowed: true, reasons: [], gate: "verified", fixtures: 2 },
+    tool: { command: "goltverify", version: "0.7.0" },
+    beforeText: '{"big":9007199254740993,"ratio":1.0,"x":"<old>"}\n',
+    candidateText: '{"big":9007199254740993,"ratio":1.0,"x":"<new>"}\n',
+    beforePretty: '{\n  "big": 9007199254740993,\n  "ratio": 1.0,\n  "x": "<old>"\n}\n',
+    afterPretty: '{\n  "big": 9007199254740993,\n  "ratio": 1.0,\n  "x": "<new>"\n}\n',
+    changes: [
+      { path: "$.x", kind: "changed", before: '"<old>"', after: '"<new>"' },
+      { path: "$", kind: "order", before: "big, ratio, x", after: "ratio, big, x" },
+    ],
+    lineDiff: [
+      { kind: "same", text: "{", beforeLine: 1, afterLine: 1 },
+      { kind: "remove", text: '  "x": "<old>",', beforeLine: 2, afterLine: null },
+      { kind: "add", text: '  "x": "<new>",', beforeLine: null, afterLine: 2 },
+      { kind: "same", text: "}", beforeLine: 3, afterLine: 3 },
+    ],
+    ...overrides,
+  };
 }
 
 test("renderReportHtml locks the webview down with a nonce CSP and local assets", () => {
@@ -445,4 +475,82 @@ test("verification renders differences, side errors and comparison failures", ()
   const tag = buttonTag(failed);
   assert.ok(tag);
   assert.equal(tag.includes("disabled"), true);
+});
+
+test("candidate preview renders changed locations, line diff, exact candidate bytes and confirm/cancel actions", () => {
+  const html = renderReportHtml(baseReport(), ASSETS, candidatePreview());
+  assert.equal(html.includes('id="preview"'), true);
+  assert.equal(html.includes("Candidate preview"), true);
+  assert.equal(html.includes("Preview only: nothing has been written."), true);
+  assert.equal(html.includes("Adoption allowed"), false);
+  assert.equal(html.includes('id="adopt-button"'), false);
+
+  assert.equal(html.includes("<code>$.x</code>"), true);
+  assert.equal(html.includes("<code>&quot;&lt;old&gt;&quot;</code>"), true);
+  assert.equal(html.includes("<code>&quot;&lt;new&gt;&quot;</code>"), true);
+  assert.equal(html.includes('"<old>"'), false, "raw token text is escaped");
+  assert.equal(html.includes("big, ratio, x"), true);
+  assert.equal(html.includes("ratio, big, x"), true);
+
+  assert.equal(html.includes('class="diff-line diff-remove"'), true);
+  assert.equal(html.includes('class="diff-line diff-add"'), true);
+  assert.equal(html.includes('class="diff-line diff-same"'), true);
+  assert.equal(html.includes('<span class="diff-gutter">- 2</span>'), true);
+  assert.equal(html.includes('<span class="diff-gutter">+ 2</span>'), true);
+  assert.equal(html.includes("&quot;x&quot;: &quot;&lt;old&gt;&quot;"), true);
+
+  assert.equal(html.includes("Exact candidate JSON from goltverify"), true);
+  assert.equal(html.includes("9007199254740993"), true);
+  assert.equal(html.includes("1.0"), true);
+
+  const confirm = html.match(/<button id="confirm-adopt-button"[^>]*>/);
+  assert.ok(confirm);
+  assert.equal(confirm[0].includes('data-adopt-allowed="true"'), true);
+  assert.equal(confirm[0].includes("disabled"), false);
+  assert.match(html, /<button id="cancel-preview-button"[^>]*>/);
+
+  const injected = renderReportHtml(
+    baseReport(),
+    ASSETS,
+    candidatePreview({ candidateText: '{"x":"<script>alert(1)</script>"}\n' })
+  );
+  assert.equal(injected.includes("<script>alert(1)</script>"), false);
+  assert.equal(injected.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), true);
+});
+
+test("candidate preview is not offered when the gate is blocked or the preview belongs to another mode", () => {
+  const blocked = renderReportHtml(
+    baseReport({ comparison: { ok: true, report: optimizeReport({ gate: "unverified", fixtures: 0 }) } }),
+    ASSETS,
+    candidatePreview()
+  );
+  assert.equal(blocked.includes("Adoption blocked"), true);
+  assert.equal(blocked.includes('id="preview"'), false);
+  assert.equal(blocked.includes('id="confirm-adopt-button"'), false);
+  const adopt = buttonTag(blocked);
+  assert.ok(adopt);
+  assert.equal(adopt.includes("disabled"), true);
+
+  const mismatched = renderReportHtml(
+    baseReport({ mode: "lift", comparison: { ok: true, report: liftReport() } }),
+    ASSETS,
+    candidatePreview({ mode: "optimize" })
+  );
+  assert.equal(mismatched.includes('id="preview"'), false);
+  assert.equal(mismatched.includes('id="adopt-button"'), true);
+
+  const review = renderReportHtml(
+    baseReport({ mode: "review", comparison: { ok: true, report: verificationReport() } }),
+    ASSETS,
+    candidatePreview()
+  );
+  assert.equal(review.includes('id="preview"'), false);
+  assert.equal(review.includes('id="adopt-button"'), false);
+});
+
+test("candidate preview handles an unchanged candidate with muted placeholders", () => {
+  const html = renderReportHtml(baseReport(), ASSETS, candidatePreview({ changes: [], lineDiff: [] }));
+  assert.equal(html.includes("The candidate JSON is unchanged from the source."), true);
+  assert.equal(html.includes("No line differences."), true);
+  assert.equal(html.includes('id="confirm-adopt-button"'), true);
 });
