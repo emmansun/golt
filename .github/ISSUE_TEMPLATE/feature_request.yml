@@ -1,0 +1,35 @@
+name: Feature request
+description: Ask for a new capability in the library, the CLI tools, the playground or the extension.
+title: "[feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The JOLT DSL itself is fixed by the compatibility contract: golt does not add DSL
+        extensions that JOLT does not have. Proposals usually concern the mapping table
+        compiler, CLI reports, the playground, the extension or the Go API. For an open-ended
+        idea, [Ideas](https://github.com/emmansun/golt/discussions/categories/ideas) is a
+        better place to discuss it first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What should golt do instead? A command line, a JSON shape or a short example helps.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives tried
+      description: Workarounds, other tools or designs you considered.
+  - type: textarea
+    id: testing
+    attributes:
+      label: How it could be tested
+      description: A fixture, a spec or a command that would show the new behaviour.

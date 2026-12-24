@@ -59,6 +59,10 @@ import it as a `golt-workspace.json` file.
 - **Reviewing or changing a table** — explain, graph, rule-level diff, fixture impact,
   witnesses and strict behaviour diff are grouped in
   [Reviewing and changing a table](#reviewing-and-changing-a-table).
+- **Questions, ideas or something to share?** Use
+  [GitHub Discussions](https://github.com/emmansun/golt/discussions) — Q&A, Ideas and
+  Show and tell — and open an issue with the bug report form when a spec, table or input
+  comes out wrong.
 
 ## Authoring a mapping table or spec
 
@@ -547,9 +551,19 @@ moves — in any release, since a difference is a bug rather than a promise.
 
 The most useful thing to send is an issue containing a JOLT spec plus the input and output
 golt gets wrong — a failing case is worth more than a patch, because it becomes a permanent
-differential test. The differential corpus, benchmarks and reference comparison live in
-`tools/` and [docs/runner.md](docs/runner.md); run `gofmt -l .`, `go vet ./...` and
-`go test ./...` before sending a change.
+differential test. The bug report form asks for the minimum spec, the input, the expected and
+actual output, whether Java JOLT was compared, and the golt version.
+
+- Questions and usage help: [Discussions Q&A](https://github.com/emmansun/golt/discussions/categories/q-a)
+- Ideas and early feature proposals: [Discussions Ideas](https://github.com/emmansun/golt/discussions/categories/ideas)
+- Mappings, specs, review bundles and write-ups: [Discussions Show and tell](https://github.com/emmansun/golt/discussions/categories/show-and-tell)
+- Wrong output, feature requests and documentation gaps: [issues](https://github.com/emmansun/golt/issues/new/choose)
+- Security problems: report them privately as described in [SECURITY.md](SECURITY.md)
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup, the checks CI runs, the
+contribution rules and the corpus, benchmarks and reference comparison in `tools/` and
+[docs/runner.md](docs/runner.md); run `gofmt -l .`, `go vet ./...` and `go test ./...` before
+sending a change. Participation is covered by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## License
 

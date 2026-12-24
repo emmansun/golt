@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question about writing a table, a spec or running a command
+    url: https://github.com/emmansun/golt/discussions/categories/q-a
+    about: Ask in Q&A discussions. The playground can run a case without installing anything.
+  - name: Idea or early feature proposal
+    url: https://github.com/emmansun/golt/discussions/categories/ideas
+    about: Discuss a change before it becomes an issue or a pull request.
+  - name: Show and tell
+    url: https://github.com/emmansun/golt/discussions/categories/show-and-tell
+    about: Share a mapping table, a spec, a review bundle or a write-up.
+  - name: Try the playground
+    url: https://emmansun.github.io/golt/
+    about: The library compiled to WebAssembly; specs and documents stay in the page.

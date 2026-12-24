@@ -1,0 +1,24 @@
+name: Documentation
+description: A wrong, unclear or missing part of the documentation.
+title: "[docs]: "
+labels: ["documentation"]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page or file
+      description: Link to the page or path in the repository, for example docs/dsl.md, README.md or the playground.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong or missing
+      description: Quote the sentence or describe the gap. A small spec and input that show the behaviour helps.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested wording or example
+      description: Optional; a corrected sentence or a worked example.

@@ -1,0 +1,87 @@
+name: Wrong output or an error
+description: A spec, mapping table, document or bundle that golt handles differently from JOLT or from its documentation.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A failing case is worth more than a patch: it becomes a permanent differential test.
+        Please reduce the spec and input to the smallest pair that still shows the problem.
+        Before submitting, check whether the difference is already listed in
+        [docs/semantics.md](https://github.com/emmansun/golt/blob/main/docs/semantics.md);
+        a published deviation is not a bug, though a report that it is too narrow is still useful.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The command or Go call, and what went wrong, in one or two sentences.
+    validations:
+      required: true
+  - type: dropdown
+    id: input-kind
+    attributes:
+      label: Kind of input
+      options:
+        - chainr spec
+        - mapping table
+        - review bundle
+        - Go library call
+        - CLI tool, playground or extension
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Minimal spec or mapping table
+      description: The smallest JSON that shows the problem. Specs may carry comments.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input document
+      description: The smallest input that triggers it, or `none` when the spec alone is refused or fails to compile.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected output
+      description: The output you expected and where it comes from — JOLT Community Edition, the JOLT docs or the golt documentation.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual output
+      description: The output or the error golt produced.
+      render: json
+    validations:
+      required: true
+  - type: dropdown
+    id: jolt-compared
+    attributes:
+      label: Compared with Java JOLT?
+      description: golt targets the behaviour of JOLT Community Edition; the Java result tells a parity bug apart from a designed difference.
+      options:
+        - JOLT Community Edition produces the expected output
+        - Java JOLT produces the same output as golt
+        - Not compared with Java JOLT
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: golt version and platform
+      description: Output of `goltmap -version` or `golttrace -version` (or the module version), plus OS and architecture.
+      placeholder: goltmap v0.8.0, windows/amd64
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Fixtures, a review bundle, stack traces or related issues. Do not include private payloads or customer names.
