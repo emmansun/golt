@@ -33,7 +33,11 @@ CLI archives with `-version` reporting.
 `v0.7.0` adds the `verify`, `optimize` and `lift` packages and the `goltverify`
 command, turns lint suggestions into guarded text edits, adds path-scoped trace reports
 and chainr spec witnesses, shares report schema versions and structured CLI errors, and
-brings Optimize and Lift into the playground.
+brings Optimize and Lift into the playground. `v0.8.0` completes M1–M4: candidate preview
+with hash-guarded adoption, bounded chainr witness search and guarded fixture export,
+lint Problems diagnostics in the editor, and portable review evidence bundles through the
+new `review` package and `goltreview` command; extension `0.2.0` consumes the same
+contracts and requires CLI `v0.8.0`.
 
 ## Operations
 
@@ -175,10 +179,14 @@ strategy Shiftr actually selects when a computed key could otherwise shadow a li
 | P18 | Stock lookups without repetition: `"mode": "stock"` expands lookups into portable shift literals, `"dedupe": true` shares one dictionary per rule group, and `testdata/stock.jsonl` replays the 117 Java-produced records | `[x]` |
 | P19 | Rule-level review and the edit loop: `mapping.Diff`, `Explain`, `Witnesses` and `AffectedFixtures`, `goltmap` review flags, optional table metadata, lint replace suggestions and `docs/editing.md` | `[x]` |
 | P20 | Rule relation graph: `mapping.Graph`/`GraphJSON` and `Mermaid()`/`DOT()`, with `goltmap -graph` in json, mermaid or dot form | `[x]` |
+| M1 | Candidate preview: structural and line views of Optimize and Lift candidates, duplicate-key refusal, bounded diff fallback and hash-guarded adoption through `goltverify -expect-*-hash` and `stale-preview` | `[x]` |
+| M2 | Evidence and coverage guidance: chainr witness search across earlier steps with bounded budgets and explicit `unmeasured` reasons, plus guarded `-witness-fixtures-out` export (`output-exists`, `no-witnesses`, `stale-preview`) | `[x]` |
+| M3 | Editor diagnostics: lint findings mapped to exact source ranges in the Problems panel, with JSONC, BOM, CRLF, escaped-key and multi-root lifecycle handling | `[x]` |
+| M4 | Portable review evidence bundles: `goltreview` generation, strict standalone validation (`invalid-bundle`), privacy defaults and the extension's read-only bundle viewer | `[x]` |
 
 Forward-looking product priorities are tracked in [roadmap.md](./roadmap.md).
-This matrix records delivered capability milestones; the roadmap records active
-and future work.
+This matrix records delivered capability milestones; the roadmap records the
+current capability snapshot and future work.
 
 P2 closed with 63 of 183 records passing and 120 still unimplemented; `go test ./...` holds
 the exit criterion as `TestShiftIsGreen`, so it cannot regress quietly.
@@ -514,3 +522,32 @@ kind rank and target. `Mermaid()` renders a `flowchart LR` and `DOT()` a
 Graphviz digraph, both with positional node IDs (`n0`, `n1`, ...) and escaped
 labels so path characters stay in quoted text; neither output carries
 timestamps. `goltmap -graph json|mermaid|dot` writes the same forms.
+
+M1–M4 shipped in `v0.8.0`, completing the review workflow across the CLI and the
+VS Code-compatible extension `0.2.0`, which now requires CLI `v0.8.0`. M1 lets
+Optimize and Lift adoption preview the candidate before writing:
+`goltverify -optimize|-lift -out` accepts all-or-none `-expect-before-hash`,
+`-expect-after-hash` and `-expect-fixtures-hash` preconditions and fails with
+`stale-preview` without writing on a mismatch; the extension stages the gated
+write in a disposable directory, renders changed locations, the Lift proposal
+summary, a line or cross-format diff and the exact candidate JSON, rejects
+duplicate keys with `duplicate-key`, discloses its 4,000,000 cell whole-file
+fallback, and rechecks the hashes on confirmation. M2 extends `golttrace
+-witness` across earlier chainr steps within 8-step, 32-candidate and 256-state
+budgets, keeps unsupported, exhausted and unattributed targets under
+`unmeasured`, adds the canonical `reportHash`, and exports only reported
+witnesses through `-witness-fixtures-out` (refusing existing targets with
+`output-exists`, writing nothing for `no-witnesses` and guarding a confirmed
+write with `-expect-report-hash` and `stale-preview`); the extension adds
+`golt: Save Witness Fixtures for Uncovered Rules`. M3 maps lint findings to
+exact source ranges and publishes them as Problems diagnostics with JSONC, BOM,
+CRLF, escaped-key and multi-root handling and a full clear/supersede lifecycle,
+while the Webview stays the complete view. M4 adds the `review` package and
+`goltreview` command for deterministic full review evidence bundles with
+`schemaVersion` 1, five report slots whose unrequested runs are `notRun` with
+reasons, `goltverify`-compatible hashes, privacy defaults with independent name
+and payload consent markers, redacted embedded reports by default, and strict
+standalone validation that checks nested report members, gate evidence and
+payload hashes, preserving large number literals via `json.Number` and
+reporting `invalid-bundle`; extension `golt: Open Review Bundle` validates
+through the CLI and renders the bundle read-only.
