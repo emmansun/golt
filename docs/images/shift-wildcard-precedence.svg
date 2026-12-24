@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 304" width="960" height="304" role="img" aria-labelledby="t d">
+<title id="t">shift: a literal key wins over a wildcard</title>
+<desc id="d">Animation. Input key rating-primary equals the literal spec key rating-primary, so that branch writes 1 to explicit and the pattern key rating-* is not tried. Input key rating-quality has no literal match, so rating-* claims it and appends 2 to captured. Output: explicit 1, captured [2].</desc>
+<style>text{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;font-size:13.5px;white-space:pre}
+.sans{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.a{transform-box:view-box}
+@media (prefers-reduced-motion: reduce){.a{animation:none !important}}
+#hl1{animation:hl1k 15.5s linear infinite}
+@keyframes hl1k{0%{opacity:0}19.355%{opacity:0}21.161%{opacity:1}51.097%{opacity:1}52.903%{opacity:0}100%{opacity:0}}
+#hl2{animation:hl2k 15.5s linear infinite}
+@keyframes hl2k{0%{opacity:0}52.903%{opacity:0}54.71%{opacity:1}79.484%{opacity:1}81.29%{opacity:0}100%{opacity:0}}
+#hl3{animation:hl3k 15.5s linear infinite}
+@keyframes hl3k{0%{opacity:0}52.903%{opacity:0}54.71%{opacity:1}79.484%{opacity:1}81.29%{opacity:0}100%{opacity:0}}
+#hl4{animation:hl4k 15.5s linear infinite}
+@keyframes hl4k{0%{opacity:0}19.355%{opacity:0}21.161%{opacity:1}51.097%{opacity:1}52.903%{opacity:0}100%{opacity:0}}
+#hl5{animation:hl5k 15.5s linear infinite}
+@keyframes hl5k{0%{opacity:0}30.645%{opacity:0}32.258%{opacity:1}36.129%{opacity:1}37.742%{opacity:0}100%{opacity:0}}
+#hl6{animation:hl6k 15.5s linear infinite}
+@keyframes hl6k{0%{opacity:0}64.194%{opacity:0}65.806%{opacity:1}69.677%{opacity:1}71.29%{opacity:0}100%{opacity:0}}
+#specPatRow{animation:specPatRowk 15.5s linear infinite}
+@keyframes specPatRowk{0%{opacity:1}19.355%{opacity:1}21.29%{opacity:0.32}50.968%{opacity:0.32}52.903%{opacity:1}100%{opacity:1}}
+#specLitRow{animation:specLitRowk 15.5s linear infinite}
+@keyframes specLitRowk{0%{opacity:1}52.903%{opacity:1}54.839%{opacity:0.32}79.355%{opacity:0.32}81.29%{opacity:1}100%{opacity:1}}
+#out1{animation:out1k 15.5s linear infinite}
+@keyframes out1k{0%{opacity:0.22}30.645%{opacity:0.22}32.903%{opacity:1}100%{opacity:1}}
+#out2{animation:out2k 15.5s linear infinite}
+@keyframes out2k{0%{opacity:0.22}64.194%{opacity:0.22}66.452%{opacity:1}100%{opacity:1}}
+#notTried{animation:notTriedk 15.5s linear infinite}
+@keyframes notTriedk{0%{opacity:0}21.29%{opacity:0}22.903%{opacity:1}51.29%{opacity:1}52.903%{opacity:0}100%{opacity:0}}
+#chip1{animation:chip1k 15.5s linear infinite}
+@keyframes chip1k{0%{opacity:0;transform:translate(0px,0px)}22.581%{opacity:0;transform:translate(0px,0px)}23.613%{opacity:1;transform:translate(0px,0px)}24.363%{opacity:1;transform:translate(22.2px,13.0px)}25.113%{opacity:1;transform:translate(85.4px,44.3px)}25.863%{opacity:1;transform:translate(180.0px,75.5px)}26.613%{opacity:1;transform:translate(291.5px,88.5px)}27.363%{opacity:1;transform:translate(403.1px,75.5px)}28.113%{opacity:1;transform:translate(497.7px,44.3px)}28.863%{opacity:1;transform:translate(560.9px,13.0px)}29.613%{opacity:1;transform:translate(583.1px,0.0px)}30.645%{opacity:0;transform:translate(583.1px,0.0px)}100%{opacity:0;transform:translate(583.1px,0.0px)}}
+#chip2{animation:chip2k 15.5s linear infinite}
+@keyframes chip2k{0%{opacity:0;transform:translate(0px,0px)}56.129%{opacity:0;transform:translate(0px,0px)}57.161%{opacity:1;transform:translate(0px,0px)}57.911%{opacity:1;transform:translate(22.5px,9.4px)}58.661%{opacity:1;transform:translate(86.6px,32.2px)}59.411%{opacity:1;transform:translate(182.5px,55.1px)}60.161%{opacity:1;transform:translate(295.6px,64.5px)}60.911%{opacity:1;transform:translate(408.8px,55.1px)}61.661%{opacity:1;transform:translate(504.7px,32.3px)}62.411%{opacity:1;transform:translate(568.7px,9.4px)}63.161%{opacity:1;transform:translate(591.3px,0.0px)}64.194%{opacity:0;transform:translate(591.3px,0.0px)}100%{opacity:0;transform:translate(591.3px,0.0px)}}
+#nar7{animation:nar7k 15.5s linear infinite}
+@keyframes nar7k{0%{opacity:0}1.419%{opacity:1}17.935%{opacity:1}19.355%{opacity:0}100%{opacity:0}}
+#nar8{animation:nar8k 15.5s linear infinite}
+@keyframes nar8k{0%{opacity:0}19.355%{opacity:0}20.774%{opacity:1}51.484%{opacity:1}52.903%{opacity:0}100%{opacity:0}}
+#nar9{animation:nar9k 15.5s linear infinite}
+@keyframes nar9k{0%{opacity:0}52.903%{opacity:0}54.323%{opacity:1}79.871%{opacity:1}81.29%{opacity:0}100%{opacity:0}}
+#nar10{animation:nar10k 15.5s linear infinite}
+@keyframes nar10k{0%{opacity:0}81.29%{opacity:0}82.71%{opacity:1}100%{opacity:1}}</style>
+<rect x="1" y="1" width="958" height="302" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+<text x="26" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#0969da">INPUT</text>
+<rect x="24" y="64" width="252" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="310" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#9a6700">SHIFT SPEC</text>
+<rect x="308" y="64" width="316" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="658" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#1a7f37">OUTPUT</text>
+<rect x="656" y="64" width="280" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect id="hl1" class="a" x="32" y="97" width="236" height="23" rx="5" fill="#ddf4ff" opacity="0"/>
+<rect id="hl2" class="a" x="32" y="121" width="236" height="23" rx="5" fill="#ddf4ff" opacity="0"/>
+<rect id="hl3" class="a" x="316" y="97" width="300" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl4" class="a" x="316" y="121" width="300" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl5" class="a" x="664" y="97" width="264" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="hl6" class="a" x="664" y="121" width="264" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<text x="38" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="38" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "rating-primary": 1,</tspan></text>
+<text x="38" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "rating-quality": 2</tspan></text>
+<text x="38" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="322" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<g id="specPatRow" class="a"><text x="322" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "rating-*": "captured[]",</tspan></text></g>
+<g id="specLitRow" class="a"><text x="322" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "rating-primary": "explicit"</tspan></text></g>
+<text x="322" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="670" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<g id="out1" class="a"><text x="670" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "explicit": 1,</tspan></text></g>
+<g id="out2" class="a"><text x="670" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "captured": [2]</tspan></text></g>
+<text x="670" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<g id="notTried" class="a" opacity="0"><rect x="524.5" y="100.0" width="75" height="20" rx="10" fill="#ffebe9" stroke="#cf222e"/><text x="562" y="114.0" text-anchor="middle" font-size="11" font-weight="700" fill="#cf222e" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">not tried</text></g>
+<g id="chip1" class="a" opacity="0"><circle cx="205.1" cy="109.5" r="12.5" fill="#0969da"/><text x="205.1" y="113.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">1</text></g>
+<g id="chip2" class="a" opacity="0"><circle cx="205.1" cy="133.5" r="12.5" fill="#0969da"/><text x="205.1" y="137.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">2</text></g>
+<rect x="24" y="222" width="912" height="64" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect x="38" y="238" width="4" height="32" rx="2" fill="#d0d7de"/>
+<text id="nar7" class="a" x="54" y="260" font-size="14.5" fill="#1f2328" opacity="0">Two input keys meet a literal spec key and a pattern key. The order of decision is fixed.</text>
+<text id="nar8" class="a" x="54" y="260" font-size="14.5" fill="#1f2328" opacity="0">"rating-primary" equals the literal spec key, so that branch writes explicit; rating-* is not tried.</text>
+<text id="nar9" class="a" x="54" y="260" font-size="14.5" fill="#1f2328" opacity="0">No literal key matches "rating-quality": rating-* claims it and appends 2 to captured[].</text>
+<text id="nar10" class="a" x="54" y="260" font-size="14.5" fill="#1f2328">Literal keys win and short-circuit; rating-primary is never also written to captured.</text>
+<text x="24" y="32" class="sans" font-size="15" font-weight="700" fill="#1f2328">shift: a literal key wins over a wildcard</text>
+<circle cx="775.0" cy="27" r="4.5" fill="#0969da"/><text x="785.0" y="31.5" class="sans" font-size="12" fill="#656d76">input</text>
+<circle cx="834.0" cy="27" r="4.5" fill="#9a6700"/><text x="844.0" y="31.5" class="sans" font-size="12" fill="#656d76">spec</text>
+<circle cx="886.4" cy="27" r="4.5" fill="#1a7f37"/><text x="896.4" y="31.5" class="sans" font-size="12" fill="#656d76">output</text>
+</svg>

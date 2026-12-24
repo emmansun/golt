@@ -45,7 +45,7 @@ contracts and requires CLI `v0.8.0`.
 
 | Alias | Type | Maturity | Notes |
 | --- | --- | --- | --- |
-| `shift` | Shiftr | `[x]` | Largest surface: LHS match + RHS write path, 63 fixtures |
+| `shift` | Shiftr | `[x]` | Largest surface: left-hand side match + right-hand side write targets, 63 fixtures |
 | `default` | Defaultr | `[x]` | `[]` / `\|` / `*` syntax, array padding, precedence chain (13 fixtures) |
 | `modify-overwrite-beta` | Modifier.Overwritr | `[x]` | Writes on every key the spec cites (36 fixtures) |
 | `modify-overwrite` | Modifier.Overwritr | `[x]` | Same type, different alias |

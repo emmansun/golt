@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 424" width="960" height="424" role="img" aria-labelledby="t d">
+<title id="t">shift: @(2,id) reads from an ancestor</title>
+<desc id="d">Animation. order.id is copied to the top-level orderId. Then the * rule walks each element of order.items. For each item, @(2,id) climbs from the item to the items array and then to the order object, reads id and writes it to lines[&amp;1].orderId; sku is written to lines[&amp;1].sku. Synthetic @ keys are processed before literal keys, so orderId is emitted before sku. Output: orderId "A1", lines [{orderId "A1", sku "X"}, {orderId "A1", sku "Y"}].</desc>
+<style>text{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;font-size:13px;white-space:pre}
+.sans{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.a{transform-box:view-box}
+@media (prefers-reduced-motion: reduce){.a{animation:none !important}}
+#hl1{animation:hl1k 17s linear infinite}
+@keyframes hl1k{0%{opacity:0}4.706%{opacity:0}6.176%{opacity:1}15%{opacity:1}16.471%{opacity:0}25.882%{opacity:0}27.353%{opacity:1}29.118%{opacity:1}30.588%{opacity:0}45.882%{opacity:0}47.353%{opacity:1}49.118%{opacity:1}50.588%{opacity:0}100%{opacity:0}}
+#hl2{animation:hl2k 17s linear infinite}
+@keyframes hl2k{0%{opacity:0}16.471%{opacity:0}18.118%{opacity:1}41.882%{opacity:1}43.529%{opacity:0}100%{opacity:0}}
+#hl3{animation:hl3k 17s linear infinite}
+@keyframes hl3k{0%{opacity:0}43.529%{opacity:0}45.176%{opacity:1}60.706%{opacity:1}62.353%{opacity:0}100%{opacity:0}}
+#hl4{animation:hl4k 17s linear infinite}
+@keyframes hl4k{0%{opacity:0}4.706%{opacity:0}6.353%{opacity:1}14.824%{opacity:1}16.471%{opacity:0}100%{opacity:0}}
+#hl5{animation:hl5k 17s linear infinite}
+@keyframes hl5k{0%{opacity:0}16.471%{opacity:0}18.118%{opacity:1}63.059%{opacity:1}64.706%{opacity:0}100%{opacity:0}}
+#hl6{animation:hl6k 17s linear infinite}
+@keyframes hl6k{0%{opacity:0}30.588%{opacity:0}32.059%{opacity:1}38.529%{opacity:1}40%{opacity:0}51.765%{opacity:0}53.235%{opacity:1}55.588%{opacity:1}57.059%{opacity:0}100%{opacity:0}}
+#hl7{animation:hl7k 17s linear infinite}
+@keyframes hl7k{0%{opacity:0}16.471%{opacity:0}17.941%{opacity:1}29.118%{opacity:1}30.588%{opacity:0}44.118%{opacity:0}45.588%{opacity:1}49.118%{opacity:1}50.588%{opacity:0}100%{opacity:0}}
+#hl8{animation:hl8k 17s linear infinite}
+@keyframes hl8k{0%{opacity:0}12.941%{opacity:0}14.118%{opacity:1}16.471%{opacity:1}17.647%{opacity:0}100%{opacity:0}}
+#hl9{animation:hl9k 17s linear infinite}
+@keyframes hl9k{0%{opacity:0}38.235%{opacity:0}39.706%{opacity:1}42.059%{opacity:1}43.529%{opacity:0}100%{opacity:0}}
+#hl10{animation:hl10k 17s linear infinite}
+@keyframes hl10k{0%{opacity:0}57.059%{opacity:0}58.529%{opacity:1}60.882%{opacity:1}62.353%{opacity:0}100%{opacity:0}}
+#fl11{animation:fl11k 17s linear infinite}
+@keyframes fl11k{0%{opacity:0}12.941%{opacity:0}14.118%{opacity:1}15.882%{opacity:1}17.059%{opacity:0}100%{opacity:0}}
+#fl12{animation:fl12k 17s linear infinite}
+@keyframes fl12k{0%{opacity:0}32.941%{opacity:0}34.118%{opacity:1}35.294%{opacity:1}36.471%{opacity:0}100%{opacity:0}}
+#fl13{animation:fl13k 17s linear infinite}
+@keyframes fl13k{0%{opacity:0}38.235%{opacity:0}39.412%{opacity:1}40.588%{opacity:1}41.765%{opacity:0}100%{opacity:0}}
+#fl14{animation:fl14k 17s linear infinite}
+@keyframes fl14k{0%{opacity:0}50.588%{opacity:0}51.765%{opacity:1}52.353%{opacity:1}53.529%{opacity:0}100%{opacity:0}}
+#fl15{animation:fl15k 17s linear infinite}
+@keyframes fl15k{0%{opacity:0}57.059%{opacity:0}58.235%{opacity:1}59.412%{opacity:1}60.588%{opacity:0}100%{opacity:0}}
+#outTop{animation:outTopk 17s linear infinite}
+@keyframes outTopk{0%{opacity:0.22}12.941%{opacity:0.22}14.706%{opacity:1}100%{opacity:1}}
+#outRow0{animation:outRow0k 17s linear infinite}
+@keyframes outRow0k{0%{opacity:0.22}38.235%{opacity:0.22}40%{opacity:1}100%{opacity:1}}
+#outRow1{animation:outRow1k 17s linear infinite}
+@keyframes outRow1k{0%{opacity:0.22}57.059%{opacity:0.22}58.824%{opacity:1}100%{opacity:1}}
+#idx0{animation:idx0k 17s linear infinite}
+@keyframes idx0k{0%{opacity:0}17.059%{opacity:0}18.529%{opacity:1}42.059%{opacity:1}43.529%{opacity:0}100%{opacity:0}}
+#idx1{animation:idx1k 17s linear infinite}
+@keyframes idx1k{0%{opacity:0}44.118%{opacity:0}45.588%{opacity:1}63.235%{opacity:1}64.706%{opacity:0}100%{opacity:0}}
+#lvl0{animation:lvl0k 17s linear infinite}
+@keyframes lvl0k{0%{opacity:0}17.647%{opacity:0}18.824%{opacity:1}20.588%{opacity:1}21.765%{opacity:0}100%{opacity:0}}
+#lvl1{animation:lvl1k 17s linear infinite}
+@keyframes lvl1k{0%{opacity:0}21.765%{opacity:0}22.941%{opacity:1}24.118%{opacity:1}25.294%{opacity:0}100%{opacity:0}}
+#lvl2{animation:lvl2k 17s linear infinite}
+@keyframes lvl2k{0%{opacity:0}25.294%{opacity:0}26.471%{opacity:1}29.412%{opacity:1}30.588%{opacity:0}100%{opacity:0}}
+#chipTop{animation:chipTopk 17s linear infinite}
+@keyframes chipTopk{0%{opacity:0;transform:translate(0px,0px)}7.647%{opacity:0;transform:translate(0px,0px)}8.588%{opacity:1;transform:translate(0px,0px)}9.015%{opacity:1;transform:translate(23.8px,27.9px)}9.441%{opacity:1;transform:translate(91.6px,94.7px)}9.868%{opacity:1;transform:translate(193.1px,160.3px)}10.294%{opacity:1;transform:translate(312.8px,184.5px)}10.721%{opacity:1;transform:translate(432.5px,151.1px)}11.147%{opacity:1;transform:translate(533.9px,77.8px)}11.574%{opacity:1;transform:translate(601.7px,5.7px)}12%{opacity:1;transform:translate(625.5px,-24.0px)}12.941%{opacity:0;transform:translate(625.5px,-24.0px)}100%{opacity:0;transform:translate(625.5px,-24.0px)}}
+#chipA0{animation:chipA0k 17s linear infinite}
+@keyframes chipA0k{0%{opacity:0;transform:translate(0px,0px)}27.059%{opacity:0;transform:translate(0px,0px)}28%{opacity:1;transform:translate(0px,0px)}28.5%{opacity:1;transform:translate(24.7px,26.2px)}29%{opacity:1;transform:translate(95.1px,89.8px)}29.5%{opacity:1;transform:translate(200.4px,154.6px)}30%{opacity:1;transform:translate(324.5px,184.5px)}30.5%{opacity:1;transform:translate(448.7px,163.8px)}31%{opacity:1;transform:translate(554.0px,106.7px)}31.5%{opacity:1;transform:translate(624.4px,48.3px)}32%{opacity:1;transform:translate(649.1px,24.0px)}32.941%{opacity:0;transform:translate(649.1px,24.0px)}100%{opacity:0;transform:translate(649.1px,24.0px)}}
+#chipX{animation:chipXk 17s linear infinite}
+@keyframes chipXk{0%{opacity:0;transform:translate(0px,0px)}32.941%{opacity:0;transform:translate(0px,0px)}33.882%{opacity:1;transform:translate(0px,0px)}34.309%{opacity:1;transform:translate(27.4px,20.8px)}34.735%{opacity:1;transform:translate(105.4px,70.7px)}35.162%{opacity:1;transform:translate(222.2px,119.3px)}35.588%{opacity:1;transform:translate(359.9px,136.5px)}36.015%{opacity:1;transform:translate(497.6px,110.2px)}36.441%{opacity:1;transform:translate(614.3px,53.8px)}36.868%{opacity:1;transform:translate(692.4px,-1.3px)}37.294%{opacity:1;transform:translate(719.8px,-24.0px)}38.235%{opacity:0;transform:translate(719.8px,-24.0px)}100%{opacity:0;transform:translate(719.8px,-24.0px)}}
+#chipA1{animation:chipA1k 17s linear infinite}
+@keyframes chipA1k{0%{opacity:0;transform:translate(0px,0px)}45.294%{opacity:0;transform:translate(0px,0px)}46.235%{opacity:1;transform:translate(0px,0px)}46.662%{opacity:1;transform:translate(24.7px,25.3px)}47.088%{opacity:1;transform:translate(95.1px,87.3px)}47.515%{opacity:1;transform:translate(200.4px,151.8px)}47.941%{opacity:1;transform:translate(324.5px,184.5px)}48.368%{opacity:1;transform:translate(448.7px,170.2px)}48.794%{opacity:1;transform:translate(554.0px,121.2px)}49.221%{opacity:1;transform:translate(624.4px,69.7px)}49.647%{opacity:1;transform:translate(649.1px,48.0px)}50.588%{opacity:0;transform:translate(649.1px,48.0px)}100%{opacity:0;transform:translate(649.1px,48.0px)}}
+#chipY{animation:chipYk 17s linear infinite}
+@keyframes chipYk{0%{opacity:0;transform:translate(0px,0px)}52.353%{opacity:0;transform:translate(0px,0px)}53.294%{opacity:1;transform:translate(0px,0px)}53.647%{opacity:1;transform:translate(27.4px,17.3px)}54%{opacity:1;transform:translate(105.4px,58.7px)}54.353%{opacity:1;transform:translate(222.2px,98.9px)}54.706%{opacity:1;transform:translate(359.9px,112.5px)}55.059%{opacity:1;transform:translate(497.6px,89.7px)}55.412%{opacity:1;transform:translate(614.3px,41.8px)}55.765%{opacity:1;transform:translate(692.4px,-4.9px)}56.118%{opacity:1;transform:translate(719.8px,-24.0px)}57.059%{opacity:0;transform:translate(719.8px,-24.0px)}100%{opacity:0;transform:translate(719.8px,-24.0px)}}
+#nar16{animation:nar16k 17s linear infinite}
+@keyframes nar16k{0%{opacity:0}1.294%{opacity:1}14%{opacity:1}15.294%{opacity:0}100%{opacity:0}}
+#nar17{animation:nar17k 17s linear infinite}
+@keyframes nar17k{0%{opacity:0}15.294%{opacity:0}16.588%{opacity:1}37.529%{opacity:1}38.824%{opacity:0}100%{opacity:0}}
+#nar18{animation:nar18k 17s linear infinite}
+@keyframes nar18k{0%{opacity:0}38.824%{opacity:0}40.118%{opacity:1}64.588%{opacity:1}65.882%{opacity:0}100%{opacity:0}}
+#nar19{animation:nar19k 17s linear infinite}
+@keyframes nar19k{0%{opacity:0}65.882%{opacity:0}67.176%{opacity:1}100%{opacity:1}}</style>
+<rect x="1" y="1" width="958" height="422" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+<text x="26" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#0969da">INPUT</text>
+<rect x="24" y="64" width="248" height="232" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="307" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#9a6700">SHIFT SPEC</text>
+<rect x="305" y="64" width="288" height="232" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="628" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#1a7f37">OUTPUT</text>
+<rect x="626" y="64" width="310" height="232" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect id="hl1" class="a" x="32" y="121" width="232" height="23" rx="5" fill="#ddf4ff" opacity="0"/>
+<rect id="hl2" class="a" x="32" y="169" width="232" height="23" rx="5" fill="#fbefff" opacity="0"/>
+<rect id="hl3" class="a" x="32" y="193" width="232" height="23" rx="5" fill="#fbefff" opacity="0"/>
+<rect id="hl4" class="a" x="313" y="121" width="272" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl5" class="a" x="313" y="145" width="272" height="23" rx="5" fill="#fbefff" opacity="0"/>
+<rect id="hl6" class="a" x="313" y="169" width="272" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl7" class="a" x="313" y="193" width="272" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl8" class="a" x="634" y="97" width="294" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="hl9" class="a" x="634" y="145" width="294" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="hl10" class="a" x="634" y="169" width="294" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="fl11" class="a" x="741.05" y="97" width="33.4" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<rect id="fl12" class="a" x="764.6" y="145" width="33.4" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<rect id="fl13" class="a" x="866.65" y="145" width="25.549999999999997" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<rect id="fl14" class="a" x="764.6" y="169" width="33.4" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<rect id="fl15" class="a" x="866.65" y="169" width="25.549999999999997" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<text x="38" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="38" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "order": {</tspan></text>
+<text x="38" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    "id": "A1",</tspan></text>
+<text x="38" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    "items": [</tspan></text>
+<text x="38" y="186" class="mono" fill="#1f2328" xml:space="preserve"><tspan>      {"sku": "X"},</tspan></text>
+<text x="38" y="210" class="mono" fill="#1f2328" xml:space="preserve"><tspan>      {"sku": "Y"}</tspan></text>
+<text x="38" y="234" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    ]</tspan></text>
+<text x="38" y="258" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  }</tspan></text>
+<text x="38" y="282" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="319" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="319" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "order": {</tspan></text>
+<text x="319" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    "id": "orderId",</tspan></text>
+<text x="319" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    "items": {"*": {</tspan></text>
+<text x="319" y="186" class="mono" fill="#1f2328" xml:space="preserve"><tspan>      "sku": "lines[</tspan><tspan fill="#8250df">&amp;1</tspan><tspan>].sku",</tspan></text>
+<text x="319" y="210" class="mono" fill="#1f2328" xml:space="preserve"><tspan>      "</tspan><tspan fill="#8250df">@(2,id)</tspan><tspan>": "lines[</tspan><tspan fill="#8250df">&amp;1</tspan><tspan>].orderId"</tspan></text>
+<text x="319" y="234" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    }}</tspan></text>
+<text x="319" y="258" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  }</tspan></text>
+<text x="319" y="282" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="640" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<g id="outTop" class="a"><text x="640" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "orderId": "A1",</tspan></text></g>
+<text x="640" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "lines": [</tspan></text>
+<g id="outRow0" class="a"><text x="640" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    {"orderId": "A1", "sku": "X"},</tspan></text></g>
+<g id="outRow1" class="a"><text x="640" y="186" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    {"orderId": "A1", "sku": "Y"}</tspan></text></g>
+<text x="640" y="210" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  ]</tspan></text>
+<text x="640" y="234" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<g id="idx0" class="a" opacity="0"><rect x="527.0" y="148.0" width="56" height="20" rx="10" fill="#fbefff" stroke="#8250df"/><text x="555" y="162.0" text-anchor="middle" font-size="11" font-weight="700" fill="#8250df" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">&amp;1 = 0</text></g>
+<g id="idx1" class="a" opacity="0"><rect x="527.0" y="148.0" width="56" height="20" rx="10" fill="#fbefff" stroke="#8250df"/><text x="555" y="162.0" text-anchor="middle" font-size="11" font-weight="700" fill="#8250df" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">&amp;1 = 1</text></g>
+<g id="lvl0" class="a" opacity="0"><rect x="200.0" y="172.0" width="60" height="20" rx="10" fill="#fbefff" stroke="#8250df"/><text x="230" y="186.0" text-anchor="middle" font-size="10.5" font-weight="700" fill="#8250df" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">level 0</text></g>
+<g id="lvl1" class="a" opacity="0"><rect x="200.0" y="148.0" width="60" height="20" rx="10" fill="#fbefff" stroke="#8250df"/><text x="230" y="162.0" text-anchor="middle" font-size="10.5" font-weight="700" fill="#8250df" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">level 1</text></g>
+<g id="lvl2" class="a" opacity="0"><rect x="200.0" y="100.0" width="60" height="20" rx="10" fill="#fbefff" stroke="#8250df"/><text x="230" y="114.0" text-anchor="middle" font-size="10.5" font-weight="700" fill="#8250df" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">level 2</text></g>
+<g id="chipTop" class="a" opacity="0"><circle cx="132.2" cy="133.5" r="12.5" fill="#0969da"/><text x="132.2" y="137.7" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">A1</text></g>
+<g id="chipA0" class="a" opacity="0"><circle cx="132.2" cy="133.5" r="12.5" fill="#0969da"/><text x="132.2" y="137.7" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">A1</text></g>
+<g id="chipX" class="a" opacity="0"><circle cx="159.7" cy="181.5" r="12.5" fill="#0969da"/><text x="159.7" y="185.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">X</text></g>
+<g id="chipA1" class="a" opacity="0"><circle cx="132.2" cy="133.5" r="12.5" fill="#0969da"/><text x="132.2" y="137.7" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">A1</text></g>
+<g id="chipY" class="a" opacity="0"><circle cx="159.7" cy="205.5" r="12.5" fill="#0969da"/><text x="159.7" y="209.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">Y</text></g>
+<rect x="24" y="342" width="912" height="64" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect x="38" y="358" width="4" height="32" rx="2" fill="#d0d7de"/>
+<text id="nar16" class="a" x="54" y="380" font-size="14.5" fill="#1f2328" opacity="0">First the id rule copies order.id to the top-level orderId. Then the items walk starts.</text>
+<text id="nar17" class="a" x="54" y="380" font-size="14.5" fill="#1f2328" opacity="0">At an item node, @(2,id) climbs two matched levels: item → items → order, then reads id.</text>
+<text id="nar18" class="a" x="54" y="380" font-size="14.5" fill="#1f2328" opacity="0">A1 is written to each line. @ keys are synthetic children, so they run before sku — orderId comes first.</text>
+<text id="nar19" class="a" x="54" y="380" font-size="14.5" fill="#1f2328">Result: each line holds orderId from two levels up plus its own sku, and @ ran before sku in every line.</text>
+<text x="24" y="32" class="sans" font-size="15" font-weight="700" fill="#1f2328">shift: @(2,id) reads from an ancestor</text>
+<circle cx="775.0" cy="27" r="4.5" fill="#0969da"/><text x="785.0" y="31.5" class="sans" font-size="12" fill="#656d76">input</text>
+<circle cx="834.0" cy="27" r="4.5" fill="#9a6700"/><text x="844.0" y="31.5" class="sans" font-size="12" fill="#656d76">spec</text>
+<circle cx="886.4" cy="27" r="4.5" fill="#1a7f37"/><text x="896.4" y="31.5" class="sans" font-size="12" fill="#656d76">output</text>
+</svg>

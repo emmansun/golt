@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 532" width="960" height="532" role="img" aria-labelledby="t d">
+<title id="t">shift: what "" and null do on the right-hand side</title>
+<desc id="d">Animation with two rows. Row A: wrap.contents with right-hand side "" writes its value {"a": 1} at the output root, so the wrapper keys disappear and the output is {"a": 1}. Row B: right-hand side null claims input key a but writes nothing; only b is written, so the output is {"b": 2}.</desc>
+<style>text{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;font-size:13.5px;white-space:pre}
+.sans{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.a{transform-box:view-box}
+@media (prefers-reduced-motion: reduce){.a{animation:none !important}}
+#hl1{animation:hl1k 12.5s linear infinite}
+@keyframes hl1k{0%{opacity:0}4.8%{opacity:0}7.04%{opacity:1}20.16%{opacity:1}22.4%{opacity:0}100%{opacity:0}}
+#hl2{animation:hl2k 12.5s linear infinite}
+@keyframes hl2k{0%{opacity:0}4.8%{opacity:0}7.04%{opacity:1}20.16%{opacity:1}22.4%{opacity:0}100%{opacity:0}}
+#hl3{animation:hl3k 12.5s linear infinite}
+@keyframes hl3k{0%{opacity:0}19.2%{opacity:0}21.2%{opacity:1}25.2%{opacity:1}27.2%{opacity:0}100%{opacity:0}}
+#fl4{animation:fl4k 12.5s linear infinite}
+@keyframes fl4k{0%{opacity:0}19.2%{opacity:0}20.8%{opacity:1}22.4%{opacity:1}24%{opacity:0}100%{opacity:0}}
+#outA1{animation:outA1k 12.5s linear infinite}
+@keyframes outA1k{0%{opacity:0.22}19.2%{opacity:0.22}22%{opacity:1}100%{opacity:1}}
+#hl5{animation:hl5k 12.5s linear infinite}
+@keyframes hl5k{0%{opacity:0}35.2%{opacity:0}37.44%{opacity:1}45.76%{opacity:1}48%{opacity:0}100%{opacity:0}}
+#hl6{animation:hl6k 12.5s linear infinite}
+@keyframes hl6k{0%{opacity:0}35.2%{opacity:0}37.44%{opacity:1}45.76%{opacity:1}48%{opacity:0}100%{opacity:0}}
+#hl7{animation:hl7k 12.5s linear infinite}
+@keyframes hl7k{0%{opacity:0}48%{opacity:0}50.24%{opacity:1}60.16%{opacity:1}62.4%{opacity:0}100%{opacity:0}}
+#hl8{animation:hl8k 12.5s linear infinite}
+@keyframes hl8k{0%{opacity:0}48%{opacity:0}50.24%{opacity:1}60.16%{opacity:1}62.4%{opacity:0}100%{opacity:0}}
+#hl9{animation:hl9k 12.5s linear infinite}
+@keyframes hl9k{0%{opacity:0}59.2%{opacity:0}61.2%{opacity:1}64.4%{opacity:1}66.4%{opacity:0}100%{opacity:0}}
+#fl10{animation:fl10k 12.5s linear infinite}
+@keyframes fl10k{0%{opacity:0}59.2%{opacity:0}60.8%{opacity:1}62.4%{opacity:1}64%{opacity:0}100%{opacity:0}}
+#outB1{animation:outB1k 12.5s linear infinite}
+@keyframes outB1k{0%{opacity:0.22}59.2%{opacity:0.22}62%{opacity:1}100%{opacity:1}}
+#chipObj{animation:chipObjk 12.5s linear infinite}
+@keyframes chipObjk{0%{opacity:0;transform:translate(0px,0px)}9.6%{opacity:0;transform:translate(0px,0px)}10.88%{opacity:1;transform:translate(0px,0px)}11.76%{opacity:1;transform:translate(20.3px,12.6px)}12.64%{opacity:1;transform:translate(78.2px,42.7px)}13.52%{opacity:1;transform:translate(164.9px,71.5px)}14.4%{opacity:1;transform:translate(267.1px,80.5px)}15.28%{opacity:1;transform:translate(369.3px,62.4px)}16.16%{opacity:1;transform:translate(455.9px,25.8px)}17.04%{opacity:1;transform:translate(513.8px,-9.5px)}17.92%{opacity:1;transform:translate(534.1px,-24.0px)}19.2%{opacity:0;transform:translate(534.1px,-24.0px)}100%{opacity:0;transform:translate(534.1px,-24.0px)}}
+#chipOne{animation:chipOnek 12.5s linear infinite}
+@keyframes chipOnek{0%{opacity:0;transform:translate(0px,0px)}39.2%{opacity:0;transform:translate(0px,0px)}40.48%{opacity:1;transform:translate(0px,0px)}41.06%{opacity:1;transform:translate(13.4px,9.3px)}41.64%{opacity:1;transform:translate(51.4px,33.1px)}42.22%{opacity:1;transform:translate(108.3px,61.4px)}42.8%{opacity:1;transform:translate(175.4px,83.5px)}43.38%{opacity:1;transform:translate(242.6px,93.4px)}43.96%{opacity:1;transform:translate(299.5px,92.1px)}44.54%{opacity:1;transform:translate(337.5px,86.4px)}45.12%{opacity:1;transform:translate(350.9px,83.5px)}46.4%{opacity:0;transform:translate(350.9px,83.5px)}100%{opacity:0;transform:translate(350.9px,83.5px)}}
+#notWritten{animation:notWrittenk 12.5s linear infinite}
+@keyframes notWrittenk{0%{opacity:0}47.2%{opacity:0}48.96%{opacity:1}51.84%{opacity:1}53.6%{opacity:0}100%{opacity:0}}
+#chipTwo{animation:chipTwok 12.5s linear infinite}
+@keyframes chipTwok{0%{opacity:0;transform:translate(0px,0px)}52%{opacity:0;transform:translate(0px,0px)}53.28%{opacity:1;transform:translate(0px,0px)}53.86%{opacity:1;transform:translate(24.2px,9.6px)}54.44%{opacity:1;transform:translate(93.1px,32.2px)}55.02%{opacity:1;transform:translate(196.3px,53.6px)}55.6%{opacity:1;transform:translate(318.0px,59.5px)}56.18%{opacity:1;transform:translate(439.7px,44.4px)}56.76%{opacity:1;transform:translate(542.9px,15.3px)}57.34%{opacity:1;transform:translate(611.8px,-12.6px)}57.92%{opacity:1;transform:translate(636.0px,-24.0px)}59.2%{opacity:0;transform:translate(636.0px,-24.0px)}100%{opacity:0;transform:translate(636.0px,-24.0px)}}
+#nar11{animation:nar11k 12.5s linear infinite}
+@keyframes nar11k{0%{opacity:0}1.76%{opacity:1}33.44%{opacity:1}35.2%{opacity:0}100%{opacity:0}}
+#nar12{animation:nar12k 12.5s linear infinite}
+@keyframes nar12k{0%{opacity:0}35.2%{opacity:0}36.96%{opacity:1}63.84%{opacity:1}65.6%{opacity:0}100%{opacity:0}}
+#nar13{animation:nar13k 12.5s linear infinite}
+@keyframes nar13k{0%{opacity:0}65.6%{opacity:0}67.36%{opacity:1}100%{opacity:1}}</style>
+<rect x="1" y="1" width="958" height="530" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+<text x="24" y="54" font-size="13" fill="#1f2328" xml:space="preserve"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &quot;DejaVu Sans Mono&quot;, &quot;Liberation Mono&quot;, monospace" font-size="14" fill="#9a6700">""</tspan><tspan> writes at the output root — the wrapper keys disappear (unwrap).</tspan></text>
+<text x="24" y="262" font-size="13" fill="#1f2328" xml:space="preserve"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &quot;DejaVu Sans Mono&quot;, &quot;Liberation Mono&quot;, monospace" font-size="14" fill="#cf222e">null</tspan><tspan> matches an input key but writes nothing: the value is discarded.</tspan></text>
+<text x="26" y="76" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#0969da">INPUT</text>
+<rect x="24" y="84" width="236" height="136" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="342" y="76" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#9a6700">SHIFT SPEC</text>
+<rect x="340" y="84" width="240" height="136" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="662" y="76" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#1a7f37">OUTPUT</text>
+<rect x="660" y="84" width="276" height="136" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect id="hl1" class="a" x="32" y="141" width="220" height="23" rx="5" fill="#ddf4ff" opacity="0"/>
+<rect id="hl2" class="a" x="348" y="141" width="224" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl3" class="a" x="668" y="117" width="260" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="fl4" class="a" x="730.05" y="117" width="10.15" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<text x="38" y="110" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="38" y="134" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "wrap": {</tspan></text>
+<text x="38" y="158" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    "contents": {"a": 1}</tspan></text>
+<text x="38" y="182" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  }</tspan></text>
+<text x="38" y="206" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="354" y="110" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="354" y="134" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "wrap": {</tspan></text>
+<text x="354" y="158" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    "contents": </tspan><tspan fill="#9a6700">""</tspan></text>
+<text x="354" y="182" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  }</tspan></text>
+<text x="354" y="206" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="674" y="110" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<g id="outA1" class="a"><text x="674" y="134" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "a": 1</tspan></text></g>
+<text x="674" y="158" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="26" y="284" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#0969da">INPUT</text>
+<rect x="24" y="292" width="236" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="342" y="284" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#9a6700">SHIFT SPEC</text>
+<rect x="340" y="292" width="240" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="662" y="284" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#1a7f37">OUTPUT</text>
+<rect x="660" y="292" width="276" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect id="hl5" class="a" x="32" y="325" width="220" height="23" rx="5" fill="#ddf4ff" opacity="0"/>
+<rect id="hl6" class="a" x="348" y="325" width="224" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl7" class="a" x="32" y="349" width="220" height="23" rx="5" fill="#ddf4ff" opacity="0"/>
+<rect id="hl8" class="a" x="348" y="349" width="224" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl9" class="a" x="668" y="325" width="260" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="fl10" class="a" x="730.05" y="325" width="10.15" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<text x="38" y="318" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="38" y="342" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "a": 1,</tspan></text>
+<text x="38" y="366" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "b": 2</tspan></text>
+<text x="38" y="390" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="354" y="318" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="354" y="342" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "a": </tspan><tspan fill="#cf222e">null</tspan><tspan>,</tspan></text>
+<text x="354" y="366" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "b": "b"</tspan></text>
+<text x="354" y="390" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="674" y="318" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<g id="outB1" class="a"><text x="674" y="342" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "b": 2</tspan></text></g>
+<text x="674" y="366" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<g id="chipObj" class="a" opacity="0"><rect x="162.0" y="141.5" width="78" height="24" rx="7" fill="#0969da"/><text x="201" y="157.7" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">{"a": 1}</text></g>
+<g id="chipOne" class="a" opacity="0"><circle cx="99.1" cy="337.5" r="12.5" fill="#0969da"/><text x="99.1" y="341.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">1</text></g>
+<g id="notWritten" class="a" opacity="0"><rect x="515.5" y="411.0" width="89" height="20" rx="10" fill="#ffebe9" stroke="#cf222e"/><text x="560" y="425.0" text-anchor="middle" font-size="11" font-weight="700" fill="#cf222e" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">not written</text></g>
+<g id="chipTwo" class="a" opacity="0"><circle cx="99.1" cy="361.5" r="12.5" fill="#0969da"/><text x="99.1" y="365.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">2</text></g>
+<rect x="24" y="450" width="912" height="64" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect x="38" y="466" width="4" height="32" rx="2" fill="#d0d7de"/>
+<text id="nar11" class="a" x="54" y="488" font-size="14.5" fill="#1f2328" opacity="0">An empty string path "" writes the matched value at the output root: the wrapper keys disappear.</text>
+<text id="nar12" class="a" x="54" y="488" font-size="14.5" fill="#1f2328" opacity="0">null claims an input key but writes nothing; with a discarded, only b is written.</text>
+<text id="nar13" class="a" x="54" y="488" font-size="14.5" fill="#1f2328">Two special right-hand sides: "" writes at the root, null matches and discards.</text>
+<text x="24" y="32" class="sans" font-size="15" font-weight="700" fill="#1f2328">shift: what "" and null do on the right-hand side</text>
+<circle cx="775.0" cy="27" r="4.5" fill="#0969da"/><text x="785.0" y="31.5" class="sans" font-size="12" fill="#656d76">input</text>
+<circle cx="834.0" cy="27" r="4.5" fill="#9a6700"/><text x="844.0" y="31.5" class="sans" font-size="12" fill="#656d76">spec</text>
+<circle cx="886.4" cy="27" r="4.5" fill="#1a7f37"/><text x="896.4" y="31.5" class="sans" font-size="12" fill="#656d76">output</text>
+</svg>

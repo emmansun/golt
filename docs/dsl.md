@@ -268,19 +268,26 @@ not the input's. Each operation's chapter below explains its own rules; the
 
 ## shift
 
-`shift` is the largest and most used operation. Its spec has two sides:
+`shift` is the largest and most used operation. Its spec has two sides — the
+**left-hand side** (**LHS**), matched against the input, and the
+**right-hand side** (**RHS**), which decides what is written to the output:
 
 - **Left-hand side keys** form a tree that is matched against the input, level
   by level. Structure in the tree follows structure in the input: an object key
   follows an object member, `*` follows any member or array index.
-- **Right-hand side string values** are write paths in the output, written in
-  dot notation: `lines[&1].code` means "field `code` of object at index `&1` of
-  array `lines`".
+- **Right-hand side values** are write targets in the output, written in dot
+  notation: a path string such as `lines[&1].code` means "field `code` of
+  object at index `&1` of array `lines`". `null` discards the matched value,
+  and an array of paths writes the same value to several places.
 
 When a left-hand side node is reached with a value, the right-hand side at that
-node says where to write that value. Literal keys in the tree copy the same key
-to the same depth; computed keys and computed write paths are what make the
-language worth learning.
+node says where — or whether — to write that value. Literal keys in the tree
+copy the same key to the same depth; computed keys and computed write paths
+are what make the language worth learning.
+
+A few subsections below include a looping animated diagram. When animation is
+unavailable, the still frame shows the finished state, and the caption under it
+states the result.
 
 ### The plain case
 
@@ -340,6 +347,13 @@ The short-circuit in rule 1 is worth an example. Input
 
 produces `{"explicit":1,"captured":[2]}`. `rating-primary` matches the literal
 key and is written to `explicit`; it is not also written to `captured[]`.
+
+![Animated walkthrough: a literal key beats a wildcard](images/shift-wildcard-precedence.svg)
+
+*Animation — `rating-primary` hits the literal rule and writes `explicit`; the
+pattern rule `rating-*` is not tried for it. Only `rating-quality` falls through
+to `rating-*`, which appends `2` to `captured`. Output:
+`{"explicit":1,"captured":[2]}`.*
 
 ### Wildcard copies, and why `*` is not recursion
 
@@ -401,6 +415,12 @@ flowchart TB
   L3 -.->|"&0 here would be sku"| N0["not used by this path"]
   L2 -->|"the qty rule also uses &1 = 0"| OUT2["lines 0: qty 2"]
 ```
+
+![Animated walkthrough: &1 keeps array elements aligned](images/shift-array-alignment.svg)
+
+*Animation — item 0 matches with `&1 = 0`, so `sku` goes to `lines[0].code` and
+`qty` to `lines[0].qty`; item 1 matches with `&1 = 1` and fills `lines[1]`.
+Output: `{"lines":[{"code":"X","qty":2},{"code":"Y","qty":5}]}`.*
 
 Two other ways to write an array, and when to use which:
 
@@ -479,6 +499,12 @@ level 2 is `order`; reading `id` there yields `"A1"`. Notice that `orderId`
 appears before `sku` in each line although the spec lists `sku` first: `@`
 keys are synthetic children and are run before the normal children of a node.
 
+![Animated walkthrough: @(2,id) reads an ancestor value](images/shift-transpose-lookup.svg)
+
+*Animation — at each item, `@(2,id)` climbs item → `items` → `order`, reads
+`id`, and writes `A1` to `lines[&1].orderId` before `sku` is written. Output:
+`{"orderId":"A1","lines":[{"orderId":"A1","sku":"X"},{"orderId":"A1","sku":"Y"}]}`.*
+
 ### Synthetic children: `$` and `#`
 
 Two more keys do not read the input at all; they produce a value from the walk
@@ -511,10 +537,21 @@ the wildcard. Children of a scalar are matched against its text — that is how
 matches seen so far at level `n`. It is how a spec generates its own indexes
 (`a[#2]`) instead of copying one from the input.
 
+![Animated walkthrough: $ emits the matched key](images/shift-synthetic-dollar.svg)
+
+*Animation — `$` appends the key that matched, not the value: `a`, then `b`.
+Output: `{"keys":["a","b"]}`; the values `1` and `2` are never read.*
+
+![Animated walkthrough: # writes a constant per branch](images/shift-synthetic-constant.svg)
+
+*Animation — with `status` = `active` the literal branch writes the constant
+`ACTIVE`; with `status` = `paused` the `*` branch writes `OTHER`. Outputs:
+`{"statusLabel":"ACTIVE"}` and `{"statusLabel":"OTHER"}`.*
+
 ### Write paths in detail
 
-A right-hand side value is a string path in the output. The same path syntax
-works for every element:
+A right-hand side value is usually a string path in the output. The same path
+syntax works for every element:
 
 | Write path | Meaning |
 | --- | --- |
@@ -540,6 +577,12 @@ Three right-hand sides are special cases:
   `{"id":["id","ids[]"]}` on `{"id":"A1"}` produces
   `{"id":"A1","ids":["A1"]}`.
 
+![Animated walkthrough: "" and null on the right-hand side](images/shift-special-rhs.svg)
+
+*Animation — top row: `""` writes `{"a":1}` at the output root, so the wrapper
+keys disappear. Bottom row: `null` claims key `a` and writes nothing, so only
+`b` reaches the output. Outputs: `{"a":1}` and `{"b":2}`.*
+
 ### Two rules, one path: the implicit array
 
 When several writes land on the same final place, `shift` merges them with a
@@ -557,6 +600,12 @@ Input `{"a":"x","b":"y"}` with `{"a":"both","b":"both"}` produces
 `{"both":["x","y"]}` — the first write sets `"x"`, the second turns that scalar
 into `["x","y"]`. Writes happen in input order, so the array is in input order,
 not in spec order.
+
+![Animated walkthrough: two writes to one path build an array](images/shift-implicit-array.svg)
+
+*Animation — first write: `both` is absent, so it becomes the scalar `"x"`.
+Second write: `both` already holds a scalar, so it becomes `[old, v]`, which is
+`["x","y"]`. Output: `{"both":["x","y"]}`.*
 
 A write path that names an array slot creates the array on the first write
 instead:
@@ -1439,11 +1488,15 @@ rule claimed, and which rules no input ever exercised. The
 
 ## Cheat sheet
 
+In the tables below, **LHS** (left-hand side) is the match side of a `shift`
+rule's spec tree, and **RHS** (right-hand side) is its write target in the
+output: a path string, `null` to discard, or an array of paths.
+
 ### Operations
 
 | Operation | Spec walks | Notes |
 | --- | --- | --- |
-| `shift` | input | LHS match tree -> RHS write paths; output is only what was written |
+| `shift` | input | LHS match tree -> RHS write targets; output is only what was written |
 | `default` | spec | literal, then `a\|b`, then `*`; overwrites `null` |
 | `modify-overwrite-beta` | spec | writes always |
 | `modify-default-beta` | spec | writes when missing or `null` |

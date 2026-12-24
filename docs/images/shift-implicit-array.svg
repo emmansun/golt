@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 394" width="960" height="394" role="img" aria-labelledby="t d">
+<title id="t">shift: two rules writing the same path</title>
+<desc id="d">Animation. Input key "a" with value "x" and key "b" with value "y" both write to the output path both. First write: both is absent, so it is set to the scalar "x". Second write: both already holds a scalar, so it becomes [old, v]: ["x", "y"]. Output: both = ["x", "y"].</desc>
+<style>text{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;font-size:13.5px;white-space:pre}
+.sans{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.a{transform-box:view-box}
+@media (prefers-reduced-motion: reduce){.a{animation:none !important}}
+#hl1{animation:hl1k 13s linear infinite}
+@keyframes hl1k{0%{opacity:0}26.154%{opacity:0}28.077%{opacity:1}45.769%{opacity:1}47.692%{opacity:0}100%{opacity:0}}
+#hl2{animation:hl2k 13s linear infinite}
+@keyframes hl2k{0%{opacity:0}52.308%{opacity:0}54.231%{opacity:1}71.923%{opacity:1}73.846%{opacity:0}100%{opacity:0}}
+#hl3{animation:hl3k 13s linear infinite}
+@keyframes hl3k{0%{opacity:0}23.077%{opacity:0}25.231%{opacity:1}39.385%{opacity:1}41.538%{opacity:0}100%{opacity:0}}
+#hl4{animation:hl4k 13s linear infinite}
+@keyframes hl4k{0%{opacity:0}23.077%{opacity:0}25.231%{opacity:1}39.385%{opacity:1}41.538%{opacity:0}100%{opacity:0}}
+#hl5{animation:hl5k 13s linear infinite}
+@keyframes hl5k{0%{opacity:0}50%{opacity:0}52.154%{opacity:1}62.462%{opacity:1}64.615%{opacity:0}100%{opacity:0}}
+#hl6{animation:hl6k 13s linear infinite}
+@keyframes hl6k{0%{opacity:0}50%{opacity:0}52.154%{opacity:1}62.462%{opacity:1}64.615%{opacity:0}100%{opacity:0}}
+#hl7{animation:hl7k 13s linear infinite}
+@keyframes hl7k{0%{opacity:0}35.385%{opacity:0}37.308%{opacity:1}39.615%{opacity:1}41.538%{opacity:0}63.077%{opacity:0}65%{opacity:1}68.846%{opacity:1}70.769%{opacity:0}100%{opacity:0}}
+#outA{animation:outAk 13s linear infinite}
+@keyframes outAk{0%{opacity:0}35.385%{opacity:0}37.308%{opacity:1}63.077%{opacity:1}64.231%{opacity:0}100%{opacity:0}}
+#outB{animation:outBk 13s linear infinite}
+@keyframes outBk{0%{opacity:0}64.231%{opacity:0}66.154%{opacity:1}100%{opacity:1}}
+#chipX{animation:chipXk 13s linear infinite}
+@keyframes chipXk{0%{opacity:0;transform:translate(0px,0px)}26.154%{opacity:0;transform:translate(0px,0px)}27.385%{opacity:1;transform:translate(0px,0px)}28.231%{opacity:1;transform:translate(23.9px,16.5px)}29.077%{opacity:1;transform:translate(92.0px,56.3px)}29.923%{opacity:1;transform:translate(194.0px,96.0px)}30.769%{opacity:1;transform:translate(314.2px,112.5px)}31.615%{opacity:1;transform:translate(434.5px,96.0px)}32.462%{opacity:1;transform:translate(536.4px,56.3px)}33.308%{opacity:1;transform:translate(604.5px,16.5px)}34.154%{opacity:1;transform:translate(628.5px,0.0px)}35.385%{opacity:0;transform:translate(628.5px,0.0px)}100%{opacity:0;transform:translate(628.5px,0.0px)}}
+#chipY{animation:chipYk 13s linear infinite}
+@keyframes chipYk{0%{opacity:0;transform:translate(0px,0px)}53.077%{opacity:0;transform:translate(0px,0px)}54.308%{opacity:1;transform:translate(0px,0px)}55.25%{opacity:1;transform:translate(25.8px,13.8px)}56.192%{opacity:1;transform:translate(99.2px,46.7px)}57.135%{opacity:1;transform:translate(209.1px,78.4px)}58.077%{opacity:1;transform:translate(338.7px,88.5px)}59.019%{opacity:1;transform:translate(468.3px,69.2px)}59.962%{opacity:1;transform:translate(578.2px,29.8px)}60.904%{opacity:1;transform:translate(651.6px,-8.4px)}61.846%{opacity:1;transform:translate(677.4px,-24.0px)}63.077%{opacity:0;transform:translate(677.4px,-24.0px)}100%{opacity:0;transform:translate(677.4px,-24.0px)}}
+#nar8{animation:nar8k 13s linear infinite}
+@keyframes nar8k{0%{opacity:0}1.692%{opacity:1}21.385%{opacity:1}23.077%{opacity:0}100%{opacity:0}}
+#nar9{animation:nar9k 13s linear infinite}
+@keyframes nar9k{0%{opacity:0}23.077%{opacity:0}24.769%{opacity:1}48.308%{opacity:1}50%{opacity:0}100%{opacity:0}}
+#nar10{animation:nar10k 13s linear infinite}
+@keyframes nar10k{0%{opacity:0}50%{opacity:0}51.692%{opacity:1}73.692%{opacity:1}75.385%{opacity:0}100%{opacity:0}}
+#nar11{animation:nar11k 13s linear infinite}
+@keyframes nar11k{0%{opacity:0}75.385%{opacity:0}77.077%{opacity:1}100%{opacity:1}}</style>
+<rect x="1" y="1" width="958" height="392" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+<text x="26" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#0969da">INPUT</text>
+<rect x="24" y="64" width="236" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="328" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#9a6700">SHIFT SPEC</text>
+<rect x="326" y="64" width="236" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="630" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#1a7f37">OUTPUT</text>
+<rect x="628" y="64" width="308" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect x="24" y="248" width="292" height="48" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect id="hl1" class="a" x="25.5" y="249.5" width="289" height="45" rx="9" fill="#fff8c5" stroke="#9a6700" stroke-width="1.2" opacity="0"/>
+<text x="40" y="276.5" font-size="13" fill="#1f2328">not there yet → set it to v</text>
+<rect x="334" y="248" width="292" height="48" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="350" y="276.5" font-size="13" fill="#1f2328">already an array → append v</text>
+<rect x="644" y="248" width="292" height="48" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect id="hl2" class="a" x="645.5" y="249.5" width="289" height="45" rx="9" fill="#fff8c5" stroke="#9a6700" stroke-width="1.2" opacity="0"/>
+<text x="660" y="276.5" font-size="13" fill="#1f2328">already a scalar or object → [old, v]</text>
+<rect id="hl3" class="a" x="32" y="97" width="220" height="23" rx="5" fill="#ddf4ff" opacity="0"/>
+<rect id="hl4" class="a" x="334" y="97" width="220" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl5" class="a" x="32" y="121" width="220" height="23" rx="5" fill="#ddf4ff" opacity="0"/>
+<rect id="hl6" class="a" x="334" y="121" width="220" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl7" class="a" x="636" y="97" width="292" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<text x="38" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="38" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "a": "x",</tspan></text>
+<text x="38" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "b": "y"</tspan></text>
+<text x="38" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="340" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="340" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "a": "both",</tspan></text>
+<text x="340" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "b": "both"</tspan></text>
+<text x="340" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="642" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text id="outA" class="mono a" x="642" y="114" fill="#1f2328" xml:space="preserve" opacity="0"><tspan>  "both": "x"</tspan></text>
+<text id="outB" class="mono a" x="642" y="114" fill="#1f2328" xml:space="preserve" opacity="1"><tspan>  "both": ["x", "y"]</tspan></text>
+<text x="642" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<g id="chipX" class="a" opacity="0"><circle cx="107.3" cy="109.5" r="12.5" fill="#0969da"/><text x="107.3" y="113.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">x</text></g>
+<g id="chipY" class="a" opacity="0"><circle cx="107.3" cy="133.5" r="12.5" fill="#0969da"/><text x="107.3" y="137.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">y</text></g>
+<rect x="24" y="312" width="912" height="64" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect x="38" y="328" width="4" height="32" rx="2" fill="#d0d7de"/>
+<text id="nar8" class="a" x="54" y="350" font-size="14.5" fill="#1f2328" opacity="0">Two rules write to the same output path both. What ends up there depends on what is already there.</text>
+<text id="nar9" class="a" x="54" y="350" font-size="14.5" fill="#1f2328" opacity="0">First write: both is absent, so it is set to the scalar "x".</text>
+<text id="nar10" class="a" x="54" y="350" font-size="14.5" fill="#1f2328" opacity="0">Second write: both already holds a scalar, so it becomes [old, v]: ["x", "y"].</text>
+<text id="nar11" class="a" x="54" y="350" font-size="14.5" fill="#1f2328">Writing twice to a plain path builds an array in input order — it does not overwrite.</text>
+<text x="24" y="32" class="sans" font-size="15" font-weight="700" fill="#1f2328">shift: two rules writing the same path</text>
+<circle cx="775.0" cy="27" r="4.5" fill="#0969da"/><text x="785.0" y="31.5" class="sans" font-size="12" fill="#656d76">input</text>
+<circle cx="834.0" cy="27" r="4.5" fill="#9a6700"/><text x="844.0" y="31.5" class="sans" font-size="12" fill="#656d76">spec</text>
+<circle cx="886.4" cy="27" r="4.5" fill="#1a7f37"/><text x="896.4" y="31.5" class="sans" font-size="12" fill="#656d76">output</text>
+</svg>

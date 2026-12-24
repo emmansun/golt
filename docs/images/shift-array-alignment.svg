@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="t d">
+<title id="t">shift: &amp;1 keeps array elements aligned</title>
+<desc id="d">Animation. Input items[0] has sku "X" and qty 2; items[1] has sku "Y" and qty 5. The shift rule rewrites sku to lines[&amp;1].code and qty to lines[&amp;1].qty, where &amp;1 is the index of the matched item. Output: lines[0] code X qty 2, lines[1] code Y qty 5.</desc>
+<style>text{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;font-size:13.5px;white-space:pre}
+.sans{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.a{transform-box:view-box}
+@media (prefers-reduced-motion: reduce){.a{animation:none !important}}
+#hl1{animation:hl1k 15.5s linear infinite}
+@keyframes hl1k{0%{opacity:0}16.774%{opacity:0}18.581%{opacity:1}49.161%{opacity:1}50.968%{opacity:0}100%{opacity:0}}
+#hl2{animation:hl2k 15.5s linear infinite}
+@keyframes hl2k{0%{opacity:0}51.613%{opacity:0}53.419%{opacity:1}74.968%{opacity:1}76.774%{opacity:0}100%{opacity:0}}
+#hl3{animation:hl3k 15.5s linear infinite}
+@keyframes hl3k{0%{opacity:0}16.774%{opacity:0}18.581%{opacity:1}49.161%{opacity:1}50.968%{opacity:0}100%{opacity:0}}
+#hl4{animation:hl4k 15.5s linear infinite}
+@keyframes hl4k{0%{opacity:0}51.613%{opacity:0}53.419%{opacity:1}74.968%{opacity:1}76.774%{opacity:0}100%{opacity:0}}
+#hl5{animation:hl5k 15.5s linear infinite}
+@keyframes hl5k{0%{opacity:0}19.355%{opacity:0}21.161%{opacity:1}30.452%{opacity:1}32.258%{opacity:0}100%{opacity:0}}
+#hl6{animation:hl6k 15.5s linear infinite}
+@keyframes hl6k{0%{opacity:0}32.903%{opacity:0}34.71%{opacity:1}49.161%{opacity:1}50.968%{opacity:0}100%{opacity:0}}
+#hl7{animation:hl7k 15.5s linear infinite}
+@keyframes hl7k{0%{opacity:0}53.548%{opacity:0}55.355%{opacity:1}61.419%{opacity:1}63.226%{opacity:0}100%{opacity:0}}
+#hl8{animation:hl8k 15.5s linear infinite}
+@keyframes hl8k{0%{opacity:0}63.871%{opacity:0}65.677%{opacity:1}73.677%{opacity:1}75.484%{opacity:0}100%{opacity:0}}
+#hl9{animation:hl9k 15.5s linear infinite}
+@keyframes hl9k{0%{opacity:0}43.226%{opacity:0}44.839%{opacity:1}47.419%{opacity:1}49.032%{opacity:0}100%{opacity:0}}
+#hl10{animation:hl10k 15.5s linear infinite}
+@keyframes hl10k{0%{opacity:0}72.258%{opacity:0}73.871%{opacity:1}76.452%{opacity:1}78.065%{opacity:0}100%{opacity:0}}
+#fl11{animation:fl11k 15.5s linear infinite}
+@keyframes fl11k{0%{opacity:0}29.677%{opacity:0}30.968%{opacity:1}32.903%{opacity:1}34.194%{opacity:0}100%{opacity:0}}
+#fl12{animation:fl12k 15.5s linear infinite}
+@keyframes fl12k{0%{opacity:0}43.226%{opacity:0}44.516%{opacity:1}46.452%{opacity:1}47.742%{opacity:0}100%{opacity:0}}
+#fl13{animation:fl13k 15.5s linear infinite}
+@keyframes fl13k{0%{opacity:0}62.581%{opacity:0}63.871%{opacity:1}65.161%{opacity:1}66.452%{opacity:0}100%{opacity:0}}
+#fl14{animation:fl14k 15.5s linear infinite}
+@keyframes fl14k{0%{opacity:0}72.258%{opacity:0}73.548%{opacity:1}74.839%{opacity:1}76.129%{opacity:0}100%{opacity:0}}
+#outRow0{animation:outRow0k 15.5s linear infinite}
+@keyframes outRow0k{0%{opacity:0.22}43.226%{opacity:0.22}45.484%{opacity:1}100%{opacity:1}}
+#outRow1{animation:outRow1k 15.5s linear infinite}
+@keyframes outRow1k{0%{opacity:0.22}72.258%{opacity:0.22}74.516%{opacity:1}100%{opacity:1}}
+#idx0{animation:idx0k 15.5s linear infinite}
+@keyframes idx0k{0%{opacity:0}18.71%{opacity:0}20.323%{opacity:1}49.355%{opacity:1}50.968%{opacity:0}100%{opacity:0}}
+#idx1{animation:idx1k 15.5s linear infinite}
+@keyframes idx1k{0%{opacity:0}52.903%{opacity:0}54.516%{opacity:1}75.161%{opacity:1}76.774%{opacity:0}100%{opacity:0}}
+#chipX{animation:chipXk 15.5s linear infinite}
+@keyframes chipXk{0%{opacity:0;transform:translate(0px,0px)}21.935%{opacity:0;transform:translate(0px,0px)}22.968%{opacity:1;transform:translate(0px,0px)}23.677%{opacity:1;transform:translate(24.8px,23.5px)}24.387%{opacity:1;transform:translate(95.5px,80.2px)}25.097%{opacity:1;transform:translate(201.3px,137.0px)}25.806%{opacity:1;transform:translate(326.1px,160.5px)}26.516%{opacity:1;transform:translate(450.9px,137.0px)}27.226%{opacity:1;transform:translate(556.6px,80.3px)}27.935%{opacity:1;transform:translate(627.3px,23.5px)}28.645%{opacity:1;transform:translate(652.1px,0.0px)}29.677%{opacity:0;transform:translate(652.1px,0.0px)}100%{opacity:0;transform:translate(652.1px,0.0px)}}
+#chip2{animation:chip2k 15.5s linear infinite}
+@keyframes chip2k{0%{opacity:0;transform:translate(0px,0px)}35.484%{opacity:0;transform:translate(0px,0px)}36.516%{opacity:1;transform:translate(0px,0px)}37.226%{opacity:1;transform:translate(24.8px,23.5px)}37.935%{opacity:1;transform:translate(95.5px,80.2px)}38.645%{opacity:1;transform:translate(201.3px,137.0px)}39.355%{opacity:1;transform:translate(326.1px,160.5px)}40.065%{opacity:1;transform:translate(450.9px,137.0px)}40.774%{opacity:1;transform:translate(556.6px,80.3px)}41.484%{opacity:1;transform:translate(627.3px,23.5px)}42.194%{opacity:1;transform:translate(652.2px,0.0px)}43.226%{opacity:0;transform:translate(652.2px,0.0px)}100%{opacity:0;transform:translate(652.2px,0.0px)}}
+#chipY{animation:chipYk 15.5s linear infinite}
+@keyframes chipYk{0%{opacity:0;transform:translate(0px,0px)}55.484%{opacity:0;transform:translate(0px,0px)}56.516%{opacity:1;transform:translate(0px,0px)}57.145%{opacity:1;transform:translate(24.8px,20.0px)}57.774%{opacity:1;transform:translate(95.5px,68.2px)}58.403%{opacity:1;transform:translate(201.3px,116.5px)}59.032%{opacity:1;transform:translate(326.1px,136.5px)}59.661%{opacity:1;transform:translate(450.9px,116.5px)}60.29%{opacity:1;transform:translate(556.6px,68.3px)}60.919%{opacity:1;transform:translate(627.3px,20.0px)}61.548%{opacity:1;transform:translate(652.1px,0.0px)}62.581%{opacity:0;transform:translate(652.1px,0.0px)}100%{opacity:0;transform:translate(652.1px,0.0px)}}
+#chip5{animation:chip5k 15.5s linear infinite}
+@keyframes chip5k{0%{opacity:0;transform:translate(0px,0px)}65.161%{opacity:0;transform:translate(0px,0px)}66.194%{opacity:1;transform:translate(0px,0px)}66.823%{opacity:1;transform:translate(24.8px,20.0px)}67.452%{opacity:1;transform:translate(95.5px,68.2px)}68.081%{opacity:1;transform:translate(201.3px,116.5px)}68.71%{opacity:1;transform:translate(326.1px,136.5px)}69.339%{opacity:1;transform:translate(450.9px,116.5px)}69.968%{opacity:1;transform:translate(556.6px,68.3px)}70.597%{opacity:1;transform:translate(627.3px,20.0px)}71.226%{opacity:1;transform:translate(652.2px,0.0px)}72.258%{opacity:0;transform:translate(652.2px,0.0px)}100%{opacity:0;transform:translate(652.2px,0.0px)}}
+#nar15{animation:nar15k 15.5s linear infinite}
+@keyframes nar15k{0%{opacity:0}1.419%{opacity:1}15.355%{opacity:1}16.774%{opacity:0}100%{opacity:0}}
+#nar16{animation:nar16k 15.5s linear infinite}
+@keyframes nar16k{0%{opacity:0}16.774%{opacity:0}18.194%{opacity:1}50.194%{opacity:1}51.613%{opacity:0}100%{opacity:0}}
+#nar17{animation:nar17k 15.5s linear infinite}
+@keyframes nar17k{0%{opacity:0}51.613%{opacity:0}53.032%{opacity:1}77.29%{opacity:1}78.71%{opacity:0}100%{opacity:0}}
+#nar18{animation:nar18k 15.5s linear infinite}
+@keyframes nar18k{0%{opacity:0}78.71%{opacity:0}80.129%{opacity:1}100%{opacity:1}}</style>
+<rect x="1" y="1" width="958" height="398" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+<text x="26" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#0969da">INPUT</text>
+<rect x="24" y="64" width="262" height="208" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="336" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#9a6700">SHIFT SPEC</text>
+<rect x="334" y="64" width="286" height="208" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="670" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#1a7f37">OUTPUT</text>
+<rect x="668" y="64" width="268" height="208" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect id="hl1" class="a" x="32" y="121" width="246" height="23" rx="5" fill="#fbefff" opacity="0"/>
+<rect id="hl2" class="a" x="32" y="145" width="246" height="23" rx="5" fill="#fbefff" opacity="0"/>
+<rect id="hl3" class="a" x="342" y="121" width="270" height="23" rx="5" fill="#fbefff" opacity="0"/>
+<rect id="hl4" class="a" x="342" y="121" width="270" height="23" rx="5" fill="#fbefff" opacity="0"/>
+<rect id="hl5" class="a" x="342" y="145" width="270" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl6" class="a" x="342" y="169" width="270" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl7" class="a" x="342" y="145" width="270" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl8" class="a" x="342" y="169" width="270" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl9" class="a" x="676" y="121" width="252" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="hl10" class="a" x="676" y="145" width="252" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="fl11" class="a" x="786.95" y="121" width="26.450000000000003" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<rect id="fl12" class="a" x="884.75" y="121" width="10.15" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<rect id="fl13" class="a" x="786.95" y="145" width="26.450000000000003" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<rect id="fl14" class="a" x="884.75" y="145" width="10.15" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<text x="38" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="38" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "items": [</tspan></text>
+<text x="38" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    {"sku": "X", "qty": 2},</tspan></text>
+<text x="38" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    {"sku": "Y", "qty": 5}</tspan></text>
+<text x="38" y="186" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  ]</tspan></text>
+<text x="38" y="210" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="348" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="348" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "items": {</tspan></text>
+<text x="348" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    "*": {</tspan></text>
+<text x="348" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>      "sku": "lines[</tspan><tspan fill="#8250df">&amp;1</tspan><tspan>].code",</tspan></text>
+<text x="348" y="186" class="mono" fill="#1f2328" xml:space="preserve"><tspan>      "qty": "lines[</tspan><tspan fill="#8250df">&amp;1</tspan><tspan>].qty"</tspan></text>
+<text x="348" y="210" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    }</tspan></text>
+<text x="348" y="234" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  }</tspan></text>
+<text x="348" y="258" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="682" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="682" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "lines": [</tspan></text>
+<g id="outRow0" class="a"><text x="682" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    {"code": "X", "qty": 2},</tspan></text></g>
+<g id="outRow1" class="a"><text x="682" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>    {"code": "Y", "qty": 5}</tspan></text></g>
+<text x="682" y="186" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  ]</tspan></text>
+<text x="682" y="210" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<g id="idx0" class="a" opacity="0"><rect x="534.0" y="124.0" width="56" height="20" rx="10" fill="#fbefff" stroke="#8250df"/><text x="562" y="138.0" text-anchor="middle" font-size="11" font-weight="700" fill="#8250df" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">&amp;1 = 0</text></g>
+<g id="idx1" class="a" opacity="0"><rect x="534.0" y="124.0" width="56" height="20" rx="10" fill="#fbefff" stroke="#8250df"/><text x="562" y="138.0" text-anchor="middle" font-size="11" font-weight="700" fill="#8250df" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">&amp;1 = 1</text></g>
+<g id="chipX" class="a" opacity="0"><circle cx="148.0" cy="133.5" r="12.5" fill="#0969da"/><text x="148.0" y="137.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">X</text></g>
+<g id="chip2" class="a" opacity="0"><circle cx="237.7" cy="133.5" r="12.5" fill="#0969da"/><text x="237.7" y="137.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">2</text></g>
+<g id="chipY" class="a" opacity="0"><circle cx="148.0" cy="157.5" r="12.5" fill="#0969da"/><text x="148.0" y="161.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">Y</text></g>
+<g id="chip5" class="a" opacity="0"><circle cx="237.7" cy="157.5" r="12.5" fill="#0969da"/><text x="237.7" y="161.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">5</text></g>
+<rect x="24" y="318" width="912" height="64" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect x="38" y="334" width="4" height="32" rx="2" fill="#d0d7de"/>
+<text id="nar15" class="a" x="54" y="356" font-size="14.5" fill="#1f2328" opacity="0">Each item is matched by the same * node. The index that matched is kept as &amp;1.</text>
+<text id="nar16" class="a" x="54" y="356" font-size="14.5" fill="#1f2328" opacity="0">* matched index 0, so &amp;1 = 0: sku → lines[0].code and qty → lines[0].qty.</text>
+<text id="nar17" class="a" x="54" y="356" font-size="14.5" fill="#1f2328" opacity="0">For item 1 the same walk gives &amp;1 = 1, so both fields land in lines[1].</text>
+<text id="nar18" class="a" x="54" y="356" font-size="14.5" fill="#1f2328">Reusing the matched index keeps each item's fields together; codes[] would append values alone.</text>
+<text x="24" y="32" class="sans" font-size="15" font-weight="700" fill="#1f2328">shift: &amp;1 keeps array elements aligned</text>
+<circle cx="775.0" cy="27" r="4.5" fill="#0969da"/><text x="785.0" y="31.5" class="sans" font-size="12" fill="#656d76">input</text>
+<circle cx="834.0" cy="27" r="4.5" fill="#9a6700"/><text x="844.0" y="31.5" class="sans" font-size="12" fill="#656d76">spec</text>
+<circle cx="886.4" cy="27" r="4.5" fill="#1a7f37"/><text x="896.4" y="31.5" class="sans" font-size="12" fill="#656d76">output</text>
+</svg>

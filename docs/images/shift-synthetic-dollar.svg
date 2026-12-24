@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 304" width="960" height="304" role="img" aria-labelledby="t d">
+<title id="t">shift: $ turns each matched key into a value</title>
+<desc id="d">Animation. A * rule with the synthetic key "$" writes the matched key name to keys[]. Input key "a" is matched and "a" is appended, then key "b" is matched and "b" is appended. The values 1 and 2 are never read. Output: keys = ["a", "b"].</desc>
+<style>text{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.mono{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;font-size:13.5px;white-space:pre}
+.sans{font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}
+.a{transform-box:view-box}
+@media (prefers-reduced-motion: reduce){.a{animation:none !important}}
+#hl1{animation:hl1k 10.5s linear infinite}
+@keyframes hl1k{0%{opacity:0}5.714%{opacity:0}8.095%{opacity:1}37.619%{opacity:1}40%{opacity:0}100%{opacity:0}}
+#hl2{animation:hl2k 10.5s linear infinite}
+@keyframes hl2k{0%{opacity:0}40%{opacity:0}42.381%{opacity:1}70%{opacity:1}72.381%{opacity:0}100%{opacity:0}}
+#hl3{animation:hl3k 10.5s linear infinite}
+@keyframes hl3k{0%{opacity:0}5.714%{opacity:0}8.381%{opacity:1}69.714%{opacity:1}72.381%{opacity:0}100%{opacity:0}}
+#hl4{animation:hl4k 10.5s linear infinite}
+@keyframes hl4k{0%{opacity:0}22.857%{opacity:0}25.238%{opacity:1}28.095%{opacity:1}30.476%{opacity:0}58.571%{opacity:0}60.952%{opacity:1}64.286%{opacity:1}66.667%{opacity:0}100%{opacity:0}}
+#fl5{animation:fl5k 10.5s linear infinite}
+@keyframes fl5k{0%{opacity:0}22.857%{opacity:0}24.762%{opacity:1}28.571%{opacity:1}30.476%{opacity:0}100%{opacity:0}}
+#fl6{animation:fl6k 10.5s linear infinite}
+@keyframes fl6k{0%{opacity:0}58.095%{opacity:0}60%{opacity:1}64.762%{opacity:1}66.667%{opacity:0}100%{opacity:0}}
+#outA{animation:outAk 10.5s linear infinite}
+@keyframes outAk{0%{opacity:0}22.857%{opacity:0}25.238%{opacity:1}57.143%{opacity:1}58.571%{opacity:0}100%{opacity:0}}
+#outB{animation:outBk 10.5s linear infinite}
+@keyframes outBk{0%{opacity:0}58.571%{opacity:0}60.952%{opacity:1}100%{opacity:1}}
+#chipA{animation:chipAk 10.5s linear infinite}
+@keyframes chipAk{0%{opacity:0;transform:translate(0px,0px)}11.429%{opacity:0;transform:translate(0px,0px)}12.952%{opacity:1;transform:translate(0px,0px)}14%{opacity:1;transform:translate(28.5px,13.3px)}15.048%{opacity:1;transform:translate(109.7px,45.3px)}16.095%{opacity:1;transform:translate(231.3px,77.2px)}17.143%{opacity:1;transform:translate(374.7px,90.5px)}18.19%{opacity:1;transform:translate(518.1px,77.2px)}19.238%{opacity:1;transform:translate(639.6px,45.3px)}20.286%{opacity:1;transform:translate(720.8px,13.3px)}21.333%{opacity:1;transform:translate(749.4px,0.0px)}22.857%{opacity:0;transform:translate(749.4px,0.0px)}100%{opacity:0;transform:translate(749.4px,0.0px)}}
+#chipB{animation:chipBk 10.5s linear infinite}
+@keyframes chipBk{0%{opacity:0;transform:translate(0px,0px)}45.714%{opacity:0;transform:translate(0px,0px)}47.238%{opacity:1;transform:translate(0px,0px)}48.286%{opacity:1;transform:translate(30.1px,10.6px)}49.333%{opacity:1;transform:translate(115.7px,35.7px)}50.381%{opacity:1;transform:translate(243.9px,59.6px)}51.429%{opacity:1;transform:translate(395.0px,66.5px)}52.476%{opacity:1;transform:translate(546.2px,50.4px)}53.524%{opacity:1;transform:translate(674.4px,18.8px)}54.571%{opacity:1;transform:translate(760.0px,-11.6px)}55.619%{opacity:1;transform:translate(790.1px,-24.0px)}57.143%{opacity:0;transform:translate(790.1px,-24.0px)}100%{opacity:0;transform:translate(790.1px,-24.0px)}}
+#nar7{animation:nar7k 10.5s linear infinite}
+@keyframes nar7k{0%{opacity:0}2.095%{opacity:1}37.905%{opacity:1}40%{opacity:0}100%{opacity:0}}
+#nar8{animation:nar8k 10.5s linear infinite}
+@keyframes nar8k{0%{opacity:0}40%{opacity:0}42.095%{opacity:1}70.286%{opacity:1}72.381%{opacity:0}100%{opacity:0}}
+#nar9{animation:nar9k 10.5s linear infinite}
+@keyframes nar9k{0%{opacity:0}72.381%{opacity:0}74.476%{opacity:1}100%{opacity:1}}</style>
+<rect x="1" y="1" width="958" height="302" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+<text x="26" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#0969da">INPUT</text>
+<rect x="24" y="64" width="236" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="342" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#9a6700">SHIFT SPEC</text>
+<rect x="340" y="64" width="280" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="702" y="56" class="sans" font-size="11" font-weight="700" letter-spacing="1" fill="#1a7f37">OUTPUT</text>
+<rect x="700" y="64" width="236" height="112" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect id="hl1" class="a" x="51.3" y="97" width="30.450000000000003" height="23" rx="4" fill="#fbefff" opacity="0"/>
+<rect id="hl2" class="a" x="51.3" y="121" width="30.450000000000003" height="23" rx="4" fill="#fbefff" opacity="0"/>
+<rect id="hl3" class="a" x="348" y="97" width="264" height="23" rx="5" fill="#fff8c5" opacity="0"/>
+<rect id="hl4" class="a" x="708" y="97" width="220" height="23" rx="5" fill="#dafbe1" opacity="0"/>
+<rect id="fl5" class="a" x="802.65" y="97" width="26.450000000000003" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<rect id="fl6" class="a" x="843.4" y="97" width="26.450000000000003" height="22" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1" opacity="0"/>
+<text x="38" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="38" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "a": 1,</tspan></text>
+<text x="38" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "b": 2</tspan></text>
+<text x="38" y="162" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="354" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text x="354" y="114" class="mono" fill="#1f2328" xml:space="preserve"><tspan>  "*": {</tspan><tspan fill="#8250df">"$"</tspan><tspan>: "keys[]"}</tspan></text>
+<text x="354" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<text x="714" y="90" class="mono" fill="#1f2328" xml:space="preserve"><tspan>{</tspan></text>
+<text id="outA" class="mono a" x="714" y="114" fill="#1f2328" xml:space="preserve" opacity="0"><tspan>  "keys": ["a"]</tspan></text>
+<text id="outB" class="mono a" x="714" y="114" fill="#1f2328" xml:space="preserve" opacity="1"><tspan>  "keys": ["a", "b"]</tspan></text>
+<text x="714" y="138" class="mono" fill="#1f2328" xml:space="preserve"><tspan>}</tspan></text>
+<g id="chipA" class="a" opacity="0"><rect x="46.5" y="97.5" width="40" height="24" rx="7" fill="#8250df"/><text x="66.525" y="113.7" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">"a"</text></g>
+<g id="chipB" class="a" opacity="0"><rect x="46.5" y="121.5" width="40" height="24" rx="7" fill="#8250df"/><text x="66.525" y="137.7" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif">"b"</text></g>
+<rect x="24" y="222" width="912" height="64" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<rect x="38" y="238" width="4" height="32" rx="2" fill="#d0d7de"/>
+<text id="nar7" class="a" x="54" y="260" font-size="14.5" fill="#1f2328" opacity="0">$ produces the key that matched, not the value; keys[] appends each key in input order.</text>
+<text id="nar8" class="a" x="54" y="260" font-size="14.5" fill="#1f2328" opacity="0">The same rule runs for the next key, appending it to the same array: keys = ["a", "b"].</text>
+<text id="nar9" class="a" x="54" y="260" font-size="14.5" fill="#1f2328">The values 1 and 2 are never read: $ comes from the walk itself, not from the input value.</text>
+<text x="24" y="32" class="sans" font-size="15" font-weight="700" fill="#1f2328">shift: $ turns each matched key into a value</text>
+<circle cx="775.0" cy="27" r="4.5" fill="#0969da"/><text x="785.0" y="31.5" class="sans" font-size="12" fill="#656d76">input</text>
+<circle cx="834.0" cy="27" r="4.5" fill="#9a6700"/><text x="844.0" y="31.5" class="sans" font-size="12" fill="#656d76">spec</text>
+<circle cx="886.4" cy="27" r="4.5" fill="#1a7f37"/><text x="896.4" y="31.5" class="sans" font-size="12" fill="#656d76">output</text>
+</svg>
