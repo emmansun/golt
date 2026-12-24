@@ -10,6 +10,7 @@ const { after, before, test } = require("node:test");
 
 const { CliError, checkCommand, runCommand } = require("../src/cli");
 const { AdoptionError, adoptCandidate, previewCandidate } = require("../src/adoption");
+const { loadBundle } = require("../src/bundle");
 const { discoverCompanions } = require("../src/discovery");
 const { runWorkflow } = require("../src/workflow");
 const { generateWitnessReport, suggestWitnessFixturesPath, writeWitnessFixtures } = require("../src/witness");
@@ -80,6 +81,7 @@ before(() => {
       "./cmd/goltlint",
       "./cmd/golttrace",
       "./cmd/goltverify",
+      "./cmd/goltreview",
     ],
     { cwd: repoRoot, stdio: "pipe" }
   );
@@ -97,17 +99,20 @@ before(() => {
       "./cmd/goltlint",
       "./cmd/golttrace",
       "./cmd/goltverify",
+      "./cmd/goltreview",
     ],
     { cwd: repoRoot, stdio: "pipe" }
   );
 
   // -buildvcs=false keeps the binary unstamped, so it answers -version with
   // dev even in a tagged checkout; the workflow must refuse it.
-  execFileSync(
-    "go",
-    ["build", "-buildvcs=false", "-o", path.join(devDir, `goltverify${executableSuffix}`), "./cmd/goltverify"],
-    { cwd: repoRoot, stdio: "pipe" }
-  );
+  for (const command of ["goltverify", "goltreview"]) {
+    execFileSync(
+      "go",
+      ["build", "-buildvcs=false", "-o", path.join(devDir, `${command}${executableSuffix}`), `./cmd/${command}`],
+      { cwd: repoRoot, stdio: "pipe" }
+    );
+  }
   for (const command of ["goltlint", "golttrace"]) {
     const destination = path.join(devDir, `${command}${executableSuffix}`);
     fs.copyFileSync(path.join(binDir, `${command}${executableSuffix}`), destination);
@@ -169,9 +174,15 @@ function reasonCodes(reasons) {
 integration("real CLI satisfies the version contract and refuses unstamped builds", async () => {
   const checked = await checkCommand("goltverify", { cliDirectory: binDir });
   assert.equal(checked.version, "0.8.0");
+  const reviewed = await checkCommand("goltreview", { cliDirectory: binDir });
+  assert.equal(reviewed.version, "0.8.0");
 
   await assert.rejects(
     () => checkCommand("goltverify", { cliDirectory: devDir }),
+    (err) => err instanceof CliError && err.code === "cli-version-unknown"
+  );
+  await assert.rejects(
+    () => checkCommand("goltreview", { cliDirectory: devDir }),
     (err) => err instanceof CliError && err.code === "cli-version-unknown"
   );
 
@@ -1994,3 +2005,151 @@ integration("real CLI witness export requires fresh confirmation when witnesses 
   );
   assert.equal(fs.existsSync(declinedTarget), false, "declining the fresh confirmation writes no file");
 });
+
+integration("real CLI goltreview generates and validates bundles and the extension displays validated evidence", async () => {
+  const dir = workspace({
+    "spec.json": SHIFT_SPEC,
+    "input.json": JSON.stringify({ a: 1 }),
+    "legacy.json": LEGACY_DISPATCH_SPEC,
+    "legacy-fixtures.json": FIXTURE_STATUS,
+  });
+  const sourcePath = path.join(dir, "spec.json");
+  const inputPath = path.join(dir, "input.json");
+  const bundlePath = path.join(dir, "review-bundle.json");
+  const generated = await runCommand(
+    "goltreview",
+    ["-source", sourcePath, "-input", inputPath, "-bundle-out", bundlePath],
+    { cliDirectory: binDir }
+  );
+  assert.equal(generated.exitCode, 0, generated.stderr);
+  const beforeBytes = fs.readFileSync(bundlePath, "utf8");
+
+  const loaded = await loadBundle(bundlePath, { cliDirectory: binDir });
+  assert.equal(loaded.bundle.schemaVersion, 1);
+  assert.match(loaded.bundle.bundleHash, /^[0-9a-f]{64}$/);
+  assert.equal(loaded.bundle.generator.command, "goltreview");
+  assert.equal(loaded.bundle.generator.version, "v0.8.0");
+  assert.equal(loaded.tool.version, "0.8.0");
+  assert.equal(loaded.bundle.reports.lint.status, "run");
+  assert.equal(loaded.bundle.reports.trace.status, "run");
+  assert.equal(loaded.bundle.reports.verification.status, "notRun");
+  assert.equal(
+    loaded.bundle.reports.verification.reason,
+    "no before/after comparison or proposal was requested"
+  );
+  assert.equal(loaded.bundle.reports.optimize.status, "notRun");
+  assert.equal(loaded.bundle.reports.lift.status, "notRun");
+  assert.equal(loaded.bundle.coverage.trace.status, "run");
+  assert.equal(loaded.bundle.coverage.trace.scope, "one-run");
+  assert.equal(loaded.bundle.coverage.verification.status, "notRun");
+
+  const cli = activateCliExtension({ cliDirectory: binDir });
+  await cli.handlers.get("golt.openReviewBundle")(fileUri(bundlePath));
+  assert.equal(cli.calls.errors.length, 0);
+  assert.equal(cli.panel.title, "golt: review bundle - review-bundle.json");
+  const html = cli.panel.webview.html;
+  assert.match(html, /<h1>golt review bundle<\/h1>/);
+  assert.match(html, new RegExp(loaded.bundle.bundleHash));
+  assert.match(html, /Validated by <code>goltreview -validate-bundle<\/code>/);
+  assert.match(html, /Lint <span class="badge badge-ok">run<\/span>/);
+  assert.match(html, /Trace and coverage <span class="badge badge-ok">run<\/span>/);
+  assert.match(html, /Not run: no before\/after comparison or proposal was requested/);
+  assert.match(html, /scope: one-run/);
+  assert.match(html, /Fixture comparison <span class="badge badge-warn">notRun<\/span>/);
+  assert.match(html, /source names<\/span> <span class="badge badge-neutral">excluded<\/span>/);
+  assert.match(html, /Opening a review bundle never writes files and never modifies the bundle\./);
+  assert.equal(fs.readFileSync(bundlePath, "utf8"), beforeBytes, "opening a bundle must not modify it");
+
+  const tamperedPath = path.join(dir, "tampered.json");
+  const tampered = JSON.parse(beforeBytes);
+  tampered.reports.lint.findings = [{ code: "tampered", severity: "error", message: "changed after validation" }];
+  fs.writeFileSync(tamperedPath, JSON.stringify(tampered, null, 2));
+  const tamperedBytes = fs.readFileSync(tamperedPath, "utf8");
+  await cli.handlers.get("golt.openReviewBundle")(fileUri(tamperedPath));
+  assert.equal(cli.calls.errors.length, 1);
+  assert.match(cli.calls.errors[0][0], /invalid bundle/i);
+  assert.equal(cli.panel.title, "golt: review bundle - review-bundle.json", "a rejected bundle must not replace the displayed bundle");
+  assert.equal(cli.panel.webview.html, html);
+  assert.equal(fs.readFileSync(tamperedPath, "utf8"), tamperedBytes, "a rejected bundle stays untouched");
+
+  const liftBundlePath = path.join(dir, "lift-bundle.json");
+  const lifted = await runCommand(
+    "goltreview",
+    [
+      "-source",
+      path.join(dir, "legacy.json"),
+      "-fixtures",
+      path.join(dir, "legacy-fixtures.json"),
+      "-lift",
+      "-bundle-out",
+      liftBundlePath,
+    ],
+    { cliDirectory: binDir }
+  );
+  assert.equal(lifted.exitCode, 0, lifted.stderr);
+  await cli.handlers.get("golt.openReviewBundle")(fileUri(liftBundlePath));
+  assert.equal(cli.calls.errors.length, 1, "the earlier tampered bundle remains the only error");
+  assert.equal(cli.panel.title, "golt: review bundle - lift-bundle.json");
+  assert.match(cli.panel.webview.html, /adoptionBlock/);
+  assert.match(cli.panel.webview.html, /placeholder-container-seeding/);
+  assert.match(cli.panel.webview.html, /badge-ok">verified/);
+  assert.match(
+    cli.panel.webview.html,
+    /Not run: not requested; only one of -optimize and -lift may be selected per bundle/
+  );
+});
+
+integration("older CLI builds are refused before bundle validation", async () => {
+  const dir = workspace({ "spec.json": SHIFT_SPEC });
+  const bundlePath = path.join(dir, "bundle.json");
+  const generated = await runCommand(
+    "goltreview",
+    ["-source", path.join(dir, "spec.json"), "-bundle-out", bundlePath],
+    { cliDirectory: binDir }
+  );
+  assert.equal(generated.exitCode, 0, generated.stderr);
+
+  await assert.rejects(
+    () => loadBundle(bundlePath, { cliDirectory: oldDir }),
+    (err) =>
+      err instanceof CliError &&
+      err.code === "cli-version-too-old" &&
+      err.version === "0.7.1" &&
+      /required golt v0\.8\.0/.test(err.message)
+  );
+
+  const cli = activateCliExtension({ cliDirectory: oldDir });
+  await cli.handlers.get("golt.openReviewBundle")(fileUri(bundlePath));
+  assert.equal(cli.calls.errors.length, 1);
+  assert.match(cli.calls.errors[0][0], /0\.7\.1 is older than the required golt v0\.8\.0/);
+  assert.equal(cli.panel.title, "");
+});
+
+integration(
+  "released v0.7.1 CLI has no goltreview binary and is refused for bundle validation",
+  async () => {
+    const dir = workspace({ "spec.json": SHIFT_SPEC });
+    const bundlePath = path.join(dir, "bundle.json");
+    const generated = await runCommand(
+      "goltreview",
+      ["-source", path.join(dir, "spec.json"), "-bundle-out", bundlePath],
+      { cliDirectory: binDir }
+    );
+    assert.equal(generated.exitCode, 0, generated.stderr);
+
+    await assert.rejects(
+      () => loadBundle(bundlePath, { cliDirectory: releasedDir }),
+      (err) =>
+        err instanceof CliError &&
+        err.code === "cli-not-found" &&
+        err.command === "goltreview" &&
+        /v0\.8\.0/.test(err.message)
+    );
+
+    const cli = activateCliExtension({ cliDirectory: releasedDir });
+    await cli.handlers.get("golt.openReviewBundle")(fileUri(bundlePath));
+    assert.equal(cli.calls.errors.length, 1);
+    assert.match(cli.calls.errors[0][0], /Could not find goltreview/);
+  },
+  hasReleasedTag ? undefined : "git tag v0.7.1 is not available"
+);

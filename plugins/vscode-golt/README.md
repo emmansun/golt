@@ -2,10 +2,11 @@
 
 A local, read-only review surface for JOLT JSON transformations (mapping tables and chainr specs). The extension is a
 thin client over the installed `golt` CLI: it runs `goltlint`, `golttrace` and
-`goltverify`, renders their JSON reports in a Webview, and offers to write a
+`goltverify`, renders their JSON reports in a Webview, displays review evidence
+bundles validated by `goltreview -validate-bundle`, and offers to write a
 verified optimize or lift candidate or new witness fixtures only after explicit
-confirmation. The CLI stays the single source of transformation semantics and
-adoption gates.
+confirmation. The CLI stays the single source of transformation semantics,
+bundle validation and adoption gates.
 
 The extension is an MVP. It does not bundle, download or replace the CLI, and
 it does not add syntax or behavior to mapping tables or chainr specs.
@@ -34,15 +35,15 @@ it does not add syntax or behavior to mapping tables or chainr specs.
 ## Requirements
 
 - golt CLI `v0.8.0` or later on `PATH`, or a directory with the binaries set in
-  `golt.cliDirectory`. The needed commands are `goltlint`, `golttrace` and
-  `goltverify`.
-- The CLI version is checked on every workflow. A local build that answers
-  `-version` with `dev` is refused, because the extension cannot prove which
-  report and gate contract it implements. Install a tagged release or build
-  with a stamped version. Candidate preview and adoption also require `v0.8.0`
-  or later because they pass the `-expect-before-hash`, `-expect-after-hash` and
-  `-expect-fixtures-hash` preconditions; older releases are refused with
-  `cli-version-too-old` before any preview or candidate write.
+  `golt.cliDirectory`. The needed commands are `goltlint`, `golttrace`,
+  `goltverify` and `goltreview`.
+- The CLI version is checked on every workflow and before a review bundle is
+  validated. A local build that answers `-version` with `dev` is refused,
+  because the extension cannot prove which report and gate contract it
+  implements. Install a tagged release or build with a stamped version. Older
+  releases, including those that predate candidate preview preconditions or the
+  `goltreview` command, are refused with `cli-version-too-old` or
+  `cli-not-found` before any preview, candidate write or bundle validation.
 
 Install the CLI once from the repository README, then install the extension.
 
@@ -59,6 +60,7 @@ the source so that the usual review, optimize and lift runs need no dialogs.
 | `golt: Optimize Chainr Spec` | Run `goltverify -optimize` on a chainr spec with discovered fixtures and show the proposal, passes and strict verification gate. |
 | `golt: Lift Chainr Spec to Mapping Table` | Run `goltverify -lift` on a chainr spec with discovered fixtures and show the proposal, rejections, metadata and strict verification gate. |
 | `golt: Save Witness Fixtures for Uncovered Rules` | Run `golttrace -witness` on a chainr spec, suggest `<source-stem>.witnesses.json` beside the source, and after choosing a new path and confirming, have the CLI write only the reported witnesses as a fixture file. |
+| `golt: Open Review Bundle` | Validate a review evidence bundle with `goltreview -validate-bundle` and display its reports, coverage caveats and privacy markers in a read-only Webview. |
 | `golt: ... (Choose Inputs...)` / `(Choose Fixtures...)` | The explicit variants open the original file pickers for inputs, fixture files or directories, and baselines. |
 
 Companion discovery is limited to files beside the source file:
@@ -136,11 +138,42 @@ The extension itself never writes the fixture file: only the CLI does after the
 confirmation. A witness fixture is sample evidence for the rule it targets, not
 an equivalence proof.
 
+## Opening a review bundle
+
+`golt: Open Review Bundle` displays a portable review evidence bundle created by
+`goltreview`. It is available from the Command Palette and accepts a path from a
+file picker; when invoked with a file resource or with an active JSON editor it
+uses that file directly. Unsaved changes in the selected file are saved or the
+command is cancelled before validation, matching the other commands.
+
+1. The extension resolves `goltreview` and checks its version, then runs
+   `goltreview -validate-bundle <path> -error-format json` on the exact file.
+   JavaScript does not implement a second validation: it only parses the JSON
+   that the CLI validated and checks that the bundle's `schemaVersion` is the
+   version this extension knows how to render.
+2. An `invalid-bundle` failure or an unsupported bundle schema is shown as an
+   error and the Webview is left unchanged; the selected file is never modified.
+3. A valid bundle is rendered read-only: generator and tool versions, the
+   bundle hash, privacy markers, source and optional before/after identity,
+   recorded fixtures, each of the lint, trace, fixture comparison, optimize and
+   lift report slots with `notRun` reasons, trace and verification coverage
+   caveats (including `unmeasured` input and uncovered lookup entries), and the
+   raw JSON as validated by `goltreview`.
+
+A privacy marker of `included` is displayed when the bundle retains source
+names, fixture names or payloads; those fields are excluded by default and are
+included only when the bundle was generated with explicit consent. Bundle
+hashes detect content mismatches or stale reports; they do not authenticate who
+produced the bundle, and the Webview states that limit. Opening or displaying a
+bundle never writes files and never imports the bundle into the workspace.
+The browser playground is not a bundle consumer: it has no CLI process or
+filesystem and does not reimplement bundle validation in JavaScript.
+
 ## Settings
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `golt.cliDirectory` | empty | Directory that contains `goltlint`, `golttrace` and `goltverify`. Leave empty to resolve them from `PATH`. |
+| `golt.cliDirectory` | empty | Directory that contains `goltlint`, `golttrace`, `goltverify` and `goltreview`. Leave empty to resolve them from `PATH`. |
 
 ## Reading the report
 
@@ -312,12 +345,14 @@ node --test
 
 The integration tests build the local CLI commands with Go and the released
 `v0.7.1` CLI from its git tag, and exercise the real reports, gates, previews,
-changed-candidate refusal, candidate writes and Problems diagnostics; they skip
-the tag case when the tag is not available and skip when `go` is not on `PATH`.
-The unit tests cover missing tools, unknown or old CLI versions, CLI failures,
-unverified gates, lift adoption blocks, source and fixtures overwrite refusal,
-changed-candidate refusal, witness report generation and confirmation, witness
-export refusals, unsaved editor changes, companion discovery, temporary fixture
+changed-candidate refusal, candidate writes, bundle generation and validation,
+and Problems diagnostics; they skip the tag case when the tag is not available
+and skip when `go` is not on `PATH`. The unit tests cover missing tools, unknown
+or old CLI versions, CLI failures, unverified gates, lift adoption blocks,
+source and fixtures overwrite refusal, changed-candidate refusal, witness
+report generation and confirmation, witness export refusals, bundle validation
+invocation and refusal of tampered or older bundles, bundle rendering and
+escaping, unsaved editor changes, companion discovery, temporary fixture
 staging, exact JSON previews, report escaping, lint path-to-range mapping
 (nested objects, arrays, escaped keys, duplicate keys, embedded JSON, JSONC
 comments, BOM, CRLF and unresolved fallback) and the diagnostic lifecycle
@@ -337,7 +372,7 @@ an extension host:
 
 1. Build a stamped local CLI that the extension accepts (a `dev` build is
    refused), for example
-   `go build -ldflags "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.8.0" -o <dir> ./cmd/goltlint ./cmd/golttrace ./cmd/goltverify`
+   `go build -ldflags "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.8.0" -o <dir> ./cmd/goltlint ./cmd/golttrace ./cmd/goltverify ./cmd/goltreview`
    from the repository root, and set `golt.cliDirectory` to `<dir>`.
 2. Open `plugins/vscode-golt` in VS Code and start the Extension Development
    Host (`F5`).
@@ -356,8 +391,9 @@ The `.github/workflows/vsix.yml` workflow runs the full extension test suite
 (including the Go-built CLI integration tests) and packages the VSIX when
 `plugins/vscode-golt/**` changes are pushed to `main`, on pull requests, on
 manual runs, and when `release.yml` calls it. It fails on test or packaging
-errors, verifies the VSIX contains the runtime files (including `src/diff.js`
-and `src/diagnostics.js`) and no tests or dependencies, installs the VSIX into
+errors, verifies the VSIX contains the runtime files (including `src/bundle.js`,
+`src/diff.js` and `src/diagnostics.js`) and no tests or dependencies, installs
+the VSIX into
 a downloaded VS Code CLI as a smoke test, and uploads the archive as a workflow
 artifact. `release.yml`
 publishes that same VSIX alongside the CLI archives and `SHA256SUMS`.
@@ -368,6 +404,11 @@ publishes that same VSIX alongside the CLI archives and `SHA256SUMS`.
   transformation files in place. Problems diagnostics are read-only and only
   mark findings that map exactly to source ranges; unmapped or ambiguous
   findings stay in the Webview report.
+- Review bundles are validated only by `goltreview -validate-bundle`; the
+  extension presents the validated JSON read-only and never writes, signs or
+  imports a bundle. Bundle hashes detect content mismatches or staleness and do
+  not authenticate who produced the bundle. The browser playground does not
+  consume review bundles.
 - `goltlint` has no `-error-format json` flag; the shared CLI contract handles
   its report on exit code 1 and its text stderr on failures.
 - `goltverify -optimize` and `-lift` require a chainr spec; selecting a mapping

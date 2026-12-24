@@ -52,6 +52,7 @@ test("the packaged VSIX is checked for required runtime files and no test or dep
     "extension/package.json",
     "extension/src/extension.js",
     "extension/src/adoption.js",
+    "extension/src/bundle.js",
     "extension/src/diff.js",
     "extension/media/report.js",
     "extension/media/report.css",

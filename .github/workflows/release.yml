@@ -96,7 +96,7 @@ jobs:
           if [ "$GOOS" = "windows" ]; then
             suffix=".exe"
           fi
-          for command in goltmap goltlint golttrace goltverify goltdiff; do
+          for command in goltmap goltlint golttrace goltverify goltreview goltdiff; do
             go build -trimpath -ldflags "$ldflags" -o "${stage}/${command}${suffix}" "./cmd/${command}"
           done
           cp LICENSE NOTICE README.md "$stage/"
@@ -122,7 +122,7 @@ jobs:
           set -euo pipefail
           mkdir -p smoke
           tar -xzf dist/golt_*_linux_amd64.tar.gz -C smoke
-          for command in goltmap goltlint golttrace goltverify goltdiff; do
+          for command in goltmap goltlint golttrace goltverify goltreview goltdiff; do
             output="$(./smoke/${command} -version)"
             if [ "$output" != "${command} ${VERSION}" ]; then
               echo "unexpected ${command} -version output: $output" >&2
@@ -137,6 +137,8 @@ jobs:
           ./smoke/goltlint -table smoke/table.json > /dev/null
           ./smoke/golttrace -table smoke/table.json -input smoke/input.json -strict > /dev/null
           ./smoke/goltverify -before smoke/table.json -after smoke/table.json -fixtures smoke/fixtures.json -fail-on-mismatch > /dev/null
+          ./smoke/goltreview -source smoke/table.json -input smoke/input.json -bundle-out smoke/review.json 2> /dev/null
+          ./smoke/goltreview -validate-bundle smoke/review.json > /dev/null
           (cd smoke && ./goltdiff > /dev/null)
 
       - name: Upload the archive

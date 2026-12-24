@@ -344,8 +344,8 @@ source of truth and follow the protocol in `docs/editing.md`:
 
 ## Workflow
 
-The commands below use the installed `goltmap`, `golttrace`, `goltlint` and
-`goltverify` commands so this skill works outside a golt checkout. If they are not on PATH,
+The commands below use the installed `goltmap`, `golttrace`, `goltlint`,
+`goltverify` and `goltreview` commands so this skill works outside a golt checkout. If they are not on PATH,
 install them once: download a prebuilt archive
 (`golt_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows, for Linux, macOS and
 Windows on `amd64` and `arm64`) from
@@ -357,6 +357,7 @@ go install github.com/emmansun/golt/cmd/goltmap@latest
 go install github.com/emmansun/golt/cmd/goltlint@latest
 go install github.com/emmansun/golt/cmd/golttrace@latest
 go install github.com/emmansun/golt/cmd/goltverify@latest
+go install github.com/emmansun/golt/cmd/goltreview@latest
 ```
 
 Inside a golt checkout without the commands installed, use
@@ -563,6 +564,17 @@ Inside a golt checkout without the commands installed, use
   replaced only after the hash checks pass, while input spec aliases stay
   refused. A lifted candidate is reported as verified on
   those fixtures, never as equivalent.
+  `goltreview -source table.json -input input.json -bundle-out review.json`
+  writes a portable review evidence bundle: lint always runs, `-input` adds
+  a one-run trace, paired `-before`/`-after` adds strict verification, and
+  exactly one of `-optimize` or `-lift` with non-empty `-fixtures` adds a
+  proposal and its verification. Reports not requested are `notRun` with a
+  reason; source and fixture names and payloads stay excluded unless
+  `-include-source-names`, `-include-fixture-names` or `-include-payloads`
+  is explicitly chosen, and `-bundle-out` must name a new file.
+  `goltreview -validate-bundle review.json` validates a bundle without
+  generation inputs and reports `invalid-bundle` (exit 1) on failure; bundle
+  hashes detect mismatch or staleness and do not authenticate the producer.
 
 ## References
 
@@ -578,6 +590,7 @@ paths under <https://github.com/emmansun/golt/tree/main/docs>.
 - Lint findings, suggestion kinds and applying suggestions: `docs/lint.md`
 - Trace report schema, path observations, spec witnesses, coverage semantics and CLI: `docs/trace.md`
 - Strict behaviour diff, gates, report schema and `goltverify`: `docs/verify.md`
+- Portable review evidence bundles, `goltreview` and `-validate-bundle`: `docs/review.md`
 - Conservative spec rewrite passes, report schema and `goltverify -optimize`:
   `docs/optimize.md`
 - Strict lift of legacy chainr specs to mapping tables, support and rejection

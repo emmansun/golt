@@ -9,6 +9,8 @@ const test = require("node:test");
 
 const {
   CliError,
+  COMMANDS,
+  MIN_CLI_VERSION,
   assertSchemaVersion,
   checkCommand,
   cliErrorFromResult,
@@ -87,15 +89,26 @@ test("findExecutable resolves cliDirectory and PATH and fails closed when missin
   const directory = tempDirectory(t);
   const emptyDirectory = tempDirectory(t);
   fs.writeFileSync(path.join(directory, "goltlint"), "");
+  fs.writeFileSync(path.join(directory, "goltreview"), "");
   fs.writeFileSync(path.join(directory, "goltmap.exe"), "");
 
+  assert.equal(MIN_CLI_VERSION, "0.8.0");
+  assert.equal(COMMANDS.includes("goltreview"), true);
   assert.equal(
     findExecutable("goltlint", { cliDirectory: directory, platform: "linux" }),
     path.join(directory, "goltlint")
   );
   assert.equal(
+    findExecutable("goltreview", { cliDirectory: directory, platform: "linux" }),
+    path.join(directory, "goltreview")
+  );
+  assert.equal(
     findExecutable("goltmap", { platform: "win32", pathEnv: directory }),
     path.join(directory, "goltmap.exe")
+  );
+  assert.equal(
+    findExecutable("goltreview", { platform: "linux", pathEnv: directory }),
+    path.join(directory, "goltreview")
   );
   assert.throws(
     () => findExecutable("goltverify", { cliDirectory: directory, platform: "linux" }),
@@ -251,6 +264,12 @@ test("checkCommand requires a semantic version at least v0.8.0", async () => {
   assert.equal(ok.version, "0.8.0");
   assert.equal(ok.binary, "/fake/goltverify");
 
+  const okReview = await checkCommand("goltreview", {
+    binary: "/fake/goltreview",
+    run: answering("goltreview 0.8.0\n"),
+  });
+  assert.equal(okReview.version, "0.8.0");
+
   await assert.rejects(
     () => checkCommand("goltverify", { binary: "/fake/goltverify", run: answering("goltverify dev\n") }),
     (err) => err instanceof CliError && err.code === "cli-version-unknown"
@@ -262,6 +281,10 @@ test("checkCommand requires a semantic version at least v0.8.0", async () => {
       err.code === "cli-version-too-old" &&
       err.version === "0.7.1" &&
       /required golt v0\.8\.0/.test(err.message)
+  );
+  await assert.rejects(
+    () => checkCommand("golttrace", { binary: "/fake/golttrace", run: answering("golttrace 0.7.1\n") }),
+    (err) => err instanceof CliError && err.code === "cli-version-too-old"
   );
   await assert.rejects(
     () => checkCommand("goltverify", { binary: "/fake/goltverify", run: answering("goltverify 0.6.9\n") }),

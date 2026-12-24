@@ -57,6 +57,32 @@ function renderItems(items, renderItem, emptyText) {
   return `<ul class="plain-list">${items.map((item, index) => `<li>${renderItem(item, index)}</li>`).join("")}</ul>`;
 }
 
+function locationText(location, omitted) {
+  const source = location && typeof location.source === "string" ? location.source : "";
+  const path = location && typeof location.path === "string" ? location.path : "";
+  if (path === "") {
+    return source ? `${source}: ${omitted}` : omitted;
+  }
+  return source ? `${source}:${path}` : path;
+}
+
+function pathLabel(location, omitted) {
+  const source = location && typeof location.source === "string" ? location.source : "";
+  const path = location && typeof location.path === "string" ? location.path : "";
+  if (path === "") {
+    return source
+      ? `<code>${escapeHtml(source)}</code> <span class="muted">${escapeHtml(omitted)}</span>`
+      : `<span class="muted">${escapeHtml(omitted)}</span>`;
+  }
+  return `<code>${escapeHtml(source ? `${source}:${path}` : path)}</code>`;
+}
+
+function rejectionPathHtml(rejection) {
+  return typeof rejection.path === "string" && rejection.path !== ""
+    ? `<code>${escapeHtml(rejection.path)}</code>`
+    : `<span class="muted">path omitted</span>`;
+}
+
 function renderErrorBox(error) {
   const detail = error && error.detail ? `<details><summary>Error details</summary><pre>${escapeHtml(JSON.stringify(error.detail, null, 2))}</pre></details>` : "";
   return `<div class="error-box"><p>${badge((error && error.code) || "error", "bad")} ${escapeHtml((error && error.message) || "Unknown error")}</p>${detail}</div>`;
@@ -87,9 +113,11 @@ function renderLint(section) {
             .join("")}</ul>`
         : "";
       const related = Array.isArray(finding.related) && finding.related.length > 0
-        ? `<p class="muted">Related: ${escapeHtml(finding.related.map((item) => (item.source ? `${item.source}:${item.path}` : item.path)).join(", "))}</p>`
+        ? `<p class="muted">Related: ${escapeHtml(finding.related.map((item) => locationText(item, "path omitted")).join(", "))}</p>`
         : "";
-      const location = finding.path ? ` <code>${escapeHtml(finding.path)}</code>` : "";
+      const location = typeof finding.path === "string" && finding.path !== ""
+        ? ` <code>${escapeHtml(finding.path)}</code>`
+        : ` <span class="muted">path omitted</span>`;
       return `<div class="finding">${badge(finding.severity || "info", finding.severity === "error" ? "bad" : "warn")} <code>${escapeHtml(finding.code || "")}</code>${location}<p>${escapeHtml(finding.message || "")}</p>${suggestions}${related}</div>`;
     },
     "No lint findings."
@@ -100,7 +128,7 @@ function renderLint(section) {
     (duplicate) => {
       const intentional = duplicate.intentional ? ` ${badge("intentional", "neutral")}` : "";
       const paths = Array.isArray(duplicate.paths)
-        ? duplicate.paths.map((item) => (item.source ? `${item.source}:${item.path}` : item.path)).join(", ")
+        ? duplicate.paths.map((item) => locationText(item, "path omitted")).join(", ")
         : "";
       return `<div>${badge(duplicate.kind || "duplicate", duplicate.intentional ? "neutral" : "warn")} ${escapeHtml(duplicate.size)} bytes${intentional}<p class="muted">${escapeHtml(paths)}</p></div>`;
     },
@@ -109,7 +137,7 @@ function renderLint(section) {
 
   const largestHtml = largest.length > 0
     ? `<details><summary>Largest subtrees (${largest.length})</summary><ul class="plain-list">${largest
-        .map((entry) => `<li><code>${escapeHtml(entry.source ? `${entry.source}:${entry.path}` : entry.path)}</code> — ${escapeHtml(entry.bytes)} bytes</li>`)
+        .map((entry) => `<li>${pathLabel(entry, "path omitted")} — ${escapeHtml(entry.bytes)} bytes</li>`)
         .join("")}</ul></details>`
     : "";
 
@@ -137,32 +165,44 @@ function renderTrace(section) {
     unmatchedHtml = `<p>${badge("covered", "ok")} Every input leaf was claimed by the first step.</p>`;
   } else {
     unmatchedHtml = `<p>${badge("gap", "warn")} ${coverage.unmatchedInput.length} input leaf path(s) were not claimed by the first step:</p>
-      <ul class="plain-list">${coverage.unmatchedInput.map((item) => `<li><code>${escapeHtml(item)}</code></li>`).join("")}</ul>`;
+      <ul class="plain-list">${coverage.unmatchedInput.map((item) => `<li>${typeof item === "string" && item !== "" ? `<code>${escapeHtml(item)}</code>` : `<span class="muted">path omitted</span>`}</li>`).join("")}</ul>`;
   }
 
+  const rulePath = (rule) => (typeof rule.rule === "string" && rule.rule !== ""
+    ? `<code>${escapeHtml(rule.rule)}</code>`
+    : `<span class="muted">rule path omitted</span>`);
   const unusedHtml = coverage.unusedRules.length === 0
     ? `<p>${badge("covered", "ok")} No unused business rules were reported for this run.</p>`
     : `<p>${badge("gap", "warn")} ${coverage.unusedRules.length} rule(s) matched nothing in this run:</p>
       <ul class="plain-list">${coverage.unusedRules
-        .map((rule) => `<li>${badge("unused", "warn")} step ${escapeHtml(rule.step)} ${escapeHtml(rule.operation)} <code>${escapeHtml(rule.rule)}</code></li>`)
+        .map((rule) => `<li>${badge("unused", "warn")} step ${escapeHtml(rule.step)} ${escapeHtml(rule.operation)} ${rulePath(rule)}</li>`)
         .join("")}</ul>`;
 
   const unresolvedHtml = coverage.unresolvedRules.length === 0
     ? `<p>${badge("covered", "ok")} No unresolved writes were reported for this run.</p>`
     : `<p>${badge("defect", "bad")} ${coverage.unresolvedRules.length} rule(s) attempted a write that could not be placed:</p>
       <ul class="plain-list">${coverage.unresolvedRules
-        .map((rule) => `<li>${badge("unresolved", "bad")} step ${escapeHtml(rule.step)} ${escapeHtml(rule.operation)} <code>${escapeHtml(rule.rule)}</code> — ${escapeHtml(rule.unresolved)}</li>`)
+        .map((rule) => `<li>${badge("unresolved", "bad")} step ${escapeHtml(rule.step)} ${escapeHtml(rule.operation)} ${rulePath(rule)} — ${escapeHtml(rule.unresolved)}</li>`)
         .join("")}</ul>`;
 
   const tablesHtml = coverage.tables.length === 0
     ? `<p class="muted">No lookup table coverage was reported.</p>`
     : coverage.tables
         .map((table) => {
-          const uncovered = Array.isArray(table.uncoveredEntries) ? table.uncoveredEntries : [];
-          const entries = uncovered.length === 0
-            ? `<p>${badge("covered", "ok")} Every lookup entry was exercised.</p>`
-            : `<p>${badge("gap", "warn")} Uncovered entries: ${uncovered.map((entry) => `<code>${escapeHtml(entry)}</code>`).join(", ")}</p>`;
-          return `<div class="table-coverage"><div>${badge("lookup", "neutral")} <strong>${escapeHtml(table.name)}</strong>${table.mode ? ` ${badge(table.mode, "neutral")}` : ""} — ${escapeHtml(table.usedEntries)}/${escapeHtml(table.totalEntries)} entries used</div>${entries}</div>`;
+          const name = typeof table.name === "string" && table.name !== "" ? table.name : "lookup table";
+          const uncovered = Array.isArray(table.uncoveredEntries) ? table.uncoveredEntries : null;
+          const total = Number.isInteger(table.totalEntries) ? table.totalEntries : 0;
+          const used = Number.isInteger(table.usedEntries) ? table.usedEntries : 0;
+          const remaining = Math.max(total - used, 0);
+          let entries;
+          if (uncovered !== null && uncovered.length > 0) {
+            entries = `<p>${badge("gap", "warn")} Uncovered entries: ${uncovered.map((entry) => `<code>${escapeHtml(entry)}</code>`).join(", ")}</p>`;
+          } else if (remaining > 0) {
+            entries = `<p>${badge("gap", "warn")} ${escapeHtml(remaining)} lookup ${remaining === 1 ? "entry was" : "entries were"} not exercised; entry keys are omitted.</p>`;
+          } else {
+            entries = `<p>${badge("covered", "ok")} Every lookup entry was exercised.</p>`;
+          }
+          return `<div class="table-coverage"><div>${badge("lookup", "neutral")} <strong>${escapeHtml(name)}</strong>${table.mode ? ` ${badge(table.mode, "neutral")}` : ""} — ${escapeHtml(table.usedEntries)}/${escapeHtml(table.totalEntries)} entries used</div>${entries}</div>`;
         })
         .join("");
 
@@ -198,7 +238,10 @@ function renderVerification(comparison) {
             .map((difference) => {
               const before = difference.before !== undefined && difference.before !== "" ? ` before <code>${escapeHtml(difference.before)}</code>` : "";
               const after = difference.after !== undefined && difference.after !== "" ? ` after <code>${escapeHtml(difference.after)}</code>` : "";
-              return `<li><code>${escapeHtml(difference.path)}</code> ${badge(difference.kind || "different", "bad")}${before}${after}</li>`;
+              const pathHtml = typeof difference.path === "string" && difference.path !== ""
+                ? `<code>${escapeHtml(difference.path)}</code>`
+                : `<span class="muted">path omitted</span>`;
+              return `<li>${pathHtml} ${badge(difference.kind || "different", "bad")}${before}${after}</li>`;
             })
             .join("")}</ul>`
         : "";
@@ -230,12 +273,18 @@ function renderVerification(comparison) {
   </div>`;
 }
 
-function renderOptimizeProposal(report) {
-  const proposal = report.proposal || {};
+function renderOptimizeProposalBody(report) {
+  const proposal = report.proposal || report || {};
   const before = proposal.before || {};
   const after = proposal.after || {};
   const passes = Array.isArray(proposal.passes) ? proposal.passes : [];
   const hasCandidate = proposal.candidate !== undefined && proposal.candidate !== null;
+  const applied = passes.some((pass) => pass && pass.status === "applied");
+  const candidateBadge = hasCandidate
+    ? badge("candidate proposed", "ok")
+    : applied
+      ? badge("candidate omitted (payloads excluded)", "warn")
+      : badge("no candidate", "warn");
   const passesHtml = renderItems(
     passes,
     (pass) => {
@@ -249,32 +298,45 @@ function renderOptimizeProposal(report) {
       const conditions = Array.isArray(pass.conditions) && pass.conditions.length > 0
         ? `<ul class="plain-list">${pass.conditions.map((condition) => `<li class="muted">${escapeHtml(condition)}</li>`).join("")}</ul>`
         : "";
-      return `<div>${badge(pass.status || "unknown", statusTone(pass.status))} <code>${escapeHtml(pass.name || "")}</code> v${escapeHtml(pass.version)} <code>${escapeHtml(pass.location || "")}</code>${details.length > 0 ? `<p>${details.join(" ")}</p>` : ""}${conditions}</div>`;
+      const location = typeof pass.location === "string" && pass.location !== ""
+        ? `<code>${escapeHtml(pass.location)}</code>`
+        : `<span class="muted">location omitted</span>`;
+      return `<div>${badge(pass.status || "unknown", statusTone(pass.status))} <code>${escapeHtml(pass.name || "")}</code> v${escapeHtml(pass.version)} ${location}${details.length > 0 ? `<p>${details.join(" ")}</p>` : ""}${conditions}</div>`;
     },
     "No pass results were reported."
   );
-  return `<div class="proposal">
-    <p>${hasCandidate ? badge("candidate proposed", "ok") : badge("no candidate", "warn")}</p>
+  return `<p>${candidateBadge}</p>
     <p>Steps: ${escapeHtml(before.steps)} → ${escapeHtml(after.steps)} &nbsp; Compact bytes: ${escapeHtml(before.compactBytes)} → ${escapeHtml(after.compactBytes)}${before.sourceBytes ? ` &nbsp; Source bytes: ${escapeHtml(before.sourceBytes)}` : ""}</p>
     <h3>Passes</h3>
-    ${passesHtml}
+    ${passesHtml}`;
+}
+
+function renderOptimizeProposal(report) {
+  return `<div class="proposal">
+    ${renderOptimizeProposalBody(report)}
     <h3>Verification</h3>
     ${renderVerification(report.verification)}
   </div>`;
 }
 
-function renderLiftProposal(report) {
-  const proposal = report.proposal || {};
+function renderLiftProposalBody(report) {
+  const proposal = report.proposal || report || {};
   const steps = Array.isArray(proposal.steps) ? proposal.steps : [];
   const rejections = Array.isArray(proposal.rejections) ? proposal.rejections : [];
   const metadata = proposal.metadata || {};
   const hasCandidate = proposal.candidate !== undefined && proposal.candidate !== null;
+  const liftable = proposal.liftable === true;
+  const candidateBadge = hasCandidate
+    ? badge("candidate table proposed", "ok")
+    : liftable
+      ? badge("candidate table omitted (payloads excluded)", "warn")
+      : badge("no candidate", "warn");
   const stepsHtml = renderItems(
     steps,
     (step) => {
       const rejected = Array.isArray(step.rejections) && step.rejections.length > 0
         ? `<ul class="plain-list">${step.rejections
-            .map((rejection) => `<li>${badge(rejection.code || "rejected", "bad")} <code>${escapeHtml(rejection.path || "")}</code> ${escapeHtml(rejection.reason || "")}</li>`)
+            .map((rejection) => `<li>${badge(rejection.code || "rejected", "bad")} ${rejectionPathHtml(rejection)} ${escapeHtml(rejection.reason || "")}</li>`)
             .join("")}</ul>`
         : "";
       return `<div><span>step ${escapeHtml(step.step)}</span> ${badge(step.status || "unknown", statusTone(step.status))} <strong>${escapeHtml(step.operation || "")}</strong> — mapped ${escapeHtml(step.mappedRules)} of ${escapeHtml(step.rules)} rule(s)${rejected}</div>`;
@@ -284,7 +346,7 @@ function renderLiftProposal(report) {
   const rejectionsHtml = rejections.length === 0
     ? ""
     : `<h3>Rejections</h3><ul class="plain-list">${rejections
-        .map((rejection) => `<li>${badge(rejection.code || "rejected", "bad")} step ${escapeHtml(rejection.step)} ${escapeHtml(rejection.operation)} <code>${escapeHtml(rejection.path || "")}</code> — ${escapeHtml(rejection.reason || "")}</li>`)
+        .map((rejection) => `<li>${badge(rejection.code || "rejected", "bad")} step ${escapeHtml(rejection.step)} ${escapeHtml(rejection.operation)} ${rejectionPathHtml(rejection)} — ${escapeHtml(rejection.reason || "")}</li>`)
         .join("")}</ul>`;
   const blockHtml = proposal.adoptionBlock
     ? `<div class="error-box"><p>${badge("adoptionBlock", "bad")} <code>${escapeHtml(proposal.adoptionBlock.code || "")}</code> ${escapeHtml(proposal.adoptionBlock.reason || "")}</p></div>`
@@ -295,13 +357,17 @@ function renderLiftProposal(report) {
       <h4>Recoverable</h4>${renderItems(recoverable, (item) => escapeHtml(item), "None reported.")}
       <h4>Unrecoverable</h4>${renderItems(unrecoverable, (item) => escapeHtml(item), "None reported.")}
     </details>`;
-  return `<div class="proposal">
-    <p>${proposal.liftable === true ? badge("liftable", "ok") : badge("not liftable", "warn")} ${hasCandidate ? badge("candidate table proposed", "ok") : badge("no candidate", "warn")}</p>
+  return `<p>${liftable ? badge("liftable", "ok") : badge("not liftable", "warn")} ${candidateBadge}</p>
     ${blockHtml}
     <h3>Steps</h3>
     ${stepsHtml}
     ${rejectionsHtml}
-    ${metadataHtml}
+    ${metadataHtml}`;
+}
+
+function renderLiftProposal(report) {
+  return `<div class="proposal">
+    ${renderLiftProposalBody(report)}
     <h3>Verification</h3>
     ${renderVerification(report.verification)}
   </div>`;
@@ -418,7 +484,7 @@ function renderLiftPreviewSummary(report) {
   const rejectionsHtml = rejections.length === 0
     ? `<p class="muted">No lift rejections were reported.</p>`
     : `<ul class="plain-list">${rejections
-        .map((rejection) => `<li>${badge(rejection.code || "rejected", "bad")} step ${escapeHtml(rejection.step)} ${escapeHtml(rejection.operation)} <code>${escapeHtml(rejection.path || "")}</code> — ${escapeHtml(rejection.reason || "")}</li>`)
+        .map((rejection) => `<li>${badge(rejection.code || "rejected", "bad")} step ${escapeHtml(rejection.step)} ${escapeHtml(rejection.operation)} ${rejectionPathHtml(rejection)} — ${escapeHtml(rejection.reason || "")}</li>`)
         .join("")}</ul>`;
   const blockHtml = proposal.adoptionBlock
     ? `<div class="error-box"><p>${badge("adoptionBlock", "bad")} <code>${escapeHtml(proposal.adoptionBlock.code || "")}</code> ${escapeHtml(proposal.adoptionBlock.reason || "")}</p></div>`
@@ -539,6 +605,225 @@ function renderTools(tools) {
   return `<ul class="plain-list tool-list">${items}</ul>`;
 }
 
+function renderBundlePrivacy(privacy) {
+  const record = privacy || {};
+  const entries = [
+    ["source names", record.sourceNamesIncluded === true],
+    ["fixture names", record.fixtureNamesIncluded === true],
+    ["payloads", record.payloadIncluded === true],
+  ];
+  return `<ul class="plain-list">${entries
+    .map(([label, included]) => `<li>${badge(label, "neutral")} ${included ? badge("included", "warn") : badge("excluded", "neutral")}</li>`)
+    .join("")}</ul>`;
+}
+
+function renderBundleDocument(doc) {
+  const record = doc || {};
+  const name = typeof record.name === "string" && record.name ? ` <strong>${escapeHtml(record.name)}</strong>` : "";
+  const payload = record.payload !== undefined && record.payload !== null
+    ? ` ${badge("payload included", "warn")}`
+    : ` ${badge("payload excluded", "neutral")}`;
+  return `<p>${badge(record.kind || "transformation", "neutral")}${name} <code>${escapeHtml(record.hash || "")}</code>${payload}</p>`;
+}
+
+function renderBundleSource(bundle) {
+  const parts = [`<h3>Source</h3>${renderBundleDocument(bundle && bundle.source)}`];
+  const comparison = bundle && bundle.comparison;
+  if (comparison && typeof comparison === "object") {
+    parts.push(`<h3>Comparison</h3>
+      <p class="muted">Before</p>${renderBundleDocument(comparison.before)}
+      <p class="muted">After</p>${renderBundleDocument(comparison.after)}`);
+  }
+  return parts.join("");
+}
+
+function renderBundleFixtures(fixtures) {
+  if (!fixtures || typeof fixtures !== "object") {
+    return `<p class="muted">No fixtures were recorded in this bundle.</p>`;
+  }
+  const items = Array.isArray(fixtures.items) ? fixtures.items : [];
+  const count = Number.isInteger(fixtures.count) ? fixtures.count : items.length;
+  const itemsHtml = renderItems(
+    items,
+    (item) => {
+      const name = typeof item.name === "string" && item.name ? ` <strong>${escapeHtml(item.name)}</strong>` : "";
+      const inputIncluded = Object.prototype.hasOwnProperty.call(item, "input");
+      const input = inputIncluded
+        ? ` ${badge("input included", "warn")}`
+        : ` ${badge("input excluded", "neutral")}`;
+      return `<code>${escapeHtml(item.id || "")}</code>${name}${input}`;
+    },
+    "No fixture items were listed."
+  );
+  return `<p>${badge(`${count} fixture(s)`, "neutral")} fixtures hash <code>${escapeHtml(fixtures.hash || "")}</code></p>${itemsHtml}`;
+}
+
+const BUNDLE_REPORT_SLOTS = [
+  ["lint", "Lint"],
+  ["trace", "Trace and coverage"],
+  ["verification", "Fixture comparison"],
+  ["optimize", "Optimization proposal"],
+  ["lift", "Lift proposal"],
+];
+
+function renderBundleReportSlot(name, title, slot) {
+  const record = slot || {};
+  const run = record.status === "run";
+  const schema = Number.isInteger(record.schemaVersion)
+    ? ` <span class="muted">report schemaVersion ${escapeHtml(record.schemaVersion)}</span>`
+    : "";
+  const head = `<h2>${escapeHtml(title)} ${badge(record.status || "unknown", run ? "ok" : "warn")}${schema}</h2>`;
+  if (!run) {
+    return `<section class="card" id="bundle-${escapeHtml(name)}">${head}<p class="muted">Not run: ${escapeHtml(record.reason || "not requested")}</p></section>`;
+  }
+  let body;
+  if (name === "lint") {
+    body = renderLint({ ok: true, report: record.report });
+  } else if (name === "trace") {
+    body = renderTrace({ ok: true, report: record.report });
+  } else if (name === "verification") {
+    body = renderVerification(record.report);
+  } else if (name === "optimize") {
+    body = `<div class="proposal">${renderOptimizeProposalBody(record.report || {})}</div>`;
+  } else {
+    body = `<div class="proposal">${renderLiftProposalBody(record.report || {})}</div>`;
+  }
+  return `<section class="card" id="bundle-${escapeHtml(name)}">${head}${body}</section>`;
+}
+
+function renderBundleTraceCoverage(trace) {
+  const coverage = trace || {};
+  if (coverage.status !== "run") {
+    return `<p class="muted">Trace coverage: not run.</p>`;
+  }
+  const unmatchedPaths = Array.isArray(coverage.unmatchedPaths) ? coverage.unmatchedPaths : [];
+  const unusedRules = Array.isArray(coverage.unusedRules) ? coverage.unusedRules : [];
+  const unresolvedRules = Array.isArray(coverage.unresolvedRules) ? coverage.unresolvedRules : [];
+  const tables = Array.isArray(coverage.tables) ? coverage.tables : [];
+
+  const unmatchedHtml = coverage.unmatchedInput === "measured"
+    ? unmatchedPaths.length === 0
+      ? `<p>${badge("unmatched input measured", "ok")} Every input leaf was claimed by the first step.</p>`
+      : `<p>${badge("unmatched input measured", "warn")} ${unmatchedPaths.length} input leaf path(s) were not claimed by the first step:</p>
+        <ul class="plain-list">${unmatchedPaths.map((item) => `<li>${typeof item === "string" && item !== "" ? `<code>${escapeHtml(item)}</code>` : `<span class="muted">path omitted</span>`}</li>`).join("")}</ul>`
+    : `<p>${badge("unmatched input unmeasured", "warn")} The first step does not report rules, so unmatched input paths were not measured.</p>`;
+
+  const ruleRef = (rule, label, tone) =>
+    `<li>${badge(label, tone)} step ${escapeHtml(rule.step)} ${escapeHtml(rule.operation)} ${typeof rule.rule === "string" && rule.rule !== "" ? `<code>${escapeHtml(rule.rule)}</code>` : `<span class="muted">rule path omitted</span>`}</li>`;
+  const unusedHtml = unusedRules.length === 0
+    ? `<p class="muted">No unused rules were recorded.</p>`
+    : `<p>${badge("unused rules", "warn")} ${unusedRules.length} rule(s) matched nothing in this run:</p>
+      <ul class="plain-list">${unusedRules.map((rule) => ruleRef(rule, "unused", "warn")).join("")}</ul>`;
+  const unresolvedHtml = unresolvedRules.length === 0
+    ? `<p class="muted">No unresolved writes were recorded.</p>`
+    : `<p>${badge("unresolved rules", "bad")} ${unresolvedRules.length} rule(s) attempted a write that could not be placed:</p>
+      <ul class="plain-list">${unresolvedRules.map((rule) => ruleRef(rule, "unresolved", "bad")).join("")}</ul>`;
+  const tablesHtml = tables.length === 0
+    ? ""
+    : `<h3>Uncovered lookup entries</h3><ul class="plain-list">${tables
+        .map((table) => {
+          const name = typeof table.name === "string" && table.name !== "" ? table.name : "lookup table";
+          const uncovered = Array.isArray(table.uncoveredEntries) ? table.uncoveredEntries : null;
+          const total = Number.isInteger(table.totalEntries) ? table.totalEntries : 0;
+          const used = Number.isInteger(table.usedEntries) ? table.usedEntries : 0;
+          const remaining = Math.max(total - used, 0);
+          const detail = uncovered !== null && uncovered.length > 0
+            ? `<p>${badge("gap", "warn")} Uncovered entries: ${uncovered.map((entry) => `<code>${escapeHtml(entry)}</code>`).join(", ")}</p>`
+            : remaining > 0
+              ? `<p>${badge("gap", "warn")} ${escapeHtml(remaining)} lookup ${remaining === 1 ? "entry was" : "entries were"} not exercised; entry keys are omitted.</p>`
+              : `<p>${badge("covered", "ok")} Every lookup entry was exercised.</p>`;
+          return `<li><div class="table-coverage"><div>${badge("lookup", "neutral")} <strong>${escapeHtml(name)}</strong> — ${escapeHtml(table.usedEntries)}/${escapeHtml(table.totalEntries)} entries used</div>${detail}</div></li>`;
+        })
+        .join("")}</ul>`;
+
+  return `<p>${badge(`scope: ${coverage.scope || "one-run"}`, "neutral")} This trace describes the one input it was given, not every input the transformation can see.</p>
+    ${unmatchedHtml}
+    ${unusedHtml}
+    ${unresolvedHtml}
+    ${tablesHtml}`;
+}
+
+function renderBundleVerificationCoverage(verification) {
+  const coverage = verification || {};
+  if (coverage.status !== "run") {
+    return `<p class="muted">Verification coverage: not run.</p>`;
+  }
+  const gate = coverage.gate || "unreported";
+  const fixtures = Number.isInteger(coverage.fixtures) ? coverage.fixtures : 0;
+  return `<p>${badge("gate", "neutral")} ${badge(gate, gateTone(gate))} ${badge(`${fixtures} fixture(s)`, "neutral")}</p>
+    <p class="caveat">${escapeHtml(CAVEAT)}</p>`;
+}
+
+function renderBundleHtml(bundle, raw, assets = {}) {
+  const review = bundle && typeof bundle === "object" ? bundle : {};
+  const generator = review.generator || {};
+  const tools = review.tools || {};
+  const reports = review.reports || {};
+  const coverage = review.coverage || {};
+  const nonce = assets.nonce || "";
+  const cspSource = assets.cspSource || "";
+  const csp = `default-src 'none'; img-src ${cspSource}; style-src ${cspSource}; script-src 'nonce-${nonce}';`;
+  const toolItems = Object.entries(tools)
+    .map(([name, version]) => `<li><code>${escapeHtml(name)}</code> ${escapeHtml(version)}</li>`)
+    .join("");
+  const reportSections = BUNDLE_REPORT_SLOTS.map(([name, title]) =>
+    renderBundleReportSlot(name, title, reports[name])
+  ).join("");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${escapeAttribute(csp)}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${escapeHtml(assets.reportStyleUri || "")}">
+<title>golt review bundle</title>
+</head>
+<body>
+<main class="report">
+  <header class="report-header">
+    <div>
+      <h1>golt review bundle</h1>
+      <p class="source">${badge("bundle", "neutral")} <code>${escapeHtml(generator.command || "goltreview")}</code> ${escapeHtml(generator.version || "")}</p>
+      <p>Bundle schemaVersion ${escapeHtml(review.schemaVersion)} &nbsp; Bundle hash <code>${escapeHtml(review.bundleHash || "")}</code></p>
+      ${toolItems ? `<ul class="plain-list tool-list">${toolItems}</ul>` : ""}
+    </div>
+  </header>
+  <p class="notice">Validated by <code>goltreview -validate-bundle</code> before display. The bundle hashes detect content mismatches or stale reports; they do not authenticate who produced the bundle. The extension only renders the validated JSON and does not implement a second validation.</p>
+  <section class="card" id="bundle-privacy">
+    <h2>Privacy</h2>
+    ${renderBundlePrivacy(review.privacy)}
+  </section>
+  <section class="card" id="bundle-source">
+    <h2>Source</h2>
+    ${renderBundleSource(review)}
+  </section>
+  <section class="card" id="bundle-fixtures">
+    <h2>Fixtures</h2>
+    ${renderBundleFixtures(review.fixtures)}
+  </section>
+  ${reportSections}
+  <section class="card" id="bundle-coverage">
+    <h2>Coverage caveats</h2>
+    <h3>Trace coverage</h3>
+    ${renderBundleTraceCoverage(coverage.trace)}
+    <h3>Verification coverage</h3>
+    ${renderBundleVerificationCoverage(coverage.verification)}
+  </section>
+  <section class="card" id="bundle-json">
+    <h2>Bundle JSON</h2>
+    <details><summary>Raw JSON as validated by goltreview</summary><pre>${escapeHtml(raw || "")}</pre></details>
+  </section>
+  <footer class="report-footer">
+    <p class="caveat">${escapeHtml(CAVEAT)}</p>
+    <p class="muted">This view is read-only. Opening a review bundle never writes files and never modifies the bundle.</p>
+  </footer>
+</main>
+<script nonce="${escapeHtml(nonce)}" src="${escapeHtml(assets.reportScriptUri || "")}"></script>
+</body>
+</html>`;
+}
+
 function renderReportHtml(report, assets = {}, preview = null, previewError = null) {
   const mode = report && typeof report.mode === "string" ? report.mode : "review";
   const modeTitle = mode === "optimize" ? "golt optimize" : mode === "lift" ? "golt lift" : "golt review";
@@ -610,5 +895,6 @@ module.exports = {
   CAVEAT,
   escapeHtml,
   gateForReport,
+  renderBundleHtml,
   renderReportHtml,
 };

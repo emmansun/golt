@@ -19,6 +19,7 @@ test("extension manifest matches the commands and settings the extension registe
   assert.equal(manifest.displayName, "golt JSON Transformation");
   assert.match(manifest.description, /JOLT JSON transformations/);
   assert.match(manifest.description, /goltlint/);
+  assert.match(manifest.description, /goltreview/);
   assert.equal(manifest.main, "./src/extension.js");
   assert.equal(manifest.dependencies, undefined);
   assert.equal(manifest.devDependencies, undefined);
@@ -28,6 +29,7 @@ test("extension manifest matches the commands and settings the extension registe
   assert.deepEqual(commands, [
     "golt.liftSpec",
     "golt.liftSpecWithOptions",
+    "golt.openReviewBundle",
     "golt.optimizeSpec",
     "golt.optimizeSpecWithOptions",
     "golt.reviewTransformation",
@@ -65,6 +67,7 @@ test("extension manifest matches the commands and settings the extension registe
   assert.equal(configuration.type, "string");
   assert.equal(configuration.default, "");
   assert.match(configuration.markdownDescription, /v0\.8\.0/);
+  assert.match(configuration.markdownDescription, /goltreview/);
   assert.match(configuration.markdownDescription, /PATH/);
   assert.match(configuration.markdownDescription, /never downloads or bundles/);
 });
@@ -73,6 +76,7 @@ test("every shipped file exists and passes a JavaScript syntax check", () => {
   const files = [
     "src/cli.js",
     "src/adoption.js",
+    "src/bundle.js",
     "src/diagnostics.js",
     "src/diff.js",
     "src/discovery.js",
@@ -100,6 +104,7 @@ test("every shipped file exists and passes a JavaScript syntax check", () => {
 test("candidate adoption stays behind explicit confirmation and the CLI -out contract", () => {
   const extension = source("src/extension.js");
   const adoption = source("src/adoption.js");
+  const bundle = source("src/bundle.js");
   const diagnostics = source("src/diagnostics.js");
   const workflow = source("src/workflow.js");
   const webview = source("src/webview.js");
@@ -111,6 +116,7 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   // Only wrapper.js writes temporary read-only spec and fixture views.
   assert.equal(/writeFile/.test(extension), false);
   assert.equal(/writeFile/.test(adoption), false);
+  assert.equal(/writeFile/.test(bundle), false);
   assert.equal(/writeFile/.test(diagnostics), false);
   assert.equal(/writeFile/.test(diff), false);
   assert.equal(/writeFile/.test(workflow), false);
@@ -121,6 +127,12 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   assert.match(wrapper, /writeFileSync/);
   assert.match(wrapper, /rmSync/);
   assert.equal(/fs\./.test(extension), false);
+  assert.equal(/fs\./.test(bundle), false);
+  // Bundle validation is delegated to the CLI; JavaScript only renders the validated JSON.
+  assert.match(bundle, /"-validate-bundle"/);
+  assert.match(bundle, /assertSchemaVersion\(bundle, "goltreview"/);
+  assert.match(extension, /golt\.openReviewBundle/);
+  assert.match(extension, /renderBundleHtml/);
   assert.match(adoption, /run\("goltverify", args/);
   assert.match(adoption, /"-out", targetPath/);
   assert.equal(/JSON\.stringify/.test(extension), false);
@@ -173,6 +185,7 @@ test("plugin sources contain no host-specific absolute paths", () => {
   const files = [
     "src/cli.js",
     "src/adoption.js",
+    "src/bundle.js",
     "src/diagnostics.js",
     "src/diff.js",
     "src/discovery.js",

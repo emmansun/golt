@@ -364,3 +364,12 @@ fixtures", never as "equivalent". A verified gate also does not override an
 `adoptionBlock`: that block states a difference the lift already knows, and
 adoption stays refused until the candidate or the fixtures resolve it. The text
 summary of a proposal is descriptive only.
+
+## Review bundles
+
+`goltreview -source spec.json -lift -fixtures fixtures/ -bundle-out bundle.json`
+embeds the proposal as the `reports.lift` slot and its verification as
+`reports.verification`, tied to `source` and the candidate hash. A proposal
+keeps its `rejections`, `metadata` and any `adoptionBlock` in the bundle; a
+non-liftable proposal records an unverified comparison with zero fixtures. The
+`optimize` slot is recorded as `notRun` with a reason. See [review.md](review.md).

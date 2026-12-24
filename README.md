@@ -18,8 +18,8 @@ golt works with two rule formats:
   shift rules with `"mode": "stock"`. It is easier to write and review for most everyday
   transformations.
 
-The library, the `goltmap` / `golttrace` / `goltlint` / `goltverify` commands and the browser
-playground all work with both formats.
+The library, the `goltmap` / `golttrace` / `goltlint` / `goltverify` / `goltreview` commands and
+the browser playground all work with both formats.
 
 Try it in the browser: **[playground](https://emmansun.github.io/golt/)** — the same library
 compiled to WebAssembly, so the spec and the document never leave the page. Switch the rules
@@ -75,8 +75,8 @@ cross-rule checks.
 
 ### Install the CLI tools once
 
-Both authoring paths use the same commands: `goltmap`, `goltlint`, `golttrace` and
-`goltverify`. Tagged [releases](https://github.com/emmansun/golt/releases) carry
+Both authoring paths use the same commands: `goltmap`, `goltlint`, `golttrace`,
+`goltverify` and `goltreview`. Tagged [releases](https://github.com/emmansun/golt/releases) carry
 prebuilt binaries for Linux, macOS and Windows on `amd64` and `arm64`; `v0.6.0`
 is the first tag with archives. No Go toolchain is needed.
 
@@ -92,7 +92,7 @@ curl -fsSLO "https://github.com/emmansun/golt/releases/download/${version}/SHA25
 grep "golt_${version}_linux_amd64.tar.gz" SHA256SUMS | sha256sum -c -
 mkdir golt && tar -xzf "golt_${version}_linux_amd64.tar.gz" -C golt
 mkdir -p ~/.local/bin
-install -m 0755 golt/goltmap golt/goltlint golt/golttrace golt/goltverify ~/.local/bin/
+install -m 0755 golt/goltmap golt/goltlint golt/golttrace golt/goltverify golt/goltreview ~/.local/bin/
 ```
 
 On macOS use `shasum -a 256 -c -` for the checksum step; on Windows extract the
@@ -109,11 +109,12 @@ go install github.com/emmansun/golt/cmd/goltmap@latest
 go install github.com/emmansun/golt/cmd/goltlint@latest
 go install github.com/emmansun/golt/cmd/golttrace@latest
 go install github.com/emmansun/golt/cmd/goltverify@latest
+go install github.com/emmansun/golt/cmd/goltreview@latest
 ```
 
 Inside a golt checkout, `go run ./cmd/goltmap`, `go run ./cmd/goltlint`,
-`go run ./cmd/golttrace` and `go run ./cmd/goltverify` work without installing
-them.
+`go run ./cmd/golttrace`, `go run ./cmd/goltverify` and `go run ./cmd/goltreview`
+work without installing them.
 
 ### Shortest path: let an agent write it
 
@@ -144,26 +145,29 @@ the rules and assumptions for confirmation, choosing a mapping table or chainr s
 compiling, linting, tracing and verifying with the CLI. The agent compiles and validates the
 table, runs lint, trace and coverage checks, and uses the edit protocol from `docs/editing.md`
 when changing an existing table. The skill calls the installed `goltmap`, `goltlint`,
-`golttrace` and `goltverify` commands and links the reference docs on GitHub, so it works
+`golttrace`, `goltverify` and `goltreview` commands and links the reference docs on GitHub, so it works
 outside this repository. Clone this repository only if you want the full local documentation,
 to contribute, or to work without installing the tools.
 
 ### Reviewing an existing transformation with Qoder, another agent or VS Code
 
 The `golt-review` skill covers the review side: lint, trace coverage, fixture comparison,
-`goltverify -optimize` and `goltverify -lift`, using the same CLI JSON reports and adoption
-gates. Its canonical file is `.agents/skills/golt-review/SKILL.md` (mirrored to `.claude/`,
-`.github/` and `.qoder/`), and the `golt` skill still covers authoring and editing.
+`goltverify -optimize`, `goltverify -lift` and portable review evidence bundles through
+`goltreview`, using the same CLI JSON reports and adoption gates. Its canonical file is
+`.agents/skills/golt-review/SKILL.md` (mirrored to `.claude/`, `.github/` and `.qoder/`), and
+the `golt` skill still covers authoring and editing.
 In Qoder, open this repository and ask Qoder to use `golt-review`; opening this repository
 already exposes `.qoder/skills/golt-review/SKILL.md`. For another project, copy that directory
 to `<project>/.qoder/skills/golt-review/` or `~/.qoder-cn/skills/golt-review/`. The skill
 uses the installed CLI and does not need the VS Code extension.
 
 The VS Code-compatible extension in [plugins/vscode-golt](plugins/vscode-golt/README.md) renders the
-same reports in a local Webview. Tagged GitHub Releases include its `.vsix`; it can be
-installed in VS Code or Qoder IDE from that archive (or a locally packaged build). It
-requires golt CLI `v0.8.0` or later on `PATH` (or configured with `golt.cliDirectory`); it
-does not bundle or download the CLI. Reports are read-only and
+same reports and review evidence bundles in a local Webview. Tagged GitHub Releases include
+its `.vsix`; it can be installed in VS Code or Qoder IDE from that archive (or a locally
+packaged build). It requires golt CLI `v0.8.0` or later on `PATH` (or configured with
+`golt.cliDirectory`); it does not bundle or download the CLI. Before displaying or importing
+a review bundle it invokes `goltreview -validate-bundle`, and JavaScript only presents the
+validated bundle rather than reimplementing validation. Reports are read-only and
 adoption writes a new file only through `goltverify -out` after explicit confirmation, with
 at least one fixture and a `verified` gate, and never overwrites the source transformation.
 A `verified` gate means verified on the supplied fixtures, not proven equivalent on every
@@ -224,6 +228,9 @@ golttrace -spec spec.json -input input.json -path '$.target' -text    # events t
 goltverify -before old.json -after mapping.json -fixtures fixtures/    # strict behaviour diff
 goltverify -optimize -spec spec.json -fixtures fixtures/ -out candidate.json  # proposed spec rewrites, verified on fixtures
 goltverify -lift -spec spec.json -fixtures fixtures/ -out table.json           # proposed mapping table, verified on fixtures
+goltreview -source table.json -input input.json -bundle-out review.json       # portable review evidence bundle
+goltreview -source spec.json -optimize -fixtures fixtures/ -bundle-out review.json  # bundle with a proposal and its verification
+goltreview -validate-bundle review.json                                       # standalone bundle validation
 ```
 
 - `-explain -text` projects the table into business rules, lookup entries, templates and
@@ -274,9 +281,21 @@ goltverify -lift -spec spec.json -fixtures fixtures/ -out table.json           #
   fixtures, and `-out` writes the table only when liftable and the gate is `verified`,
   without touching the input. See
   [docs/lift.md](docs/lift.md).
-- `goltmap`, `golttrace` and `goltverify` accept `-error-format json` to write a failure as
-  one JSON object with a stable code and the rule index or path involved, and every JSON
-  review report carries `"schemaVersion": 1` for consumers.
+- `goltreview` assembles a portable review evidence bundle from explicit inputs: lint always
+  runs, `-input` adds a one-run trace, paired `-before`/`-after` adds a strict comparison, and
+  exactly one of `-optimize` or `-lift` adds a proposal with its verification on a non-empty
+  `-fixtures`. Reports that did not run are recorded as `notRun` with a reason. Source and
+  fixture names and payloads are excluded by default; `-include-source-names`,
+  `-include-fixture-names` and `-include-payloads` retain them with matching privacy markers,
+  and the bundle never contains absolute paths, user names or machine names. The bundle reuses
+  the `goltverify` hashes over canonical program documents and the sorted fixture list; those
+  hashes detect content mismatch or staleness and do not authenticate the producer.
+  `-bundle-out` must name a new file. `goltreview -validate-bundle <path>` validates a bundle
+  without generation inputs and reports `invalid-bundle` (exit 1) on failure; see
+  [docs/review.md](docs/review.md).
+- `goltmap`, `golttrace`, `goltverify` and `goltreview` accept `-error-format json` to write a
+  failure as one JSON object with a stable code and the rule index or path involved, and every
+  JSON review report carries `"schemaVersion": 1` for consumers.
 
 Optional top-level `title`, `description` and `intent` strings document a table for readers;
 compilation ignores them, and they never change the spec, hash or diff. The full edit
@@ -372,6 +391,8 @@ golttrace -spec spec.json -witness -witness-fixtures-out spec.witnesses.json  # 
 goltverify -before old.json -after mapping.json -fixtures fixtures/   # strict behaviour diff
 goltverify -optimize -spec spec.json -fixtures fixtures/ -out candidate.json   # proposed spec rewrites
 goltverify -lift -spec spec.json -fixtures fixtures/ -out table.json            # proposed mapping table
+goltreview -source table.json -input input.json -bundle-out review.json         # portable review evidence bundle
+goltreview -validate-bundle review.json                                        # validate a review bundle
 ```
 
 `fragments.json` is a JSON array whose entries are mapping table objects or chainr spec
@@ -379,7 +400,8 @@ arrays. `goltmap -hash` prints a stable content hash (`golt.CanonicalHash`) suit
 build or deployment step. Flags, exit codes and report shapes are documented in
 [docs/mapping.md](docs/mapping.md), [docs/lint.md](docs/lint.md),
 [docs/trace.md](docs/trace.md), [docs/verify.md](docs/verify.md),
-[docs/optimize.md](docs/optimize.md) and [docs/lift.md](docs/lift.md).
+[docs/optimize.md](docs/optimize.md), [docs/lift.md](docs/lift.md) and
+[docs/review.md](docs/review.md).
 
 ## Why
 
@@ -428,6 +450,9 @@ accept a spec that JOLT would reject.
   counts, report schema, adoption gate and `goltverify -optimize`
 - [docs/lift.md](docs/lift.md) — strict lift of legacy chainr specs to mapping tables, support
   and rejection matrix, report schema, adoption gate and `goltverify -lift`
+- [docs/review.md](docs/review.md) — portable review evidence bundles: `goltreview` inputs,
+  bundle schema, hashes, privacy defaults, `notRun` slots, coverage caveats and
+  `goltreview -validate-bundle`
 - [docs/semantics.md](docs/semantics.md) — JOLT compatibility contract and deviations
 - [docs/status.md](docs/status.md) — capability matrix and milestone history
 - [docs/roadmap.md](docs/roadmap.md) — priorities for closing the remaining authoring, evidence and editor-workflow gaps
@@ -438,7 +463,8 @@ accept a spec that JOLT would reject.
   `.agents/skills/golt-review/SKILL.md` — instructions for AI agents authoring or reviewing
   golt mappings
 - [plugins/vscode-golt/README.md](plugins/vscode-golt/README.md) — VS Code extension that
-  renders lint, trace, verification, optimize and lift reports and adopts verified candidates
+  renders lint, trace, verification, optimize and lift reports, validates and displays review
+  bundles through `goltreview -validate-bundle`, and adopts verified candidates
 
 ## Design principles
 
@@ -492,9 +518,14 @@ moves — in any release, since a difference is a bug rather than a promise.
   constants and the severity constants.
 - `verify` carries the same promise for `CompileSpecJSON`, `CompileSpecValue`,
   `CompileTableJSON`, `CompileTableValue`, `CompileJSON`, `Compare`, `CompareJSON`, `GateFor`,
-  `Program` (`Kind`, `Hash`), `Fixture`, `SchemaVersion`, `Comparison`, `Result`,
-  `Difference`, `SideError`, `TraceReport`, `TraceSummary`, `RuleWrite`, `UnresolvedWrite`,
-  and the status, gate, side, phase and difference kind constants.
+  `SortFixtures`, `HashFixtures`, `Program` (`Kind`, `Hash`), `Fixture`, `SchemaVersion`,
+  `Comparison`, `Result`, `Difference`, `SideError`, `TraceReport`, `TraceSummary`, `RuleWrite`,
+  `UnresolvedWrite`, and the status, gate, side, phase and difference kind constants.
+- `review` carries the same promise for `SchemaVersion`, `Command`, the status, kind, scope,
+  unmatched-input and not-run reason constants, `Bundle`, `Generator`, `Tools`, `Privacy`,
+  `Document`, `Comparison`, `Fixtures`, `FixtureEntry`, `Reports`, `LintReport`, `TraceReport`,
+  `VerificationReport`, `OptimizeReport`, `LiftReport`, `Coverage`, `TraceCoverage`, `RuleRef`,
+  `TableCaveat`, `VerificationCoverage`, `Input`, `Build`, `Encode` and `Validate`.
 - `optimize` carries the same promise for `Propose`, `ProposeJSON`, `SchemaVersion`,
   `Options`, `Stats`, `PassResult`, `Proposal`, and the pass applied, candidate and skipped
   status constants.

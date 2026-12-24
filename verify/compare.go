@@ -125,6 +125,25 @@ func GateFor(results []Result) string {
 	return gateFor(results)
 }
 
+// SortFixtures returns a copy of fixtures sorted by name. It validates that
+// every name is non-empty and unique, failing with the invalid-fixture code
+// exactly as [Compare] does, so a caller can prepare and label the fixtures it
+// passes to Compare without a second check.
+func SortFixtures(fixtures []Fixture) ([]Fixture, error) {
+	return sortFixtures(fixtures)
+}
+
+// HashFixtures returns the canonical SHA-256 of the sorted fixture list, using
+// the same list layout and hash as the fixturesHash field of a [Comparison].
+// Names must be non-empty and unique.
+func HashFixtures(fixtures []Fixture) (string, error) {
+	sorted, err := sortFixtures(fixtures)
+	if err != nil {
+		return "", err
+	}
+	return hashFixtures(sorted)
+}
+
 func gateFor(results []Result) string {
 	if len(results) == 0 {
 		return GateUnverified

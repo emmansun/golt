@@ -54,7 +54,7 @@ jobs:
         run: go test -run '^$' -fuzz '^FuzzSpecAndDocument$' -fuzztime 30s .
 
       - name: Build commands
-        run: go build ./cmd/goltdiff ./cmd/goltlint ./cmd/goltmap ./cmd/golttrace ./cmd/goltverify
+        run: go build ./cmd/goltdiff ./cmd/goltlint ./cmd/goltmap ./cmd/golttrace ./cmd/goltverify ./cmd/goltreview
 
       # The VS Code extension has no third-party dependencies; its tests use
       # Node's built-in runner and build real CLI binaries for the integration

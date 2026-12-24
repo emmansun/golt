@@ -32,6 +32,7 @@ const (
 	CodeStalePreview        = "stale-preview"
 	CodeOutputExists        = "output-exists"
 	CodeNoWitnesses         = "no-witnesses"
+	CodeInvalidBundle       = "invalid-bundle"
 	CodeTransform           = "transform-error"
 	CodeInternal            = "internal-error"
 )

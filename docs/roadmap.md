@@ -24,7 +24,7 @@ behavior can be proven, or every editor workflow is complete.
 | Testing behavior | Fixture replay and strict before/after comparison check member order and number literals. The JOLT differential corpus checks compatibility. | **Delivered, not exhaustive:** `verified` applies only to supplied fixtures, not all possible inputs. |
 | Tracing and coverage | Per-step traces, rule provenance, path observations, lookup coverage and witness generation are available. | **Partial:** path reports describe a run; hand-written spec witnesses cover uncovered rules across steps within a deterministic chain-depth, candidate and search-state budget, can be exported as fixtures through `golttrace -witness-fixtures-out`, and keep unsupported, exhausted or unattributed targets explicitly unmeasured. |
 | Optimize and lift | Conservative rewrites and strict-subset lifting produce reports with fixture gates and guarded adoption. | **Bounded by design:** not every spec can be optimized or lifted; unsupported lift shapes are rejected rather than partially converted. |
-| Human/AI workflow | Skills, machine-readable CLI reports, browser playground and the VS Code-compatible extension for VS Code and Qoder support authoring and review. | **In progress under M1/M3:** candidate preview is not release-complete; editor Problems diagnostics are under M3; portable review bundles remain future work. |
+| Human/AI workflow | Skills, machine-readable CLI reports, browser playground and the VS Code-compatible extension for VS Code and Qoder support authoring and review. | **In progress under M1/M3/M4:** candidate preview is not release-complete; editor Problems diagnostics are under M3; portable review bundles (`goltreview`) are implemented under M4, while the playground does not consume bundles. |
 | Business correctness | Lint, coverage and verification provide evidence for review. | **Human responsibility:** tools cannot infer unstated business intent or certify that a transformation is correct for every production case. |
 
 ## Roadmap maintenance and releases
@@ -249,7 +249,7 @@ revision and CI/development documentation update.
 
 ### M4 — Make review evidence portable
 
-**Status:** Planned.
+**Status:** In progress; implementation is complete, no release assigned.
 **Target release:** Not assigned.
 
 Make it easier for a human or AI agent to share a review result and reproduce

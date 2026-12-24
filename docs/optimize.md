@@ -364,3 +364,11 @@ the pass's static proof and compile check, and the fixture comparison is the
 evidence that it preserves behaviour on those inputs. Report it as "verified on
 N fixtures", never as "equivalent". The text summary of a proposal is
 descriptive only.
+
+## Review bundles
+
+`goltreview -source spec.json -optimize -fixtures fixtures/ -bundle-out
+bundle.json` embeds the proposal as the `reports.optimize` slot and its
+verification as `reports.verification`, tied to `source` and the candidate
+hash. The `lift` slot is recorded as `notRun` with a reason. See
+[review.md](review.md).

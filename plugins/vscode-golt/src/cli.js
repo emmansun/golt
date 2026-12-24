@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const MIN_CLI_VERSION = "0.8.0";
 const REPORT_SCHEMA_VERSION = 1;
-const COMMANDS = Object.freeze(["goltmap", "goltlint", "golttrace", "goltverify"]);
+const COMMANDS = Object.freeze(["goltmap", "goltlint", "golttrace", "goltverify", "goltreview"]);
 const DEFAULT_TIMEOUT_MS = 60000;
 const DEFAULT_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 

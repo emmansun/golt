@@ -25,9 +25,17 @@ Key entry points:
   text (`Apply`, `ApplyOptions`, `SuggestionRef`, `ApplyReport`)
 - `verify`: strict behaviour comparison of two compiled programs over fixtures
   (`CompileSpecJSON`, `CompileSpecValue`, `CompileTableJSON`,
-  `CompileTableValue`, `Compare`, `CompareJSON`), with object member order and
-  number literals significant and a gate of `verified`, `mismatch` or
-  `unverified`
+  `CompileTableValue`, `Compare`, `CompareJSON`, `SortFixtures`,
+  `HashFixtures`), with object member order and number literals significant
+  and a gate of `verified`, `mismatch` or `unverified`
+- `review`: portable review evidence bundles (`Build`, `Encode`, `Validate`):
+  one deterministic JSON document with the lint report, an optional one-run
+  trace, an optional before/after verification or Optimize/Lift proposal with
+  its verification, fixtures, `notRun` report slots with reasons and coverage
+  caveats; source and fixture names and payloads are excluded by default
+  behind `sourceNamesIncluded`, `fixtureNamesIncluded` and `payloadIncluded`;
+  reuses the `verify` hashes, which detect mismatch or staleness and never
+  authenticate the producer
 - `optimize`: conservative chainr spec rewrite proposals (`Propose`, `ProposeJSON`),
   reporting applied, candidate and skipped forms with step and byte stats and an unapplied
   candidate spec; adoption is gated by `verify` over fixtures
@@ -54,11 +62,19 @@ Key entry points:
   `-optimize -spec S` proposes conservative spec rewrites and verifies the candidate
   (`-fixtures`, `-out`, `-fail-on-unverified`); `-lift -spec S` proposes a mapping
   table for a compiled chainr spec and verifies the candidate table
+- `cmd/goltreview`: generate a portable review evidence bundle from explicit
+  inputs (`-source`, `-bundle-out`, optional `-input`, paired `-before`/`-after`,
+  non-empty `-fixtures` for verification or proposals, exactly one of
+  `-optimize` or `-lift`, and the privacy flags), refuse an existing bundle
+  target, and validate an existing bundle with `-validate-bundle <path>` without
+  generation inputs; validation failures report `invalid-bundle` (exit 1)
 - `cmd/goltdiff`: differential corpus runner over `testdata/`
 - `cmd/goltwasm` and `web/`: browser playground; its Optimize and Lift tabs call the
   same `verify`, `optimize` and `lift` wrappers as `goltverify`
 - `plugins/vscode-golt/`: zero-dependency VS Code extension that renders the CLI JSON
-  reports and adopts verified optimize or lift candidates through `goltverify -out`
+  reports, validates and displays review evidence bundles through
+  `goltreview -validate-bundle` (JavaScript handles presentation, not a second
+  validation), adopts verified optimize or lift candidates through `goltverify -out`
   and saves confirmed witness fixtures through `golttrace -witness-fixtures-out`
   with the confirmed report's `reportHash` as `-expect-report-hash`; its
   tests run with Node's built-in test runner
@@ -95,7 +111,7 @@ gofmt -l .                                   # must print nothing
 go vet ./...
 go test -count=1 ./...
 go test -run '^$' -bench . -benchtime=10x ./...   # keep benchmarks running
-go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace ./cmd/goltlint ./cmd/goltverify
+go build ./cmd/goltdiff ./cmd/goltmap ./cmd/golttrace ./cmd/goltlint ./cmd/goltverify ./cmd/goltreview
 go run ./cmd/goltdiff                            # differential corpus
 (cd plugins/vscode-golt && node --test)          # extension unit and real-CLI tests
 ```
@@ -125,7 +141,10 @@ When the task is to review, optimize or lift an existing transformation,
 follow `.agents/skills/golt-review/SKILL.md`: it reuses the same CLI JSON
 reports and adoption rules as the VS Code extension, reports a gate only as
 verified on the supplied fixtures, and blocks adoption without fixtures or
-with a lift `adoptionBlock`.
+with a lift `adoptionBlock`. A review result can be shared as a portable
+review evidence bundle built and validated with `goltreview` (see
+`docs/review.md`); source and fixture names and payloads stay excluded unless
+explicitly requested.
 
 When the task is to author or debug a JSON transformation rather than modify
 the library, follow the project skill at `.agents/skills/golt/SKILL.md`. When
@@ -200,6 +219,8 @@ three copies, and CI checks that they match:
 - `docs/editing.md`: safe edit protocol for agents and reviewers changing mapping tables
 - `docs/trace.md`: trace report schema, path observations, spec witnesses, provenance/table coverage, CLI
 - `docs/verify.md`: strict behaviour diff, gates, report schema and `goltverify` CLI
+- `docs/review.md`: portable review evidence bundles, `goltreview` CLI, bundle schema,
+  hashes, privacy defaults, coverage caveats and `-validate-bundle`
 - `docs/optimize.md`: conservative spec rewrite passes, conditions, report schema,
   adoption gate and `goltverify -optimize`
 - `docs/lift.md`: strict lift of legacy chainr specs to mapping tables, support and
@@ -209,5 +230,7 @@ three copies, and CI checks that they match:
 - `docs/roadmap.md`: current capability snapshot, active product milestones, release mapping and exit criteria
 - `docs/runner.md`: corpus runner
 - `docs/performance.md`: measured performance notes
-- `plugins/vscode-golt/README.md`: VS Code extension commands, report reading, adoption gates and development
-- `.agents/skills/golt-review/SKILL.md`: report-driven review, optimize and lift workflow for agents
+- `plugins/vscode-golt/README.md`: VS Code extension commands, review bundle display,
+  report reading, adoption gates and development
+- `.agents/skills/golt-review/SKILL.md`: report-driven review, optimize, lift and
+  portable review bundle workflow for agents

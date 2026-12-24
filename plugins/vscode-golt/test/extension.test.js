@@ -395,12 +395,15 @@ function activateForCommands({
   adoptResult,
   witnessReport,
   writeWitnessResult,
+  bundleResult,
   realWebview = false,
   adoptionOverrides = {},
 } = {}) {
   const fake = commandVscode({ activeTextEditor, saveDialogResult, warningAnswer, textDocuments, cliDirectory, workspaceFolders });
   const adoptionCalls = { preview: [], adopt: [] };
   const witnessCalls = { generate: [], write: [] };
+  const bundleCalls = { load: [] };
+  const renderCalls = { bundle: [], report: [] };
   const realAdoption = require("../src/adoption");
   const workflow = {
     async runWorkflow(options) {
@@ -446,8 +449,45 @@ function activateForCommands({
   };
   const overrides = { workflow, adoption };
   if (!realWebview) {
-    overrides.webview = { renderReportHtml: () => "<html>report</html>" };
+    overrides.webview = {
+      renderReportHtml: (...args) => {
+        renderCalls.report.push(args);
+        return "<html>report</html>";
+      },
+      renderBundleHtml: (...args) => {
+        renderCalls.bundle.push(args);
+        return "<html>bundle</html>";
+      },
+    };
   }
+  overrides.bundle = {
+    async loadBundle(bundlePath, options) {
+      bundleCalls.load.push({ bundlePath, options });
+      if (typeof bundleResult === "function") {
+        return bundleResult(bundlePath, options);
+      }
+      if (bundleResult instanceof Error) {
+        throw bundleResult;
+      }
+      return (
+        bundleResult || {
+          bundle: {
+            schemaVersion: 1,
+            bundleHash: "b".repeat(64),
+            generator: { command: "goltreview", version: "0.8.0" },
+            tools: { goltlint: "0.8.0", golttrace: "0.8.0", goltverify: "0.8.0" },
+            privacy: { sourceNamesIncluded: false, fixtureNamesIncluded: false, payloadIncluded: false },
+            source: { kind: "spec", hash: "source-hash" },
+            reports: {},
+            coverage: { trace: { status: "notRun" }, verification: { status: "notRun" } },
+          },
+          raw: "{\"schemaVersion\":1}",
+          tool: { command: "goltreview", version: "0.8.0" },
+          bundlePath: path.resolve(bundlePath),
+        }
+      );
+    },
+  };
   const realWitness = require("../src/witness");
   const witness = {
     ...realWitness,
@@ -505,6 +545,8 @@ function activateForCommands({
   });
   fake.adoptionCalls = adoptionCalls;
   fake.witnessCalls = witnessCalls;
+  fake.bundleCalls = bundleCalls;
+  fake.renderCalls = renderCalls;
   fake.extension = extension;
   return fake;
 }
@@ -2284,4 +2326,89 @@ test("an older run finishing late never overwrites the Webview report of a newer
   assert.equal(diagnostics.length, 1);
   assert.equal(diagnostics[0].code, "newer");
   assert.equal(calls.errors.length, 0);
+});
+
+test("openReviewBundle validates the selected bundle and shows the bundle webview", async () => {
+  const bundlePath = path.join(workspaceRoot, "evidence.json");
+  const bundle = {
+    schemaVersion: 1,
+    bundleHash: "c".repeat(64),
+    generator: { command: "goltreview", version: "0.8.0" },
+    tools: { goltlint: "0.8.0", golttrace: "0.8.0", goltverify: "0.8.0" },
+    privacy: { sourceNamesIncluded: false, fixtureNamesIncluded: false, payloadIncluded: false },
+    source: { kind: "spec", hash: "source-hash" },
+    reports: {
+      lint: { schemaVersion: 1, status: "notRun", reason: "not requested" },
+      trace: { schemaVersion: 1, status: "notRun", reason: "-input was not supplied" },
+      verification: { schemaVersion: 1, status: "notRun", reason: "no before/after comparison or proposal was requested" },
+      optimize: { schemaVersion: 1, status: "notRun", reason: "not requested" },
+      lift: { schemaVersion: 1, status: "notRun", reason: "not requested" },
+    },
+    coverage: { trace: { status: "notRun" }, verification: { status: "notRun" } },
+  };
+  const raw = JSON.stringify(bundle);
+  const cliDirectory = path.join(workspaceRoot, "cli");
+  const { vscode, calls, handlers, panel, bundleCalls } = activateForCommands({
+    cliDirectory,
+    realWebview: true,
+    bundleResult: () => ({
+      bundle,
+      raw,
+      tool: { command: "goltreview", version: "0.8.0" },
+      bundlePath: path.resolve(bundlePath),
+    }),
+  });
+
+  await handlers.get("golt.openReviewBundle")(vscode.Uri.file(bundlePath));
+  assert.equal(calls.errors.length, 0);
+  assert.equal(calls.workflows.length, 0, "opening a bundle must not run a report workflow");
+  assert.equal(bundleCalls.load.length, 1);
+  assert.equal(bundleCalls.load[0].bundlePath, bundlePath);
+  assert.equal(bundleCalls.load[0].options.cliDirectory, cliDirectory);
+  assert.equal(panel.title, "golt: review bundle - evidence.json");
+  assert.match(panel.webview.html, /<h1>golt review bundle<\/h1>/);
+  assert.match(panel.webview.html, new RegExp("c".repeat(64)));
+  assert.match(panel.webview.html, /Not run: -input was not supplied/);
+  assert.match(panel.webview.html, /Validated by <code>goltreview -validate-bundle<\/code>/);
+  assert.match(panel.webview.html, /Opening a review bundle never writes files/);
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(path.join(workspaceRoot, "spec.json")));
+  assert.equal(calls.errors.length, 0);
+  assert.equal(panel.title, "golt: review - spec.json");
+  assert.match(panel.webview.html, /<h1>golt review<\/h1>/);
+});
+
+test("openReviewBundle reports CLI validation failures without updating the webview", async () => {
+  const bundlePath = path.join(workspaceRoot, "tampered.json");
+  const failure = codedError(
+    "invalid-bundle",
+    "goltreview -validate-bundle: review: invalid bundle: bundleHash does not match content"
+  );
+  const { vscode, calls, handlers, panel, renderCalls } = activateForCommands({ bundleResult: failure });
+
+  await handlers.get("golt.openReviewBundle")(vscode.Uri.file(bundlePath));
+  assert.equal(calls.errors.length, 1);
+  assert.match(calls.errors[0][0], /^golt: /);
+  assert.match(calls.errors[0][0], /invalid bundle: bundleHash does not match content/);
+  assert.equal(panel.title, "");
+  assert.equal(panel.webview.html, "");
+  assert.equal(renderCalls.bundle.length, 0);
+});
+
+test("openReviewBundle uses the active JSON editor and cancels cleanly when no bundle is chosen", async () => {
+  const activePath = path.join(workspaceRoot, "active-bundle.json");
+  const active = activateForCommands({
+    activeTextEditor: { document: { uri: { scheme: "file", fsPath: activePath } } },
+  });
+  await active.handlers.get("golt.openReviewBundle")();
+  assert.equal(active.calls.errors.length, 0);
+  assert.equal(active.bundleCalls.load.length, 1);
+  assert.equal(active.bundleCalls.load[0].bundlePath, activePath);
+  assert.equal(active.panel.title, "golt: review bundle - active-bundle.json");
+
+  const empty = activateForCommands();
+  await empty.handlers.get("golt.openReviewBundle")();
+  assert.equal(empty.calls.errors.length, 0);
+  assert.equal(empty.bundleCalls.load.length, 0);
+  assert.equal(empty.calls.openDialogs.length, 1);
 });

@@ -289,3 +289,10 @@ findings after apply: 1 error(s), 0 warning(s)
 Warnings and intentional duplicates are still reported, but do not make the
 command exit 1. Without `-apply` the command behaves exactly as before and
 never edits a file.
+
+## Review bundles
+
+`goltreview` embeds this report as the `reports.lint` slot of a review evidence
+bundle and lints the bundle source on every run. Without
+`-include-source-names` the report's `source` fields are left empty. See
+[review.md](review.md).

@@ -11,10 +11,11 @@ const {
   previewCandidate,
   suggestCandidatePath,
 } = require("./adoption");
+const { loadBundle } = require("./bundle");
 const { lintDiagnostics, readSourceText } = require("./diagnostics");
 const { discoverCompanions, fixtureSourcePaths } = require("./discovery");
 const { runWorkflow } = require("./workflow");
-const { renderReportHtml } = require("./webview");
+const { renderBundleHtml, renderReportHtml } = require("./webview");
 const {
   generateWitnessReport,
   summarizeWitnessReport,
@@ -59,7 +60,7 @@ function ensurePanel() {
       localResourceRoots: [mediaRoot],
     }
   );
-  const state = { panel, mediaRoot, report: null, preview: null, previewError: null };
+  const state = { panel, mediaRoot, report: null, preview: null, previewError: null, bundle: null };
   reportPanel = state;
   panel.onDidDispose(() => {
     if (reportPanel === state) {
@@ -295,6 +296,7 @@ function showReport(report, preview = null, previewError = null) {
   state.report = report;
   state.preview = preview || null;
   state.previewError = previewError || null;
+  state.bundle = null;
   state.panel.title = `golt: ${report.mode} - ${path.basename(report.source.path)}`;
   const webview = state.panel.webview;
   const nonce = crypto.randomBytes(16).toString("base64");
@@ -312,6 +314,52 @@ function showReport(report, preview = null, previewError = null) {
     state.previewError
   );
   state.panel.reveal(vscode.ViewColumn.Beside, true);
+}
+
+function showBundle(loaded) {
+  const state = ensurePanel();
+  state.report = null;
+  state.preview = null;
+  state.previewError = null;
+  state.bundle = loaded;
+  state.panel.title = `golt: review bundle - ${path.basename(loaded.bundlePath)}`;
+  const webview = state.panel.webview;
+  const nonce = crypto.randomBytes(16).toString("base64");
+  const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(state.mediaRoot, "report.js"));
+  const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(state.mediaRoot, "report.css"));
+  webview.html = renderBundleHtml(loaded.bundle, loaded.raw, {
+    nonce,
+    cspSource: webview.cspSource,
+    reportScriptUri: scriptUri.toString(),
+    reportStyleUri: styleUri.toString(),
+  });
+  state.panel.reveal(vscode.ViewColumn.Beside, true);
+}
+
+// A review bundle is validated by goltreview -validate-bundle before the
+// extension renders it. The extension never imports or edits the bundle; the
+// CLI owns validation and this view is read-only.
+async function openReviewBundle(resource) {
+  try {
+    const active = activeJsonFileUri();
+    const bundlePath =
+      resourceFilePath(resource) ||
+      (active ? active.fsPath : undefined) ||
+      (await pickFile("Select a review evidence bundle"));
+    if (!bundlePath) {
+      return;
+    }
+    if (!(await ensureSelectedFilesSaved("bundle review", { sourcePath: bundlePath }))) {
+      return;
+    }
+    const loaded = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "golt: validating review bundle" },
+      () => loadBundle(bundlePath, { cliDirectory: configuredCliDirectory() })
+    );
+    showBundle(loaded);
+  } catch (err) {
+    vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`);
+  }
 }
 
 function editorColumnBeside(panel) {
@@ -974,6 +1022,7 @@ function activate(context) {
     vscode.commands.registerCommand("golt.liftSpec", (resource) => runCandidateCommand("lift", resource)),
     vscode.commands.registerCommand("golt.liftSpecWithOptions", (resource) => runCandidateCommand("lift", resource, true)),
     vscode.commands.registerCommand("golt.saveWitnessFixtures", (resource) => saveWitnessFixtures(resource)),
+    vscode.commands.registerCommand("golt.openReviewBundle", (resource) => openReviewBundle(resource)),
     vscode.workspace.onDidChangeTextDocument((event) => {
       if (event && event.document) {
         clearDiagnosticsForDocument(event.document);

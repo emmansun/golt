@@ -600,3 +600,11 @@ keeps the standard flag error and usage output (exit 2).
 
 With `-strict` the report is still written before the command exits 1, so a CI
 step can keep the report and fail on it at the same time.
+
+## Review bundles
+
+`goltreview` embeds a trace report when `-input` is supplied and records its
+one-run scope and coverage caveats (`unmatchedInput`, `unmatchedPaths`,
+`unusedRules`, `unresolvedRules` and lookup table gaps) in the bundle's
+`coverage.trace`. A bundle without `-input` records the trace slot as `notRun`
+with a reason. See [review.md](review.md).

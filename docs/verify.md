@@ -278,3 +278,12 @@ The same caution applies to the trace summaries: they describe the runs that
 happened, not the runs that can happen. Do not read equal outputs as equal
 execution paths, and do not use a trace summary as a merge gate in place of the
 fixture comparison.
+
+## Review bundles
+
+`goltreview` embeds this comparison as the `reports.verification` slot for a
+before/after review or as the verification evidence of an Optimize or Lift
+proposal. The bundle repeats the gate and fixture count in
+`coverage.verification` and ties the report to the `source`, `comparison` and
+`fixtures` identities by their canonical hashes. `goltreview -validate-bundle`
+recomputes the gate from the per-fixture results. See [review.md](review.md).

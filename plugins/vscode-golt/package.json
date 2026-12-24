@@ -1,7 +1,7 @@
 {
   "name": "vscode-golt",
   "displayName": "golt JSON Transformation",
-  "description": "Review, optimize and lift JOLT JSON transformations (chainr specs and mapping tables) with goltlint, golttrace and goltverify.",
+  "description": "Review, optimize and lift JOLT JSON transformations (chainr specs and mapping tables) with goltlint, golttrace, goltverify and goltreview.",
   "version": "0.2.0",
   "publisher": "emmansun",
   "license": "Apache-2.0",
@@ -22,7 +22,8 @@
     "jolt",
     "json",
     "transformation",
-    "mapping table"
+    "mapping table",
+    "review bundle"
   ],
   "main": "./src/extension.js",
   "contributes": {
@@ -60,6 +61,11 @@
       {
         "command": "golt.saveWitnessFixtures",
         "title": "Save Witness Fixtures for Uncovered Rules",
+        "category": "golt"
+      },
+      {
+        "command": "golt.openReviewBundle",
+        "title": "Open Review Bundle",
         "category": "golt"
       }
     ],
@@ -115,7 +121,7 @@
         "golt.cliDirectory": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Directory containing the `goltlint`, `golttrace` and `goltverify` binaries. Leave empty to resolve them from `PATH`. The extension requires golt v0.8.0 or later and never downloads or bundles the CLI."
+          "markdownDescription": "Directory containing the `goltlint`, `golttrace`, `goltverify` and `goltreview` binaries. Leave empty to resolve them from `PATH`. The extension requires golt v0.8.0 or later and never downloads or bundles the CLI."
         }
       }
     }

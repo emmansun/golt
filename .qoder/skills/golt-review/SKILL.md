@@ -1,6 +1,6 @@
 ---
 name: golt-review
-description: Reviews, verifies, optimizes and lifts existing golt JSON-to-JSON transformations with the golt CLI and its machine-readable JSON reports. Use when asked to review a mapping table or chainr spec, check trace coverage, compare a baseline and candidate on fixtures, propose spec rewrites, or lift a legacy chainr spec to a mapping table, with gated adoption of a candidate.
+description: Reviews, verifies, optimizes and lifts existing golt JSON-to-JSON transformations with the golt CLI and its machine-readable JSON reports, and builds and validates portable review evidence bundles with goltreview. Use when asked to review a mapping table or chainr spec, check trace coverage, compare a baseline and candidate on fixtures, propose spec rewrites, lift a legacy chainr spec to a mapping table, or share and validate review evidence as a bundle, with gated adoption of a candidate.
 ---
 
 # golt transformation review
@@ -17,12 +17,12 @@ fixtures, or propose an optimized spec or lifted mapping table.
 
 ## Requirements
 
-Use `golt` CLI `v0.8.0` or later (`goltlint`, `golttrace`, `goltverify`; add
-`goltmap` when the task needs compilation, explain or rule-level diff). Check
-the version first:
+Use `golt` CLI `v0.8.0` or later (`goltlint`, `golttrace`, `goltverify`,
+`goltreview`; add `goltmap` when the task needs compilation, explain or
+rule-level diff). Check the version first:
 
 ```sh
-goltverify -version
+goltreview -version
 ```
 
 A version printed as `dev` is a local build without a stamped release version.
@@ -184,6 +184,53 @@ paraphrase a report that was not produced.
    `metadata.unrecoverable` lists. An `adoptionBlock` records a known
    behaviour difference that matched fixtures cannot clear.
 
+## Portable review bundle
+
+When the user wants to share a review result or reproduce its evidence, build
+a portable review evidence bundle through the CLI:
+
+```sh
+goltreview -source spec.json -input input.json -bundle-out review.json -error-format json
+goltreview -source spec.json -before baseline.json -after spec.json -fixtures fixtures/ -bundle-out review.json -error-format json
+goltreview -source spec.json -optimize -fixtures fixtures/ -bundle-out review.json -error-format json
+goltreview -source spec.json -lift -fixtures fixtures/ -bundle-out review.json -error-format json
+```
+
+`-source` and `-bundle-out` are required; the output must be a new file
+(`output-exists`, exit 2). Lint runs on every invocation, `-input` adds one
+trace, paired `-before`/`-after` adds before/after verification, and exactly
+one of `-optimize` or `-lift` adds a proposal with its verification. A
+proposal requires a chainr spec source and non-empty `-fixtures`; it cannot be
+combined with `-before`/`-after`. Reports that were not requested are recorded
+as `notRun` with a reason, never omitted. Read the bundle's `reports`,
+`fixtures`, `coverage`, `tools` and `privacy` markers; `coverage.trace`
+records the one-run scope and uncovered paths, rules and lookup entries, and
+`coverage.verification` repeats the gate with its fixture count.
+
+Source and fixture names and payloads are excluded by default:
+`-include-source-names`, `-include-fixture-names` and `-include-payloads`
+retain them only when the user explicitly chooses, with the matching
+`sourceNamesIncluded`, `fixtureNamesIncluded` and `payloadIncluded` markers.
+Payload inclusion does not require fixture names; without names, fixtures use
+generated IDs (`fixture-001`, ...). The bundle reuses the `goltverify`
+canonical hashes, which detect content mismatch or staleness only; they do
+not authenticate who produced the bundle.
+
+Validate a bundle with the standalone CLI mode before consuming or sharing it:
+
+```sh
+goltreview -validate-bundle review.json -error-format json
+```
+
+It accepts no generation flags and checks the same schema, identity and
+evidence invariants as generation, including the gate recomputed from fixture
+results. With payloads it recomputes content hashes; without payloads it
+cannot prove what the excluded source or fixtures contained. A failure
+reports `invalid-bundle` (exit 1); report its code and do not consume the
+bundle. The VS Code extension also invokes `goltreview -validate-bundle`
+before displaying a bundle; JavaScript only presents it and never implements
+a second validation.
+
 ## Adoption gate
 
 A proposal may be written to a new file only when the user explicitly asks to
@@ -272,6 +319,9 @@ path and that the source is unchanged.
 - Report lint as static checks; it does not run the transformation.
 - Report the difference kinds literally: `order` and `literal` matter even
   when a JSON parser would consider both sides equal.
+- A review bundle's hashes identify content and detect mismatch or staleness;
+  they do not authenticate the producer or prove what excluded payloads
+  contained. A `notRun` report says only that the CLI was not asked to run it.
 
 ## Failures
 
@@ -286,7 +336,9 @@ failed section with its error; do not turn a failed comparison into
 `stale-preview`, `duplicate-key` or `missing-hashes` is reported with its code
 and leaves the workspace unchanged. A witness export refusal such as
 `output-exists` or `no-witnesses` is reported with its code and leaves the
-workspace unchanged.
+workspace unchanged. A bundle generation or validation failure such as
+`output-exists` or `invalid-bundle` is reported with its code and leaves an
+existing bundle unconsumed.
 
 ## Review output
 
@@ -303,7 +355,9 @@ Present a concise report to the user:
    `not-liftable`, `adoption-block`, `comparison-failed`, `missing-hashes`,
    `duplicate-key`);
 7. the next action that would reduce uncertainty (add fixtures, add an input
-   to cover a rule, fix a lint error, keep the spec as a chainr spec).
+   to cover a rule, fix a lint error, keep the spec as a chainr spec);
+8. for a generated bundle, its path, `bundleHash`, privacy markers and any
+   `notRun` report reasons.
 
 ## References
 
@@ -311,6 +365,8 @@ In a golt checkout these files are under `docs/`; outside one, read the same
 paths under <https://github.com/emmansun/golt/tree/main/docs>.
 
 - Strict behaviour diff and gates: `docs/verify.md`
+- Portable review evidence bundles, `goltreview` and `-validate-bundle`:
+  `docs/review.md`
 - Conservative spec rewrite passes and adoption gate: `docs/optimize.md`
 - Strict lift, rejection codes and adoption block: `docs/lift.md`
 - Trace report schema and coverage semantics: `docs/trace.md`
