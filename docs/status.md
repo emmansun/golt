@@ -37,7 +37,9 @@ brings Optimize and Lift into the playground. `v0.8.0` completes M1–M4: candid
 with hash-guarded adoption, bounded chainr witness search and guarded fixture export,
 lint Problems diagnostics in the editor, and portable review evidence bundles through the
 new `review` package and `goltreview` command; extension `0.2.0` consumes the same
-contracts and requires CLI `v0.8.0`.
+contracts and requires CLI `v0.8.0`. `v0.9.0` adds the eight date stock functions as a
+documented JSON date subset (S25), the injectable clock `golt.SetClock`, and the
+per-program `time/tzdata` choice; extension `0.2.0` is unchanged.
 
 ## Operations
 
@@ -566,3 +568,12 @@ standalone validation that checks nested report members, gate evidence and
 payload hashes, preserving large number literals via `json.Number` and
 reporting `invalid-bundle`; extension `golt: Open Review Bundle` validates
 through the CLI and renders the bundle read-only.
+
+`v0.9.0` adds `uuid`, `fromEpochMilli`, `toEpochMilli`, `now`, `nowEpochMillis`, `dateAdd`,
+`dateSubstract` and `formatDate` — the reference implementation's date group — as a
+supported JSON date subset rather than a port of `java.time` (S25), taking the registry
+from 43 to 51 functions. `now` and `nowEpochMillis` read an injectable clock exposed as
+`golt.SetClock`; `uuid` draws a version 4 UUID from `crypto/rand`; `testdata/dates.jsonl`
+replays 290 deterministic reference calls and `internal/modifier/date_test.go` pins the
+boundaries and deliberate deviations. The library leaves `time/tzdata` to the program:
+every `cmd/` command and `goltwasm` embed it so region IDs work without system zoneinfo.

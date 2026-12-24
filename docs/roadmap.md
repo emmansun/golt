@@ -31,8 +31,9 @@ expressed, every behavior can be proven, or every editor workflow is complete.
 - `status.md` records delivered capability history. This roadmap lists only the
   current capability snapshot and active or future product work. On release,
   move completed milestones into `status.md` and update this roadmap's status.
-- M1–M4 shipped in **`v0.8.0`**; no active product milestone is scheduled.
-  Future milestones will be added here from concrete review friction. The VSIX
+- M1–M4 shipped in **`v0.8.0`**; `v0.9.0` shipped the date stock functions as a
+  documented JSON date subset (S25) and `golt.SetClock`. No active product milestone is
+  scheduled. Future milestones will be added here from concrete review friction. The VSIX
   version is managed separately from the CLI version.
 - Every release that changes the extension updates its package version, minimum
   supported CLI version and compatibility tests as needed; publishes the VSIX
