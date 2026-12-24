@@ -1,13 +1,14 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Regenerates testdata/golden.jsonl, testdata/functions.jsonl, testdata/utils.jsonl,
-    testdata/json.jsonl or testdata/stock.jsonl from JOLT itself.
+    Regenerates testdata/golden.jsonl, testdata/functions.jsonl, testdata/dates.jsonl,
+    testdata/utils.jsonl, testdata/json.jsonl or testdata/stock.jsonl from JOLT itself.
 
 .DESCRIPTION
     Compiles the generators against the reference JOLT implementation and runs one
     of them: GoldenGen walks JOLT's own test fixtures, FunctionGen calls the stock
-    functions over a typed matrix of arguments, UtilsGen calls JoltUtils over a
+    functions over a typed matrix of arguments, DateGen calls the date functions over the
+    JSON date subset, UtilsGen calls JoltUtils over a
     spread of documents and paths, JsonGen reads JSON with JsonUtils, so that
     the comment syntax a spec file may use is measured the way Jackson measures it,
     and StockGen runs the stock specs compiled from the synthetic mapping tables in
@@ -27,15 +28,15 @@
 .PARAMETER JoltHome
     Path to a jolt-community checkout, i.e. the directory containing jolt-core. 
     Required for -Corpus golden and -Corpus json, which read JOLT's fixtures;
-    optional for -Corpus functions, -Corpus utils and -Corpus stock, which only need
-    the classes or the jar.
+    optional for -Corpus functions, -Corpus dates, -Corpus utils and -Corpus stock, which
+    only need the classes or the jar.
 
 .PARAMETER JavaHome
     JDK 21+ home directory. Defaults to JAVA_HOME.
 
 .PARAMETER Out
     Output file. Defaults to <repo root>/testdata/golden.jsonl, functions.jsonl,
-    utils.jsonl, json.jsonl or stock.jsonl according to -Corpus.
+    dates.jsonl, utils.jsonl, json.jsonl or stock.jsonl according to -Corpus.
 
 .PARAMETER UseJar
     Use the installed jolt-community-core jar even when the checkout has target/classes.
@@ -43,7 +44,7 @@
     reproducibility.
 
 .PARAMETER Corpus
-    Which corpus to generate: golden (the default), functions, utils, json or stock.
+    Which corpus to generate: golden (the default), functions, dates, utils, json or stock.
     -Corpus stock also needs the Go toolchain: it first compiles the synthetic
     mapping tables into specs with ./tools/stockcases, then runs StockGen.
 
@@ -52,6 +53,9 @@
 
 .EXAMPLE
     ./generate.ps1 -Corpus functions -JoltHome D:\github\jolt-community
+
+.EXAMPLE
+    ./generate.ps1 -Corpus dates -JoltHome D:\github\jolt-community
 
 .EXAMPLE
     ./generate.ps1 -Corpus utils -JoltHome D:\github\jolt-community
@@ -67,7 +71,7 @@ param(
     [string] $JavaHome = $env:JAVA_HOME,
     [string] $Out,
     [switch] $UseJar,
-    [ValidateSet('golden', 'functions', 'utils', 'json', 'stock')][string] $Corpus = 'golden'
+    [ValidateSet('golden', 'functions', 'dates', 'utils', 'json', 'stock')][string] $Corpus = 'golden'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -143,6 +147,7 @@ if (-not $Out) {
     $name = switch ($Corpus) {
         'golden' { 'golden.jsonl' }
         'functions' { 'functions.jsonl' }
+        'dates' { 'dates.jsonl' }
         'utils' { 'utils.jsonl' }
         'json' { 'json.jsonl' }
         'stock' { 'stock.jsonl' }
@@ -173,6 +178,7 @@ if ($Corpus -eq 'stock') {
 $generator = switch ($Corpus) {
     'golden' { 'GoldenGen' }
     'functions' { 'FunctionGen' }
+    'dates' { 'DateGen' }
     'utils' { 'UtilsGen' }
     'json' { 'JsonGen' }
     'stock' { 'StockGen' }

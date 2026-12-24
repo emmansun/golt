@@ -1544,7 +1544,7 @@ output: a path string, `null` to discard, or an array of paths.
 | `["=fn", fallback]` | alternatives: the first that produces a value wins |
 | `[]` | the literal empty array |
 
-### Stock functions (43)
+### Stock functions (51)
 
 | Group | Functions |
 | --- | --- |
@@ -1554,6 +1554,22 @@ output: a path string, `null` to discard, or an array of paths.
 | Squash (3) | `squashNulls` `recursivelySquashNulls` `squashDuplicates` |
 | Function base (4) | `noop` `isPresent` `notNull` `isNull` |
 | Lists (5) | `firstElement` `lastElement` `elementAt` `toList` `sort` |
+| Dates (8) | `uuid` `fromEpochMilli` `toEpochMilli` `now` `nowEpochMillis` `dateAdd` `dateSubstract` `formatDate` |
+
+The date functions accept a fixed JSON date subset, not arbitrary Java `DateTimeFormatter`
+patterns: `yyyy-MM-dd`, `yyyy-MM-dd'T'HH:mm:ss`, `yyyy-MM-dd'T'HH:mm:ss.SSS`, and the same
+offset-bearing forms `yyyy-MM-dd'T'HH:mm:ssX` / `XXX` and `.SSSX` / `.SSSXXX`. Offset output
+is RFC 3339 (`Z` or `±HH:MM`); `X` is treated as an alias for `XXX`. Epoch inputs and outputs
+are Unix milliseconds, and years are `0001..9999`. The default zone is UTC; a zone argument
+accepts `Z`/`UTC`/`GMT`, a strict `±HH:MM` offset, or an IANA region ID such as
+`America/New_York`, resolved with Go `time` rules — no abbreviations or locale names.
+The CLI binaries and the browser build embed the standard library tz database so region IDs
+work without system zoneinfo; a program using the library chooses whether to import
+`time/tzdata`. Durations use ISO 8601 `P...`/`PT...` syntax: date fields (`Y M W D`) are
+calendar arithmetic on the local wall clock, while time fields (`H M S`, optional fractional
+seconds) are elapsed `time` added to the instant, so `P1D` and `PT24H` differ across a
+daylight saving change. `now` and `nowEpochMillis` read the clock set by `golt.SetClock`. See
+semantics S25 for the exact contract and deliberate deviations from `java.time`.
 
 ### Mapping table members
 

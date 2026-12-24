@@ -42,6 +42,10 @@ import (
 	"io"
 	"os"
 
+	// The command ships as one binary; embed the tz database so IANA region
+	// zones resolve on machines without system zoneinfo.
+	_ "time/tzdata"
+
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/internal/buildinfo"
 	"github.com/emmansun/golt/internal/errorreport"

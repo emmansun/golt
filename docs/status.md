@@ -81,7 +81,7 @@ the left-hand side (the array matched element that would match them is unreachab
 semantics S7), and `@` and `#` evaluate only as leaves. Array syntax on the right-hand
 side — the `Photos[&(0,1)].Url` form — is the one that matters, and it works.
 
-## Built-in functions (43)
+## Built-in functions (51)
 
 The reference registry is `Modifier.STOCK_FUNCTIONS`, a static table with no way in, so a
 caller who wants one of its own reaches into it by reflection. golt keeps the same table
@@ -127,6 +127,21 @@ All 14 depend on the numeric type-tag model — see semantics S1 and S13. `Math.
 ### Lists (5)
 
 - [x] `firstElement` `lastElement` `elementAt` `toList` `sort`
+
+### Dates (8)
+
+- [x] `uuid` `fromEpochMilli` `toEpochMilli` `now` `nowEpochMillis` `dateAdd` `dateSubstract` `formatDate`
+
+The dates are a supported JSON date subset, not a port of `java.time` (semantics S25): epoch
+milliseconds and fixed ISO 8601 patterns only, UTC by default with fixed offsets and IANA region
+IDs resolved by Go's `time` rules from the tz database each program supplies, RFC 3339 offset
+output, and ISO 8601 durations that keep calendar days (`P1D`) apart from elapsed time (`PT24H`).
+The library leaves `time/tzdata` to the program; the CLI commands and `goltwasm` embed it so
+region IDs work without system zoneinfo. Arbitrary Java patterns, locale/CLDR names, legacy
+abbreviations and Java's smart date resolution are not promised. `now` and `nowEpochMillis` read
+an injectable clock through `golt.SetClock`; `uuid` draws a version 4 UUID from `crypto/rand`.
+`testdata/dates.jsonl` replays the 290 deterministic reference calls they share with the subset,
+and `internal/modifier/date_test.go` pins the boundaries and deliberate deviations.
 
 ## Execution strategies (6)
 

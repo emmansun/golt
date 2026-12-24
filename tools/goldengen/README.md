@@ -1,8 +1,8 @@
 # goldengen
 
-Produces the five corpora `testdata/golden.jsonl`, `testdata/functions.jsonl`,
-`testdata/utils.jsonl`, `testdata/json.jsonl` and `testdata/stock.jsonl`: JOLT's own
-behaviour, captured as data.
+Produces the six corpora `testdata/golden.jsonl`, `testdata/functions.jsonl`,
+`testdata/dates.jsonl`, `testdata/utils.jsonl`, `testdata/json.jsonl` and
+`testdata/stock.jsonl`: JOLT's own behaviour, captured as data.
 
 A Go port cannot ask the reference implementation what a spec should do, or which JVM number
 type it works in. This tool answers both questions by running the reference implementation
@@ -26,21 +26,23 @@ against prose.
 ```
 
 `-JavaHome` defaults to `JAVA_HOME`. `-Out` defaults to `<repo root>/testdata/golden.jsonl`,
-or `functions.jsonl` / `utils.jsonl` / `json.jsonl` / `stock.jsonl` for the other four
-corpora:
+or `functions.jsonl` / `dates.jsonl` / `utils.jsonl` / `json.jsonl` / `stock.jsonl` for the
+other five corpora:
 
 ```powershell
 ./generate.ps1 -Corpus functions -JoltHome D:\github\jolt-community
+./generate.ps1 -Corpus dates -JoltHome D:\github\jolt-community
 ./generate.ps1 -Corpus utils -JoltHome D:\github\jolt-community
 ./generate.ps1 -Corpus json -JoltHome D:\github\jolt-community
 ./generate.ps1 -Corpus stock -JoltHome D:\github\jolt-community
 ```
 
-`-Corpus functions` and `-Corpus utils` do not read the fixtures, so `-JoltHome` is optional
-for them; the classes or the installed jar are enough. `-Corpus golden` and `-Corpus json`
-read them, and `json` also quotes four of the smallest commented ones into its corpus.
-`-Corpus stock` also needs the Go toolchain: it first runs `./tools/stockcases` to compile
-the synthetic mapping tables into stock chainr specs, then runs `StockGen` on them.
+`-Corpus functions`, `-Corpus dates` and `-Corpus utils` do not read the fixtures, so
+`-JoltHome` is optional for them; the classes or the installed jar are enough. `-Corpus
+golden` and `-Corpus json` read them, and `json` also quotes four of the smallest commented
+ones into its corpus. `-Corpus stock` also needs the Go toolchain: it first runs
+`./tools/stockcases` to compile the synthetic mapping tables into stock chainr specs, then
+runs `StockGen` on them.
 
 Dependency versions are declared in `pom.xml` beside the script and nowhere else: the
 script asks Maven for the classpath rather than picking the newest jar in the local
@@ -148,6 +150,25 @@ them differently, so a `.` or `\s` that was left to RE2's reading fails the repl
 `kind` is one of `int`, `long`, `bigint`, `double`, `bigdec`, `string`, `bool`, `null`,
 `list`, `map` or `empty`. The text of a number is its own `toString`; a list or a map is
 written with sorted keys, so that a container compares on content.
+
+## The date corpus
+
+`testdata/dates.jsonl` measures the eight date functions the same way the function matrix
+measures the rest: `DateGen` calls `Modifier.STOCK_FUNCTIONS` by reflection and records what
+the reference implementation answered. The record shape is the function matrix's
+(`function`, `args`, `result`), and the corpus is 290 records.
+
+The corpus is deliberately limited to the intersection of `java.time` and the JSON date
+subset golt supports: deterministic calls whose pattern, zone, date text and duration are
+accepted by both, plus refusals both answer empty. Cases where the reference accepts
+something the subset refuses — an arbitrary Java pattern, a literal `'Z'` pattern, `GMT+0`,
+and `ResolverStyle.SMART` clamping such as `2021-02-29` — are not in the corpus; they are
+pinned by `internal/modifier/date_test.go`, and the deviations are listed in S25 of
+[docs/semantics.md](../../docs/semantics.md). `uuid`, `nowEpochMillis` and successful `now`
+calls are not deterministic against a recorded result, so they are covered by the same test
+file, which asserts the UUID shape and runs the clock functions through
+`modifier.SetClock` at a fixed instant. Regenerate the corpus with
+`./generate.ps1 -Corpus dates -JoltHome D:\github\jolt-community`.
 
 ## The helper corpus
 

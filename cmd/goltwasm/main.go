@@ -73,6 +73,10 @@ import (
 	"strings"
 	"syscall/js"
 
+	// The browser has no system tz database; the playground embeds the standard
+	// library copy so IANA region zones resolve here as they do in the CLI.
+	_ "time/tzdata"
+
 	"github.com/emmansun/golt"
 	"github.com/emmansun/golt/lift"
 	"github.com/emmansun/golt/lint"

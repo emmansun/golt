@@ -411,6 +411,87 @@ found the panic.
 
 - [x] S22 implemented (`internal/pathelement`)
 
+### S25. Date functions: a supported JSON date subset
+
+*Added after S24, and filed here rather than in Part 4 because it is a deviation: entries are
+numbered in the order they were written down, not in the order they appear.*
+
+**Java:** `Dates.java` implements the eight functions over `java.time`.
+`java.time.format.DateTimeFormatter` accepts any Java pattern, parsing uses the default
+`ResolverStyle.SMART` (so `2021-02-29` becomes `2021-02-28`), `ZoneId.of` takes abbreviations
+and legacy offsets such as `GMT+0` and `EST`, `dateAdd` and `dateSubstract` apply duration and
+period arithmetic, and `now` and `nowEpochMillis` read the system clock.
+
+**golt:** the eight functions keep the reference names, argument shapes and the rule that any
+failure answers empty, but they speak a fixed JSON date subset instead of the whole of
+`java.time`. There is no general pattern language, abbreviation table, locale formatting or
+resolver configuration to port.
+
+- Formats. Seven fixed Java pattern strings are accepted: `yyyy-MM-dd`,
+  `yyyy-MM-dd'T'HH:mm:ss`, `yyyy-MM-dd'T'HH:mm:ss.SSS`, `yyyy-MM-dd'T'HH:mm:ssX`,
+  `yyyy-MM-dd'T'HH:mm:ssXXX`, `yyyy-MM-dd'T'HH:mm:ss.SSSX` and
+  `yyyy-MM-dd'T'HH:mm:ss.SSSXXX`. The one-argument `fromEpochMilli` form and `now` default to
+  `yyyy-MM-dd'T'HH:mm:ssX`. Offset output is RFC 3339 (`Z` or `±HH:MM`), and `X` is an alias
+  for `XXX` on both input and output. Text is matched strictly: fixed field widths, exactly
+  three millisecond digits where the pattern has them, a real calendar date, years
+  `0001..9999`, and offsets up to `±18:00`. Any other pattern, including a literal `'Z'`
+  pattern, is refused.
+- Zones. The default is UTC. A zone argument accepts `Z`, `UTC` or `GMT`, a strict `±HH:MM`
+  fixed offset up to `±18:00`, or an IANA region ID containing `/`, resolved by Go's
+  `time.LoadLocation` with whatever database the running program provides (`ZONEINFO`,
+  operating system zoneinfo, `$GOROOT/lib/time/zoneinfo.zip`, or the copy embedded by
+  `time/tzdata`). The library does not import `time/tzdata`, because Go's guidance is that
+  each program's main package chooses: every command in `cmd/` blank imports it so the CLI
+  and the browser build stay self-contained, while a program linking golt imports it
+  itself or sets `ZONEINFO` if it needs region zones without system tzdata. The module
+  still has no third-party dependencies and ships no extra `tzdata.zip`. Abbreviations and
+  one-word legacy names (`EST`, `CET`, `Local`, `GMT+0`, `Europe`, `utc`) are refused. An
+  offset-bearing input names its instant by its own offset, but the zone argument is
+  still validated as written.
+- Arithmetic. A duration uses ISO 8601 `P...`/`PT...` syntax: optional leading sign, optional
+  per-component sign, case-insensitive units, `Y M W D` in that order at most once each
+  before `T` and `H M S` after it, a fractional seconds field of up to nine digits written
+  with `.` or `,` inside the number, and a bound of `1_000_000_000` per component (`W`
+  counts seven days). Date fields are calendar arithmetic on the local wall clock in the
+  target zone: years and months are combined into one month step with one end-of-month
+  clamp, days move the local date without touching the wall clock, and local time is rebuilt
+  once. Time fields are elapsed time added to the instant. `P1D` and `PT24H` therefore differ
+  across a daylight saving change, and a duration with no date fields never rebuilds the
+  local time, so an instant in an overlap keeps the offset it arrived with.
+- Identity. `uuid` draws from `crypto/rand` and answers a lower-case version 4 UUID,
+  ignoring its arguments. `nowEpochMillis` answers the current epoch in milliseconds as a
+  Long and also ignores its arguments. The clock that `now` and `nowEpochMillis` read can be
+  replaced through `modifier.SetClock`, re-exported as `golt.SetClock`, which returns a
+  function that restores the previous clock; the clock is read atomically.
+
+**Deliberate deviations from `java.time`:**
+
+- `X` formats and parses `±HH:MM`, where `java.time` writes `±HH` under `X` and refuses
+  `±HH:MM` input under it.
+- Arbitrary Java patterns and a literal `'Z'` pattern are refused rather than delegated to
+  `DateTimeFormatter`.
+- Parsing is strict where `java.time` defaults to `ResolverStyle.SMART`: `2021-02-29` is
+  refused, not clamped to the 28th.
+- An offset-bearing input still requires a valid zone argument, so `GMT+0` is refused even
+  though `java.time` accepts it.
+- Time fields are elapsed time on the instant, not wall-clock fields; only date fields
+  rebuild the local time.
+- A daylight saving gap or overlap follows Go's `time.Date` rules: `2026-03-08T02:30:00` in
+  `America/New_York` normalises backwards to `2026-03-08T01:30:00-05:00`, and the ambiguous
+  `2026-11-01T01:30:00` takes the earlier offset `-04:00`.
+- A zone whose offset is not a whole number of minutes is refused when the pattern has to
+  print that offset; date and local outputs still work.
+
+**Verified by:** `testdata/dates.jsonl` — 290 calls `DateGen` ran through the reference
+implementation and `TestTheDateMatrix` replays. The corpus holds only deterministic calls on
+which the subset and `java.time` agree; the calls that differ (arbitrary patterns, `GMT+0`,
+SMART dates) are pinned by `internal/modifier/date_test.go`, as are `uuid`,
+`nowEpochMillis` and successful `now` calls, which assert shape or run against an injected
+clock.
+
+- [x] S25 implemented (`internal/modifier/isodate.go`, `internal/modifier/date.go`,
+  `internal/modifier/date_test.go`)
+
 ---
 
 ## Part 4 — Implementation hazards (not JOLT behaviour, but port-specific)

@@ -52,6 +52,15 @@ var stockFunctions = map[string]function{
 	"elementAt":    newElementAt(),
 	"toList":       newToList(),
 	"sort":         newSort(),
+
+	"uuid":           newUUID(),
+	"nowEpochMillis": newNowEpochMillis(),
+	"now":            newNow(),
+	"fromEpochMilli": newFromEpochMilli(),
+	"toEpochMilli":   newToEpochMilli(),
+	"dateAdd":        newDateAdd(),
+	"dateSubstract":  newDateSubstract(),
+	"formatDate":     newFormatDate(),
 }
 
 // noopFunction writes nothing, which leaves the key as it was.

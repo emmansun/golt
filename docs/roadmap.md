@@ -17,7 +17,7 @@ expressed, every behavior can be proven, or every editor workflow is complete.
 
 | Area | Current capability | Status against the project goal |
 | --- | --- | --- |
-| JOLT execution | 11 operations, 43 built-in functions and six execution strategies are implemented and covered by the compatibility corpus. | **Delivered with boundaries:** remaining deviations are documented in `docs/semantics.md`; reflective Java custom transforms are out of scope. |
+| JOLT execution | 11 operations, 51 built-in functions and six execution strategies are implemented and covered by the compatibility corpus. | **Delivered with boundaries:** remaining deviations are documented in `docs/semantics.md`; the date functions implement a documented JSON date subset rather than all of `java.time` (S25), and reflective Java custom transforms are out of scope. |
 | Creating specs | Mapping tables, templates, lookup modes, JSON Schema, CLI and browser playground support common transformations. Agent skills guide table authoring and safe edits. | **Delivered for supported shapes:** transformations outside the table language still require a chainr spec. |
 | Maintaining specs | Explain, rule-level diff, graph, compose, lint, guarded suggestion application and a documented edit loop are available. | **Delivered:** these tools make changes inspectable; the user still decides whether business changes are intended. |
 | Testing behavior | Fixture replay and strict before/after comparison check member order and number literals. The JOLT differential corpus checks compatibility. | **Delivered, not exhaustive:** `verified` applies only to supplied fixtures, not all possible inputs. |
