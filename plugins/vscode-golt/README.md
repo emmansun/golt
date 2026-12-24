@@ -167,6 +167,51 @@ supplied fixtures. It is sample evidence on those inputs, never a proof that
 the programs are equivalent on every input. Reports rendered by the extension
 state that limit.
 
+## Problems diagnostics
+
+`golt: Review Transformation` also publishes lint findings to the editor's
+Problems panel under the `golt` source. The Webview report stays the complete
+view: diagnostics are an additional, read-only navigation aid and never edit or
+rewrite the source file.
+
+- Finding paths are mapped to source ranges with a source-token scanner that
+  follows golt's JSON/JSONC rules, not the editor's JSON parser. JSONC comments,
+  a leading BOM and CRLF line endings keep their original offsets; because the
+  editor buffer drops a leading BOM, first-line diagnostic columns start at the
+  first visible character. Arrays, quoted keys and members nested inside
+  escaped JSON strings map to their exact token ranges.
+- `related` locations are mapped only when the finding names the same source
+  path and the related path resolves to an exact range; other related locations
+  stay in the Webview. Findings inside escaped JSON strings also appear in
+  Problems only when the nested path maps exactly.
+- Findings whose path cannot be resolved in the source (for example a finding
+  reported at the root or a path that only exists after transformation) and
+  ambiguous locations such as duplicate object member names are not turned into
+  diagnostics; no range is guessed and the finding stays in the Webview.
+- For a wrapped spec, finding paths are resolved against the top-level
+  `conversionRules` array inside the wrapper file.
+- Error findings are published as Errors and other findings as Warnings, each
+  with the `golt` source, the finding code and the finding message.
+
+Diagnostics follow the report lifecycle: a new report replaces that source's
+diagnostics, and a report with no mappable findings or a failed lint step clears
+them. A report describes the file as the workflow read it, so if the source
+changes on disk while the workflow runs, the report is still shown in the
+Webview but its diagnostics are cleared rather than published against the newer
+text. Editing or closing the document or removing its workspace folder while a
+run is in flight cancels that run's diagnostics; the completed report is still
+shown in the Webview. A newer run for the same source supersedes an older one so
+an older run finishing late can neither overwrite the newer Webview report nor
+publish or clear its diagnostics. A stale preview refresh snapshots the source
+only after saving unsaved editor
+changes. Rendering a preview, cancelling a preview or adopting a candidate never
+republishes cleared diagnostics, and a workflow that fails, before or after a
+previous report, clears that source's diagnostics. Editing or closing a source
+document clears its diagnostics without touching other files,
+workspace-folder changes clear diagnostics outside the remaining folders (each
+root stays scoped to its own files), and deactivating the extension clears all
+diagnostics.
+
 ## Adoption
 
 The Adopt button is enabled only when the report's own data satisfies both
@@ -267,13 +312,16 @@ node --test
 
 The integration tests build the local CLI commands with Go and the released
 `v0.7.1` CLI from its git tag, and exercise the real reports, gates, previews,
-changed-candidate refusal and candidate writes; they skip the tag case when the
-tag is not available and skip when `go` is not on `PATH`. The unit tests cover missing tools,
-unknown or old CLI versions, CLI failures, unverified gates, lift adoption
-blocks, source and fixtures overwrite refusal, changed-candidate refusal,
-witness report generation and confirmation, witness export refusals, unsaved
-editor changes, companion discovery, temporary fixture staging, exact JSON
-previews and report escaping.
+changed-candidate refusal, candidate writes and Problems diagnostics; they skip
+the tag case when the tag is not available and skip when `go` is not on `PATH`.
+The unit tests cover missing tools, unknown or old CLI versions, CLI failures,
+unverified gates, lift adoption blocks, source and fixtures overwrite refusal,
+changed-candidate refusal, witness report generation and confirmation, witness
+export refusals, unsaved editor changes, companion discovery, temporary fixture
+staging, exact JSON previews, report escaping, lint path-to-range mapping
+(nested objects, arrays, escaped keys, duplicate keys, embedded JSON, JSONC
+comments, BOM, CRLF and unresolved fallback) and the diagnostic lifecycle
+(creation, replacement, edit/close cleanup, multi-root scoping and deactivation).
 
 To run the extension from a checkout, open the `plugins/vscode-golt` folder in
 VS Code and start the Extension Development Host (`F5`). To package a `.vsix`
@@ -282,19 +330,44 @@ for local installation, use `npx @vscode/vsce package` from this directory
 `code --install-extension vscode-golt-0.2.0.vsix`. Do not commit a packaged
 `.vsix` or `node_modules`.
 
+### Local Problems-panel smoke test
+
+Automated CI stays on `node --test`; verify Problems-panel rendering locally in
+an extension host:
+
+1. Build a stamped local CLI that the extension accepts (a `dev` build is
+   refused), for example
+   `go build -ldflags "-X github.com/emmansun/golt/internal/buildinfo.Version=v0.8.0" -o <dir> ./cmd/goltlint ./cmd/golttrace ./cmd/goltverify`
+   from the repository root, and set `golt.cliDirectory` to `<dir>`.
+2. Open `plugins/vscode-golt` in VS Code and start the Extension Development
+   Host (`F5`).
+3. In the Extension Development Host open a folder containing a spec such as
+   `[{"operation":"bogus","spec":{}}]` and an `input.json`, then run
+   `golt: Review Transformation` on the spec.
+4. Confirm the Problems panel lists `golt` diagnostics with the finding code
+   and message, clicking one jumps to the exact key or array element, and a
+   JSONC spec with comments or CRLF keeps its line positions. A finding that
+   cannot be mapped appears only in the Webview report.
+5. Edit the document and confirm its diagnostics clear; run the command again
+   to refresh them, and confirm diagnostics from another reviewed file are not
+   affected.
+
 The `.github/workflows/vsix.yml` workflow runs the full extension test suite
 (including the Go-built CLI integration tests) and packages the VSIX when
 `plugins/vscode-golt/**` changes are pushed to `main`, on pull requests, on
 manual runs, and when `release.yml` calls it. It fails on test or packaging
-errors, verifies the VSIX contains the runtime files (including `src/diff.js`)
-and no tests or dependencies, installs the VSIX into a downloaded VS Code CLI
-as a smoke test, and uploads the archive as a workflow artifact. `release.yml`
+errors, verifies the VSIX contains the runtime files (including `src/diff.js`
+and `src/diagnostics.js`) and no tests or dependencies, installs the VSIX into
+a downloaded VS Code CLI as a smoke test, and uploads the archive as a workflow
+artifact. `release.yml`
 publishes that same VSIX alongside the CLI archives and `SHA256SUMS`.
 
 ## Scope
 
 - The extension renders reports; it does not apply lint suggestions or edit
-  transformation files in place.
+  transformation files in place. Problems diagnostics are read-only and only
+  mark findings that map exactly to source ranges; unmapped or ambiguous
+  findings stay in the Webview report.
 - `goltlint` has no `-error-format json` flag; the shared CLI contract handles
   its report on exit code 1 and its text stderr on failures.
 - `goltverify -optimize` and `-lift` require a chainr spec; selecting a mapping

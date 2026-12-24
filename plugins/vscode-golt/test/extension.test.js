@@ -184,9 +184,87 @@ test("executeWorkflow gates on saving before it reads selected files", () => {
   assert.match(source, /document\.save\(\)/);
 });
 
-function commandVscode({ activeTextEditor, saveDialogResult, warningAnswer, textDocuments = [], cliDirectory = "" } = {}) {
-  const calls = { workflows: [], openDialogs: [], quickPicks: [], saveDialogs: [], warnings: [], errors: [], info: [], executed: [], opened: [] };
+function FakePosition(line, character) {
+  this.line = line;
+  this.character = character;
+}
+
+function FakeRange(start, end, endLine, endCharacter) {
+  if (typeof start === "number") {
+    this.start = new FakePosition(start, end);
+    this.end = new FakePosition(endLine, endCharacter);
+  } else {
+    this.start = start;
+    this.end = end;
+  }
+}
+
+function FakeLocation(uri, range) {
+  this.uri = uri;
+  this.range = range;
+}
+
+function FakeDiagnostic(range, message, severity) {
+  this.range = range;
+  this.message = message;
+  this.severity = severity;
+  this.source = undefined;
+  this.code = undefined;
+  this.relatedInformation = undefined;
+}
+
+function FakeDiagnosticRelatedInformation(location, message) {
+  this.location = location;
+  this.message = message;
+}
+
+function commandVscode({ activeTextEditor, saveDialogResult, warningAnswer, textDocuments = [], cliDirectory = "", workspaceFolders } = {}) {
+  const calls = {
+    workflows: [],
+    openDialogs: [],
+    quickPicks: [],
+    saveDialogs: [],
+    warnings: [],
+    errors: [],
+    info: [],
+    executed: [],
+    opened: [],
+    diagnosticSets: [],
+    diagnosticDeletes: [],
+    diagnosticClears: 0,
+    diagnosticDisposed: 0,
+    diagnosticCollections: [],
+  };
   const handlers = new Map();
+  const listeners = new Map();
+  const diagnosticEntries = new Map();
+  const diagnosticCollection = {
+    name: "golt",
+    entries: diagnosticEntries,
+    set(uri, diagnostics) {
+      diagnosticEntries.set(uri.fsPath, diagnostics);
+      calls.diagnosticSets.push({ uri, diagnostics });
+    },
+    delete(uri) {
+      diagnosticEntries.delete(uri.fsPath);
+      calls.diagnosticDeletes.push(uri);
+    },
+    clear() {
+      diagnosticEntries.clear();
+      calls.diagnosticClears += 1;
+    },
+    dispose() {
+      calls.diagnosticDisposed += 1;
+    },
+    has(uri) {
+      return diagnosticEntries.has(uri.fsPath);
+    },
+    forEach(callback) {
+      for (const [fsPath, diagnostics] of diagnosticEntries) {
+        callback(vscode.Uri.file(fsPath), diagnostics);
+      }
+    },
+  };
   const webview = {
     cspSource: "vscode-webview://test",
     html: "",
@@ -214,11 +292,31 @@ function commandVscode({ activeTextEditor, saveDialogResult, warningAnswer, text
   const vscode = {
     workspace: {
       textDocuments,
+      workspaceFolders,
       getConfiguration() {
         return { get(key, fallback) { return key === "cliDirectory" ? cliDirectory : fallback; } };
       },
       async openTextDocument(uri) {
         return { uri };
+      },
+      onDidChangeTextDocument(listener) {
+        listeners.set("changeTextDocument", listener);
+        return { dispose() {} };
+      },
+      onDidCloseTextDocument(listener) {
+        listeners.set("closeTextDocument", listener);
+        return { dispose() {} };
+      },
+      onDidChangeWorkspaceFolders(listener) {
+        listeners.set("changeWorkspaceFolders", listener);
+        return { dispose() {} };
+      },
+    },
+    languages: {
+      createDiagnosticCollection(name) {
+        calls.diagnosticCollections.push(name);
+        diagnosticCollection.name = name;
+        return diagnosticCollection;
       },
     },
     window: {
@@ -275,8 +373,14 @@ function commandVscode({ activeTextEditor, saveDialogResult, warningAnswer, text
     },
     ViewColumn: { One: 1, Beside: -2 },
     ProgressLocation: { Notification: 15 },
+    Position: FakePosition,
+    Range: FakeRange,
+    Location: FakeLocation,
+    Diagnostic: FakeDiagnostic,
+    DiagnosticRelatedInformation: FakeDiagnosticRelatedInformation,
+    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   };
-  return { vscode, calls, handlers, panel };
+  return { vscode, calls, handlers, panel, listeners, diagnosticCollection };
 }
 
 function activateForCommands({
@@ -285,6 +389,7 @@ function activateForCommands({
   warningAnswer,
   textDocuments,
   cliDirectory,
+  workspaceFolders,
   workflowReport,
   previewResult,
   adoptResult,
@@ -293,7 +398,7 @@ function activateForCommands({
   realWebview = false,
   adoptionOverrides = {},
 } = {}) {
-  const fake = commandVscode({ activeTextEditor, saveDialogResult, warningAnswer, textDocuments, cliDirectory });
+  const fake = commandVscode({ activeTextEditor, saveDialogResult, warningAnswer, textDocuments, cliDirectory, workspaceFolders });
   const adoptionCalls = { preview: [], adopt: [] };
   const witnessCalls = { generate: [], write: [] };
   const realAdoption = require("../src/adoption");
@@ -400,6 +505,7 @@ function activateForCommands({
   });
   fake.adoptionCalls = adoptionCalls;
   fake.witnessCalls = witnessCalls;
+  fake.extension = extension;
   return fake;
 }
 
@@ -1450,4 +1556,732 @@ test("save witness fixtures surfaces CLI refusals and never auto-selects a .witn
   assert.equal(wrongKind.calls.warnings.length, 0);
   assert.equal(wrongKind.calls.errors.length, 1);
   assert.match(wrongKind.calls.errors[0][0], /requires a chainr spec/);
+});
+
+function lintReportFor(sourcePath, findings, sourceExtra = {}) {
+  return {
+    schemaVersion: 1,
+    mode: "review",
+    source: { path: sourcePath, kind: "mapping", ...sourceExtra },
+    inputs: { inputPath: null, fixturesPath: null, fixturesSource: null, baselinePath: null },
+    tools: {},
+    lint: { ok: true, report: { schemaVersion: 1, findings } },
+    trace: null,
+    comparison: null,
+    adoption: null,
+  };
+}
+
+test("review publishes Problems diagnostics for mapped lint findings and leaves unmapped findings in the report", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const text =
+    "{\n" +
+    "  // leading comment\n" +
+    '  "rules": [\n' +
+    '    { "ruleSetId": "a", "version": 1, "fn": "nope" },\n' +
+    '    { "ruleSetId": "a", "version": 1, "fn": "still-nope" }\n' +
+    "  ],\n" +
+    '  "odd.key": "value"\n' +
+    "}\n";
+  fs.writeFileSync(source, text, "utf8");
+  const report = lintReportFor(source, [
+    {
+      code: "duplicate-rule-set",
+      severity: "error",
+      message: "ruleSetId already appears",
+      source,
+      path: "$.rules[1]",
+      related: [
+        { source, path: "$.rules[0]" },
+        { source, path: "$.rules[9]" },
+        { source: "other.json", path: "$.rules[0]" },
+        { path: "$.rules[0]" },
+      ],
+    },
+    {
+      code: "unknown-function",
+      severity: "warning",
+      message: "unknown modifier function",
+      source,
+      path: "$.rules[0].fn",
+    },
+    { code: "unknown-operation", severity: "error", message: "not spelled", source, path: "$.rules[0].nope" },
+    { code: "quoted-key", severity: "warning", message: "quoted key", source, path: '$["odd.key"]' },
+  ]);
+  const { vscode, calls, handlers, diagnosticCollection } = activateForCommands({ workflowReport: report });
+  const lines = text.split("\n");
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+
+  assert.deepEqual(calls.diagnosticCollections, ["golt"]);
+  assert.equal(calls.errors.length, 0);
+  const uri = vscode.Uri.file(path.resolve(source));
+  const diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.ok(diagnostics, "mapped findings are published under the resolved source path");
+  assert.equal(diagnostics.length, 3, "the unresolvable finding stays in the Webview report only");
+  assert.equal(diagnostics.some((item) => item.code === "unknown-operation"), false);
+
+  const duplicate = diagnostics[0];
+  assert.equal(duplicate.message, "ruleSetId already appears");
+  assert.equal(duplicate.source, "golt");
+  assert.equal(duplicate.code, "duplicate-rule-set");
+  assert.equal(duplicate.severity, vscode.DiagnosticSeverity.Error);
+  const ruleLine = lines[4];
+  assert.equal(duplicate.range.start.line, 4);
+  assert.equal(duplicate.range.start.character, ruleLine.indexOf("{"));
+  assert.equal(duplicate.range.end.line, 4);
+  assert.equal(duplicate.range.end.character, ruleLine.length);
+  assert.equal(duplicate.relatedInformation.length, 1, "only same-source mapped related locations become related information");
+  assert.equal(duplicate.relatedInformation[0].location.uri.fsPath, uri.fsPath);
+  assert.equal(duplicate.relatedInformation[0].location.range.start.line, 3);
+  assert.equal(duplicate.relatedInformation[0].location.range.start.character, lines[3].indexOf("{"));
+  assert.equal(duplicate.relatedInformation[0].message, "Related location: $.rules[0]");
+
+  const unknown = diagnostics[1];
+  assert.equal(unknown.severity, vscode.DiagnosticSeverity.Warning);
+  assert.equal(unknown.source, "golt");
+  assert.equal(unknown.code, "unknown-function");
+  assert.equal(unknown.range.start.line, 3);
+  assert.equal(unknown.range.start.character, lines[3].indexOf('"nope"'));
+  assert.equal(unknown.range.end.character, lines[3].indexOf('"nope"') + '"nope"'.length);
+  assert.equal(unknown.relatedInformation, undefined);
+
+  const quoted = diagnostics[2];
+  assert.equal(quoted.code, "quoted-key");
+  assert.equal(quoted.range.start.line, 6);
+  assert.equal(quoted.range.start.character, lines[6].indexOf('"value"'));
+  assert.equal(quoted.range.end.character, lines[6].indexOf('"value"') + '"value"'.length);
+  assert.equal(fs.readFileSync(source, "utf8"), text, "publishing findings never rewrites the source text");
+});
+
+test("a new report replaces diagnostics and clears them when nothing maps or lint fails", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" }, { "fn": "b" } ] }\n', "utf8");
+  const reports = [
+    lintReportFor(source, [{ code: "first", severity: "error", message: "first finding", source, path: "$.rules[0].fn" }]),
+    lintReportFor(source, [
+      { code: "second", severity: "warning", message: "second finding", source, path: "$.rules[1].fn" },
+      { code: "missing", severity: "error", message: "not present", source, path: "$.rules[9]" },
+    ]),
+    lintReportFor(source, [{ code: "missing", severity: "error", message: "not present", source, path: "$.rules[9]" }]),
+    lintReportFor(source, [{ code: "first", severity: "error", message: "first finding", source, path: "$.rules[0].fn" }]),
+    { ...lintReportFor(source, []), lint: { ok: false, error: { code: "lint-failed", message: "goltlint failed" } } },
+  ];
+  let index = 0;
+  const { vscode, calls, handlers, diagnosticCollection } = activateForCommands({
+    workflowReport: () => reports[Math.min(index++, reports.length - 1)],
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  let diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].code, "first");
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.equal(diagnostics.length, 1, "a new report replaces previous diagnostics for the source");
+  assert.equal(diagnostics[0].code, "second");
+  assert.equal(diagnostics[0].severity, vscode.DiagnosticSeverity.Warning);
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), false, "an unmapped-only report clears previous diagnostics");
+  assert.equal(calls.diagnosticDeletes.length, 1);
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), true);
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), false, "a failed lint run clears diagnostics");
+  assert.equal(calls.diagnosticDeletes.length, 2);
+});
+
+test("editing or closing a document clears its diagnostics without touching other sources", async (t) => {
+  const root = commandWorkspace(t);
+  const first = path.join(root, "first.json");
+  const second = path.join(root, "second.json");
+  fs.writeFileSync(first, '{"a": 1}\n', "utf8");
+  fs.writeFileSync(second, '{"b": 2}\n', "utf8");
+  const { vscode, calls, handlers, listeners, diagnosticCollection } = activateForCommands({
+    workflowReport: (options) =>
+      lintReportFor(options.sourcePath, [
+        { code: "finding", severity: "error", message: "finding", source: options.sourcePath, path: "$" },
+      ]),
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(first));
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(second));
+  assert.equal(diagnosticCollection.entries.size, 2);
+
+  listeners.get("changeTextDocument")({
+    document: { uri: { scheme: "file", fsPath: first } },
+  });
+  assert.equal(diagnosticCollection.entries.has(path.resolve(first)), false);
+  assert.equal(diagnosticCollection.entries.has(path.resolve(second)), true);
+
+  listeners.get("changeTextDocument")({
+    document: { uri: { scheme: "untitled", fsPath: second } },
+  });
+  listeners.get("changeTextDocument")({
+    document: { uri: { scheme: "file", fsPath: path.join(root, "unrelated.json") } },
+  });
+  assert.equal(diagnosticCollection.entries.has(path.resolve(second)), true, "unrelated or non-file documents leave diagnostics alone");
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(first));
+  assert.equal(diagnosticCollection.entries.size, 2);
+  listeners.get("closeTextDocument")({ uri: { scheme: "file", fsPath: second } });
+  assert.equal(diagnosticCollection.entries.has(path.resolve(second)), false);
+  assert.equal(diagnosticCollection.entries.has(path.resolve(first)), true);
+  assert.equal(calls.errors.length, 0);
+});
+
+test("workspace folder changes clear diagnostics outside the remaining folders", async (t) => {
+  const root = commandWorkspace(t);
+  const alpha = path.join(root, "alpha");
+  const alphaOther = path.join(root, "alpha-other");
+  fs.mkdirSync(alpha);
+  fs.mkdirSync(alphaOther);
+  const first = path.join(alpha, "rules.json");
+  const second = path.join(alphaOther, "rules.json");
+  fs.writeFileSync(first, '{"a": 1}\n', "utf8");
+  fs.writeFileSync(second, '{"b": 2}\n', "utf8");
+  const { vscode, handlers, listeners, diagnosticCollection } = activateForCommands({
+    workspaceFolders: [{ uri: vscodeUri(alpha) }, { uri: vscodeUri(alphaOther) }],
+    workflowReport: (options) =>
+      lintReportFor(options.sourcePath, [
+        { code: "finding", severity: "error", message: "finding", source: options.sourcePath, path: "$" },
+      ]),
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(first));
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(second));
+  assert.equal(diagnosticCollection.entries.size, 2);
+
+  vscode.workspace.workspaceFolders = [{ uri: vscodeUri(alphaOther) }];
+  listeners.get("changeWorkspaceFolders")({});
+  assert.equal(diagnosticCollection.entries.has(path.resolve(first)), false);
+  assert.equal(diagnosticCollection.entries.has(path.resolve(second)), true);
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(first));
+  vscode.workspace.workspaceFolders = [{ uri: vscodeUri(alpha) }];
+  listeners.get("changeWorkspaceFolders")({});
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(second)),
+    false,
+    "a sibling folder that only shares a name prefix is not inside the workspace folder"
+  );
+  assert.equal(diagnosticCollection.entries.has(path.resolve(first)), true);
+});
+
+test("wrapped specs map conversionRules diagnostics into the wrapper source", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "wrapper.json");
+  const text =
+    "{\n" +
+    "  // wrapper comments stay in place\n" +
+    '  "name": "wrapper",\n' +
+    '  "conversionRules": [\n' +
+    '    { "operation": "shift", "spec": { "a": "b" } },\n' +
+    '    { "operation": "bogus", "spec": {} }\n' +
+    "  ]\n" +
+    "}\n";
+  fs.writeFileSync(source, text, "utf8");
+  const staged = path.join(root, "staged", "spec.json");
+  const report = lintReportFor(
+    source,
+    [
+      {
+        code: "duplicate-rule-set",
+        severity: "error",
+        message: "ruleSetId already appears",
+        source: staged,
+        path: "$[1]",
+        related: [{ source: staged, path: "$[0]" }],
+      },
+      { code: "unknown-operation", severity: "error", message: "unknown operation", source: staged, path: "$[1].operation" },
+    ],
+    { kind: "spec", wrapped: true }
+  );
+  const { vscode, calls, handlers, diagnosticCollection } = activateForCommands({ workflowReport: report });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+
+  const lines = text.split("\n");
+  const diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.equal(diagnostics.length, 2);
+  assert.equal(diagnostics[0].range.start.line, 5);
+  assert.equal(diagnostics[0].range.start.character, lines[5].indexOf("{"));
+  assert.equal(diagnostics[0].range.end.line, 5);
+  assert.equal(diagnostics[0].range.end.character, lines[5].length);
+  assert.equal(diagnostics[1].range.start.line, 5);
+  assert.equal(diagnostics[1].range.start.character, lines[5].indexOf('"bogus"'));
+  assert.equal(diagnostics[1].range.end.character, lines[5].indexOf('"bogus"') + '"bogus"'.length);
+  assert.equal(diagnostics[0].relatedInformation.length, 1);
+  assert.equal(diagnostics[0].relatedInformation[0].location.range.start.line, 4);
+  assert.equal(diagnostics[0].relatedInformation[0].location.range.start.character, lines[4].indexOf("{"));
+  assert.equal(calls.errors.length, 0);
+});
+
+test("deactivate clears published diagnostics and disposes the collection", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  fs.writeFileSync(source, '{"a": 1}\n', "utf8");
+  const { vscode, calls, handlers, diagnosticCollection, extension } = activateForCommands({
+    workflowReport: lintReportFor(source, [
+      { code: "finding", severity: "error", message: "finding", source, path: "$.a" },
+    ]),
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.equal(diagnosticCollection.entries.size, 1);
+
+  extension.deactivate();
+
+  assert.equal(diagnosticCollection.entries.size, 0);
+  assert.equal(calls.diagnosticClears >= 1, true);
+  assert.equal(calls.diagnosticDisposed, 1);
+});
+
+test("a report whose source changed while the workflow ran clears instead of publishing stale diagnostics", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const other = path.join(root, "other.json");
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" } ] }\n', "utf8");
+  fs.writeFileSync(other, '{ "b": 2 }\n', "utf8");
+  const reportFor = (sourcePath) =>
+    lintReportFor(sourcePath, [
+      { code: "finding", severity: "error", message: "finding", source: sourcePath, path: "$" },
+    ]);
+  let sourceRuns = 0;
+  let releaseStaleReport;
+  const { vscode, calls, handlers, panel, diagnosticCollection } = activateForCommands({
+    workflowReport: (options) => {
+      if (options.sourcePath === source) {
+        sourceRuns += 1;
+        if (sourceRuns === 2) {
+          return new Promise((resolve) => {
+            releaseStaleReport = () => resolve(reportFor(source));
+          });
+        }
+      }
+      return reportFor(options.sourcePath);
+    },
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(other));
+  assert.equal(diagnosticCollection.entries.size, 2);
+
+  const running = handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  while (!releaseStaleReport) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  // The source changes on disk while the workflow still describes the old text.
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "b" } ] }\n', "utf8");
+  releaseStaleReport();
+  await running;
+
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(source)),
+    false,
+    "diagnostics describing the earlier text must not be published after the edit"
+  );
+  assert.equal(diagnosticCollection.entries.has(path.resolve(other)), true, "other sources keep their diagnostics");
+  assert.equal(panel.title, "golt: review - rules.json", "the Webview report is still shown");
+  assert.equal(calls.errors.length, 0);
+});
+
+test("editing the source buffer while the workflow runs clears diagnostics but still shows the report", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" } ] }\n', "utf8");
+  const document = makeDocument(source, { dirty: false });
+  const reportFor = (code) =>
+    lintReportFor(source, [{ code, severity: "error", message: `message-${code}`, source, path: "$" }]);
+  let runCount = 0;
+  let releaseStaleReport;
+  const { vscode, calls, handlers, listeners, panel, diagnosticCollection } = activateForCommands({
+    textDocuments: [document],
+    realWebview: true,
+    workflowReport: () => {
+      runCount += 1;
+      if (runCount === 2) {
+        return new Promise((resolve) => {
+          releaseStaleReport = () => resolve(reportFor("stale"));
+        });
+      }
+      return reportFor("first");
+    },
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), true);
+  assert.match(panel.webview.html, /message-first/);
+
+  const running = handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  while (!releaseStaleReport) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  document.isDirty = true;
+  listeners.get("changeTextDocument")({ document });
+  releaseStaleReport();
+  await running;
+
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(source)),
+    false,
+    "the report describes the saved text, not the unsaved buffer that replaced it"
+  );
+  assert.match(panel.webview.html, /message-stale/, "the completed report is still shown in the Webview");
+  assert.equal(calls.errors.length, 0);
+});
+
+test("preview, cancel and confirm re-renders never republish diagnostics cleared by an edit", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  const target = path.join(root, "candidate.json");
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" } ] }\n', "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const report = verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures });
+  report.lint = {
+    ok: true,
+    report: {
+      schemaVersion: 1,
+      findings: [{ code: "finding", severity: "error", message: "finding", source, path: "$.rules[0].fn" }],
+    },
+  };
+  const { vscode, calls, handlers, listeners, panel, diagnosticCollection, adoptionCalls } = activateForCommands({
+    workflowReport: () => report,
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: "Write Candidate",
+  });
+
+  await handlers.get("golt.optimizeSpec")(vscode.Uri.file(source));
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), true);
+
+  listeners.get("changeTextDocument")({ document: { uri: vscodeUri(source) } });
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), false);
+
+  await panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(adoptionCalls.preview.length, 1);
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(source)),
+    false,
+    "rendering the candidate preview must not republish cleared diagnostics"
+  );
+
+  await panel.webview.messageHandler({ type: "cancel-preview" });
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(source)),
+    false,
+    "cancelling the preview must not republish cleared diagnostics"
+  );
+
+  await panel.webview.messageHandler({ type: "adopt" });
+  await panel.webview.messageHandler({ type: "confirm-adopt" });
+  assert.equal(adoptionCalls.adopt.length, 1);
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(source)),
+    false,
+    "adopting the candidate must not republish cleared diagnostics"
+  );
+  assert.equal(calls.errors.length, 0);
+});
+
+test("a fatal workflow failure clears the source's previous diagnostics", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const other = path.join(root, "other.json");
+  fs.writeFileSync(source, '{ "a": 1 }\n', "utf8");
+  fs.writeFileSync(other, '{ "b": 2 }\n', "utf8");
+  let cliMissing = false;
+  const { vscode, calls, handlers, diagnosticCollection } = activateForCommands({
+    workflowReport: (options) => {
+      if (cliMissing && options.sourcePath === source) {
+        throw codedError("cli-not-found", "goltverify was not found; set golt.cliDirectory");
+      }
+      return lintReportFor(options.sourcePath, [
+        { code: "finding", severity: "error", message: "finding", source: options.sourcePath, path: "$" },
+      ]);
+    },
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(other));
+  assert.equal(diagnosticCollection.entries.size, 2);
+
+  cliMissing = true;
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(source)),
+    false,
+    "a failed run must not leave the previous run's diagnostics behind"
+  );
+  assert.equal(diagnosticCollection.entries.has(path.resolve(other)), true, "other sources keep their diagnostics");
+  assert.equal(calls.errors.length, 1);
+  assert.match(calls.errors[0][0], /goltverify was not found/);
+});
+
+test("BOM-prefixed sources report first-line diagnostic columns from the visible text", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "bom.json");
+  const text = '\uFEFF{"a": "b", "rules": [{"fn": "x"}]}';
+  fs.writeFileSync(source, text, "utf8");
+  const report = lintReportFor(source, [
+    {
+      code: "unknown-function",
+      severity: "warning",
+      message: "unknown modifier function",
+      source,
+      path: "$.rules[0].fn",
+    },
+  ]);
+  const { vscode, handlers, diagnosticCollection } = activateForCommands({ workflowReport: report });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+
+  const diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.equal(diagnostics.length, 1);
+  const column = text.indexOf('"x"') - 1;
+  assert.equal(diagnostics[0].range.start.line, 0);
+  assert.equal(diagnostics[0].range.start.character, column);
+  assert.equal(diagnostics[0].range.end.line, 0);
+  assert.equal(diagnostics[0].range.end.character, column + '"x"'.length);
+});
+
+test("closing the document while a workflow runs keeps its diagnostics cleared", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" } ] }\n', "utf8");
+  const report = lintReportFor(source, [
+    { code: "finding", severity: "error", message: "finding", source, path: "$" },
+  ]);
+  let runCount = 0;
+  let releaseRun;
+  const { vscode, calls, handlers, listeners, diagnosticCollection } = activateForCommands({
+    workflowReport: () => {
+      runCount += 1;
+      if (runCount === 2) {
+        return new Promise((resolve) => {
+          releaseRun = () => resolve(report);
+        });
+      }
+      return report;
+    },
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), true);
+
+  const running = handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  while (!releaseRun) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  listeners.get("closeTextDocument")({ uri: { scheme: "file", fsPath: source } });
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), false);
+  releaseRun();
+  await running;
+
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(source)),
+    false,
+    "a run started before the document closed must not republish diagnostics for it"
+  );
+  assert.equal(calls.errors.length, 0);
+});
+
+test("removing the workspace folder while a workflow runs keeps its diagnostics cleared", async (t) => {
+  const root = commandWorkspace(t);
+  const folder = path.join(root, "workspace");
+  const otherFolder = path.join(root, "other");
+  fs.mkdirSync(folder);
+  fs.mkdirSync(otherFolder);
+  const source = path.join(folder, "rules.json");
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" } ] }\n', "utf8");
+  const report = lintReportFor(source, [
+    { code: "finding", severity: "error", message: "finding", source, path: "$" },
+  ]);
+  let runCount = 0;
+  let releaseRun;
+  const { vscode, handlers, listeners, diagnosticCollection } = activateForCommands({
+    workspaceFolders: [{ uri: vscodeUri(folder) }],
+    workflowReport: () => {
+      runCount += 1;
+      if (runCount === 2) {
+        return new Promise((resolve) => {
+          releaseRun = () => resolve(report);
+        });
+      }
+      return report;
+    },
+  });
+
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), true);
+
+  const running = handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  while (!releaseRun) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  vscode.workspace.workspaceFolders = [{ uri: vscodeUri(otherFolder) }];
+  listeners.get("changeWorkspaceFolders")({});
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), false);
+  releaseRun();
+  await running;
+
+  assert.equal(
+    diagnosticCollection.entries.has(path.resolve(source)),
+    false,
+    "a run for a removed workspace folder must not republish diagnostics"
+  );
+});
+
+test("an older run finishing late never clears a newer run's diagnostics", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" } ] }\n', "utf8");
+  const reportFor = (code) =>
+    lintReportFor(source, [{ code, severity: "error", message: code, source, path: "$" }]);
+  let runCount = 0;
+  let releaseOlderRun;
+  const { vscode, calls, handlers, diagnosticCollection } = activateForCommands({
+    workflowReport: () => {
+      runCount += 1;
+      if (runCount === 1) {
+        return new Promise((resolve) => {
+          releaseOlderRun = () => resolve(reportFor("older"));
+        });
+      }
+      return reportFor("newer");
+    },
+  });
+
+  const older = handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  while (!releaseOlderRun) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  // The source changes and a newer run publishes findings for the new text.
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "b" } ] }\n', "utf8");
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  let diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].code, "newer");
+
+  releaseOlderRun();
+  await older;
+
+  diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.ok(diagnostics, "the older run's snapshot mismatch must not clear newer diagnostics");
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].code, "newer");
+  assert.equal(calls.errors.length, 0);
+});
+
+test("a stale preview refresh captures its snapshot after saving unsaved editor changes", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  const fixtures = path.join(root, "fixtures.json");
+  const target = path.join(root, "candidate.json");
+  const editedText = '{\n  "rules": [ { "fn": "b" } ]\n}\n';
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" } ] }\n', "utf8");
+  fs.writeFileSync(fixtures, "[]", "utf8");
+  const document = makeDocument(source, { dirty: false });
+  const saveDocument = document.save.bind(document);
+  document.save = async () => {
+    const saved = await saveDocument();
+    if (saved) {
+      fs.writeFileSync(source, editedText, "utf8");
+    }
+    return saved;
+  };
+  let workflowCount = 0;
+  let adoptCalls = 0;
+  const { vscode, calls, handlers, listeners, panel, diagnosticCollection } = activateForCommands({
+    textDocuments: [document],
+    workflowReport: () => {
+      workflowCount += 1;
+      const report = verifiedOptimizeReport({ sourcePath: source, fixturesPath: fixtures });
+      report.lint = {
+        ok: true,
+        report: {
+          schemaVersion: 1,
+          findings: [{ code: "finding", severity: "error", message: "finding", source, path: "$.rules[0].fn" }],
+        },
+      };
+      report.comparison.report.verification.beforeHash = `before-${workflowCount}`;
+      return report;
+    },
+    saveDialogResult: () => vscodeUri(target),
+    warningAnswer: (...args) => (/unsaved changes/.test(args[0]) ? "Save and Continue" : "Write Candidate"),
+    previewResult: () => ({ ...candidatePreview("optimize"), candidateText: `{"a":"preview-${workflowCount}"}\n` }),
+    adoptResult: () => {
+      adoptCalls += 1;
+      throw codedError("stale-preview", "goltverify optimize: stale preview: -expect-after-hash does not match");
+    },
+  });
+
+  await handlers.get("golt.optimizeSpec")(vscode.Uri.file(source));
+  await panel.webview.messageHandler({ type: "adopt" });
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), true);
+
+  document.isDirty = true;
+  listeners.get("changeTextDocument")({ document });
+  assert.equal(diagnosticCollection.entries.has(path.resolve(source)), false);
+
+  await panel.webview.messageHandler({ type: "confirm-adopt" });
+
+  assert.equal(adoptCalls, 1, "the first confirm is refused as stale");
+  assert.equal(document.saveCalls, 1, "the refresh saves the dirty document before it reads the source");
+  assert.equal(calls.workflows.length, 2, "the stale preview reruns the comparison on the saved text");
+  const diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.ok(diagnostics, "the refreshed report publishes diagnostics for the saved text");
+  assert.equal(diagnostics.length, 1);
+  assert.equal(
+    diagnostics[0].range.start.line,
+    editedText.split("\n").findIndex((line) => line.includes('"b"')),
+    "the refreshed diagnostic maps into the saved text"
+  );
+  assert.equal(calls.errors.length, 0);
+});
+
+test("an older run finishing late never overwrites the Webview report of a newer run", async (t) => {
+  const root = commandWorkspace(t);
+  const source = path.join(root, "rules.json");
+  fs.writeFileSync(source, '{ "rules": [ { "fn": "a" } ] }\n', "utf8");
+  const reportFor = (code) =>
+    lintReportFor(source, [{ code, severity: "error", message: `message-${code}`, source, path: "$" }]);
+  let runCount = 0;
+  let releaseOlderRun;
+  const { vscode, calls, handlers, panel, diagnosticCollection } = activateForCommands({
+    realWebview: true,
+    workflowReport: () => {
+      runCount += 1;
+      if (runCount === 1) {
+        return new Promise((resolve) => {
+          releaseOlderRun = () => resolve(reportFor("older"));
+        });
+      }
+      return reportFor("newer");
+    },
+  });
+
+  const older = handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  while (!releaseOlderRun) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await handlers.get("golt.reviewTransformation")(vscode.Uri.file(source));
+  assert.match(panel.webview.html, /message-newer/);
+  assert.equal(panel.webview.html.includes("message-older"), false);
+
+  releaseOlderRun();
+  await older;
+
+  assert.match(panel.webview.html, /message-newer/, "the late older report must not overwrite the Webview");
+  assert.equal(panel.webview.html.includes("message-older"), false);
+  const diagnostics = diagnosticCollection.entries.get(path.resolve(source));
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].code, "newer");
+  assert.equal(calls.errors.length, 0);
 });

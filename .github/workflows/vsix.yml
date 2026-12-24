@@ -72,6 +72,7 @@ jobs:
             "extension/package.json" \
             "extension/src/extension.js" \
             "extension/src/adoption.js" \
+            "extension/src/diagnostics.js" \
             "extension/src/diff.js" \
             "extension/src/witness.js" \
             "extension/media/report.js" \

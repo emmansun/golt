@@ -73,6 +73,7 @@ test("every shipped file exists and passes a JavaScript syntax check", () => {
   const files = [
     "src/cli.js",
     "src/adoption.js",
+    "src/diagnostics.js",
     "src/diff.js",
     "src/discovery.js",
     "src/workflow.js",
@@ -99,6 +100,7 @@ test("every shipped file exists and passes a JavaScript syntax check", () => {
 test("candidate adoption stays behind explicit confirmation and the CLI -out contract", () => {
   const extension = source("src/extension.js");
   const adoption = source("src/adoption.js");
+  const diagnostics = source("src/diagnostics.js");
   const workflow = source("src/workflow.js");
   const webview = source("src/webview.js");
   const reportScript = source("media/report.js");
@@ -109,6 +111,7 @@ test("candidate adoption stays behind explicit confirmation and the CLI -out con
   // Only wrapper.js writes temporary read-only spec and fixture views.
   assert.equal(/writeFile/.test(extension), false);
   assert.equal(/writeFile/.test(adoption), false);
+  assert.equal(/writeFile/.test(diagnostics), false);
   assert.equal(/writeFile/.test(diff), false);
   assert.equal(/writeFile/.test(workflow), false);
   assert.equal(/writeFile/.test(source("src/discovery.js")), false);
@@ -170,6 +173,7 @@ test("plugin sources contain no host-specific absolute paths", () => {
   const files = [
     "src/cli.js",
     "src/adoption.js",
+    "src/diagnostics.js",
     "src/diff.js",
     "src/discovery.js",
     "src/workflow.js",

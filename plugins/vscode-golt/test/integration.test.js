@@ -1044,9 +1044,63 @@ function fileUri(fsPath) {
   return { scheme: "file", fsPath, toString: () => `file:///${fsPath.replace(/\\/g, "/")}` };
 }
 
+function CliPosition(line, character) {
+  this.line = line;
+  this.character = character;
+}
+
+function CliRange(start, end, endLine, endCharacter) {
+  if (typeof start === "number") {
+    this.start = new CliPosition(start, end);
+    this.end = new CliPosition(endLine, endCharacter);
+  } else {
+    this.start = start;
+    this.end = end;
+  }
+}
+
+function CliLocation(uri, range) {
+  this.uri = uri;
+  this.range = range;
+}
+
+function CliDiagnostic(range, message, severity) {
+  this.range = range;
+  this.message = message;
+  this.severity = severity;
+  this.source = undefined;
+  this.code = undefined;
+  this.relatedInformation = undefined;
+}
+
+function CliDiagnosticRelatedInformation(location, message) {
+  this.location = location;
+  this.message = message;
+}
+
 function cliVscode({ cliDirectory, saveTarget, warningAnswer = "Write Candidate" } = {}) {
-  const calls = { errors: [], info: [], saveDialogs: [], warnings: [], opened: [] };
+  const calls = { errors: [], info: [], saveDialogs: [], warnings: [], opened: [], diagnosticSets: [] };
   const handlers = new Map();
+  const listeners = new Map();
+  const diagnosticEntries = new Map();
+  const diagnosticCollection = {
+    entries: diagnosticEntries,
+    set(uri, diagnostics) {
+      diagnosticEntries.set(uri.fsPath, diagnostics);
+      calls.diagnosticSets.push({ uri, diagnostics });
+    },
+    delete(uri) {
+      diagnosticEntries.delete(uri.fsPath);
+    },
+    clear() {
+      diagnosticEntries.clear();
+    },
+    dispose() {},
+    has(uri) {
+      return diagnosticEntries.has(uri.fsPath);
+    },
+    forEach() {},
+  };
   const webview = {
     cspSource: "vscode-webview://test",
     html: "",
@@ -1076,6 +1130,23 @@ function cliVscode({ cliDirectory, saveTarget, warningAnswer = "Write Candidate"
       },
       async openTextDocument(uri) {
         return { uri };
+      },
+      onDidChangeTextDocument(listener) {
+        listeners.set("changeTextDocument", listener);
+        return { dispose() {} };
+      },
+      onDidCloseTextDocument(listener) {
+        listeners.set("closeTextDocument", listener);
+        return { dispose() {} };
+      },
+      onDidChangeWorkspaceFolders(listener) {
+        listeners.set("changeWorkspaceFolders", listener);
+        return { dispose() {} };
+      },
+    },
+    languages: {
+      createDiagnosticCollection() {
+        return diagnosticCollection;
       },
     },
     window: {
@@ -1125,8 +1196,14 @@ function cliVscode({ cliDirectory, saveTarget, warningAnswer = "Write Candidate"
     },
     ViewColumn: { One: 1, Two: 2, Beside: -2 },
     ProgressLocation: { Notification: 15 },
+    Position: CliPosition,
+    Range: CliRange,
+    Location: CliLocation,
+    Diagnostic: CliDiagnostic,
+    DiagnosticRelatedInformation: CliDiagnosticRelatedInformation,
+    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   };
-  return { vscode, calls, handlers, panel };
+  return { vscode, calls, handlers, panel, listeners, diagnosticCollection };
 }
 
 function activateCliExtension(options = {}) {
@@ -1219,6 +1296,53 @@ integration("extension commands run Review, Optimize and Lift against the real C
   assert.equal(fs.existsSync(path.join(dir, "lift.lifted.json")), false);
   await cli.panel.webview.messageHandler({ type: "cancel-preview" });
   assert.match(cli.panel.webview.html, /id="adopt-button"/);
+});
+
+integration("extension publishes real goltlint findings as Problems diagnostics for JSONC and wrapped sources", async () => {
+  const specText = "// leading comment\r\n[{\"operation\":\"bogus\",\"spec\":{}}]\r\n";
+  const wrapperText =
+    "{\n" +
+    "  // wrapper comment\n" +
+    '  "ruleSetId": "bad",\n' +
+    '  "conversionRules": [\n' +
+    '    { "operation": "bogus", "spec": {} }\n' +
+    "  ]\n" +
+    "}\n";
+  const dir = workspace({
+    "spec.json": specText,
+    "wrapped.json": wrapperText,
+  });
+  const specPath = path.join(dir, "spec.json");
+  const wrappedPath = path.join(dir, "wrapped.json");
+  const cli = activateCliExtension({ cliDirectory: binDir });
+
+  await cli.handlers.get("golt.reviewTransformation")(fileUri(specPath));
+  assert.equal(cli.calls.errors.length, 0);
+  const specDiagnostics = cli.diagnosticCollection.entries.get(path.resolve(specPath));
+  assert.ok(specDiagnostics && specDiagnostics.length >= 1, "real goltlint findings become diagnostics");
+  for (const diagnostic of specDiagnostics) {
+    assert.equal(diagnostic.source, "golt");
+    assert.ok(diagnostic.code, "each diagnostic carries its lint code");
+    assert.equal(diagnostic.range.start.line, 1, "JSONC comments do not shift the mapped line");
+    assert.equal(diagnostic.range.end.line, 1);
+  }
+  assert.ok(specDiagnostics.some((diagnostic) => diagnostic.severity === 0), "lint errors use Error severity");
+  assert.equal(fs.readFileSync(specPath, "utf8"), specText, "publishing diagnostics never edits the source");
+
+  await cli.handlers.get("golt.reviewTransformation")(fileUri(wrappedPath));
+  assert.equal(cli.calls.errors.length, 0);
+  const wrappedDiagnostics = cli.diagnosticCollection.entries.get(path.resolve(wrappedPath));
+  assert.ok(wrappedDiagnostics && wrappedDiagnostics.length >= 1, "wrapped conversionRules findings map into the wrapper");
+  for (const diagnostic of wrappedDiagnostics) {
+    assert.equal(diagnostic.source, "golt");
+    assert.equal(diagnostic.range.start.line, 4, "wrapped findings point at the rule inside conversionRules");
+    assert.equal(diagnostic.range.end.line, 4);
+  }
+  assert.equal(fs.readFileSync(wrappedPath, "utf8"), wrapperText, "the wrapper is never edited");
+
+  cli.listeners.get("changeTextDocument")({ document: { uri: fileUri(specPath) } });
+  assert.equal(cli.diagnosticCollection.entries.has(path.resolve(specPath)), false, "editing clears that document's diagnostics");
+  assert.equal(cli.diagnosticCollection.entries.has(path.resolve(wrappedPath)), true, "other open reports keep their diagnostics");
 });
 
 integration("extension confirm refreshes a stale preview and requires fresh confirmation", async () => {

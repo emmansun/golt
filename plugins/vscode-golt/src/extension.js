@@ -11,6 +11,7 @@ const {
   previewCandidate,
   suggestCandidatePath,
 } = require("./adoption");
+const { lintDiagnostics, readSourceText } = require("./diagnostics");
 const { discoverCompanions, fixtureSourcePaths } = require("./discovery");
 const { runWorkflow } = require("./workflow");
 const { renderReportHtml } = require("./webview");
@@ -24,11 +25,16 @@ const {
 } = require("./witness");
 
 const REPORT_VIEW_TYPE = "golt.report";
+const DIAGNOSTIC_COLLECTION_NAME = "golt";
+const DIAGNOSTIC_SOURCE = "golt";
 const JSON_FILTERS = { "JSON files": ["json", "jsonc"], "All files": ["*"] };
 const WORKFLOW_PATH_KEYS = ["sourcePath", "inputPath", "fixturesPath", "baselinePath"];
 
 let extensionContext = null;
 let reportPanel = null;
+let diagnosticCollection = null;
+const sourceDiagnostics = new Map();
+const activeRuns = new Map();
 
 function configuredCliDirectory() {
   const value = vscode.workspace.getConfiguration("golt").get("cliDirectory", "");
@@ -62,6 +68,226 @@ function ensurePanel() {
   });
   panel.webview.onDidReceiveMessage((message) => handleWebviewMessage(state, message));
   return state;
+}
+
+function toVscodeRange(range) {
+  return new vscode.Range(
+    new vscode.Position(range.start.line, range.start.character),
+    new vscode.Position(range.end.line, range.end.character)
+  );
+}
+
+function clearSourceDiagnostics(sourcePath) {
+  if (typeof sourcePath !== "string" || sourcePath.length === 0) {
+    return;
+  }
+  const key = pathKey(sourcePath);
+  const entry = sourceDiagnostics.get(key);
+  if (!entry) {
+    return;
+  }
+  sourceDiagnostics.delete(key);
+  if (diagnosticCollection) {
+    diagnosticCollection.delete(entry.uri);
+  }
+}
+
+function clearAllDiagnostics() {
+  sourceDiagnostics.clear();
+  if (diagnosticCollection) {
+    diagnosticCollection.clear();
+  }
+}
+
+function buildVscodeDiagnostics(uri, descriptors) {
+  return descriptors.map((descriptor) => {
+    const severity =
+      descriptor.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
+    const message = descriptor.message || descriptor.code || "golt lint finding";
+    const diagnostic = new vscode.Diagnostic(toVscodeRange(descriptor.range), message, severity);
+    diagnostic.source = DIAGNOSTIC_SOURCE;
+    if (descriptor.code) {
+      diagnostic.code = descriptor.code;
+    }
+    if (descriptor.related.length > 0) {
+      diagnostic.relatedInformation = descriptor.related.map((related) => {
+        const location = new vscode.Location(uri, toVscodeRange(related.range));
+        return new vscode.DiagnosticRelatedInformation(location, `Related location: ${related.path}`);
+      });
+    }
+    return diagnostic;
+  });
+}
+
+// Lint findings are published only for paths the source-token scanner maps to
+// an exact range. Unmapped or ambiguous findings stay in the Webview report.
+function publishLintDiagnostics(report) {
+  if (!diagnosticCollection) {
+    return;
+  }
+  const source = report && report.source;
+  const sourcePath = source && typeof source.path === "string" ? source.path : "";
+  if (!sourcePath) {
+    clearAllDiagnostics();
+    return;
+  }
+  const lint = report.lint;
+  if (!lint || !lint.ok || !lint.report) {
+    clearSourceDiagnostics(sourcePath);
+    return;
+  }
+  const text = readSourceText(sourcePath);
+  if (text === null) {
+    clearSourceDiagnostics(sourcePath);
+    return;
+  }
+  const descriptors = lintDiagnostics(lint.report, text, {
+    wrapped: source.wrapped === true,
+    sourcePath,
+  });
+  if (descriptors.length === 0) {
+    clearSourceDiagnostics(sourcePath);
+    return;
+  }
+  const resolved = path.resolve(sourcePath);
+  const uri = vscode.Uri.file(resolved);
+  diagnosticCollection.set(uri, buildVscodeDiagnostics(uri, descriptors));
+  sourceDiagnostics.set(pathKey(resolved), { uri, sourcePath: resolved });
+}
+
+function openDocumentForPath(sourcePath) {
+  const documents = Array.isArray(vscode.workspace.textDocuments) ? vscode.workspace.textDocuments : [];
+  const key = pathKey(sourcePath);
+  for (const document of documents) {
+    const uri = document && document.uri;
+    if (!uri || uri.scheme !== "file" || typeof uri.fsPath !== "string") {
+      continue;
+    }
+    if (pathKey(uri.fsPath) === key) {
+      return document;
+    }
+  }
+  return null;
+}
+
+function captureSourceSnapshot(sourcePath) {
+  if (typeof sourcePath !== "string" || sourcePath.length === 0) {
+    return null;
+  }
+  return readSourceText(sourcePath);
+}
+
+// A report describes the file as the workflow read it. If the file or an open
+// editor buffer changed while the workflow ran, its diagnostics must not be
+// published against the newer text.
+function sourceMatchesSnapshot(sourcePath, snapshot) {
+  if (typeof snapshot !== "string" || typeof sourcePath !== "string" || sourcePath.length === 0) {
+    return false;
+  }
+  const document = openDocumentForPath(sourcePath);
+  if (document && document.isDirty) {
+    return false;
+  }
+  return readSourceText(sourcePath) === snapshot;
+}
+
+// Each run for a source holds a token. A newer run supersedes an older one
+// (current = false) so the late report can neither overwrite the Webview nor
+// touch diagnostics. Editing or closing the document or removing its workspace
+// folder only interrupts the run (interrupted = true): its diagnostics are
+// dropped, but the completed report is still shown in the Webview.
+function beginRun(sourcePath) {
+  if (typeof sourcePath !== "string" || sourcePath.length === 0) {
+    return null;
+  }
+  const key = pathKey(sourcePath);
+  const previous = activeRuns.get(key);
+  if (previous) {
+    previous.current = false;
+  }
+  const run = { key, sourcePath, current: true, interrupted: false };
+  activeRuns.set(key, run);
+  return run;
+}
+
+function endRun(run) {
+  if (run && activeRuns.get(run.key) === run) {
+    activeRuns.delete(run.key);
+  }
+}
+
+function isCurrentRun(run) {
+  return Boolean(run && run.current && activeRuns.get(run.key) === run);
+}
+
+// Only a current, uninterrupted run may publish or clear diagnostics.
+function isLiveRun(run) {
+  return isCurrentRun(run) && !run.interrupted;
+}
+
+function invalidateRunForPath(sourcePath) {
+  if (typeof sourcePath !== "string" || sourcePath.length === 0) {
+    return;
+  }
+  const run = activeRuns.get(pathKey(sourcePath));
+  if (run) {
+    run.interrupted = true;
+  }
+}
+
+function publishRefreshedDiagnostics(report, snapshotPath, snapshot, run) {
+  if (run && !isLiveRun(run)) {
+    return;
+  }
+  const reportPath = report && report.source && typeof report.source.path === "string" ? report.source.path : "";
+  const targetPath = reportPath || snapshotPath;
+  if (
+    snapshotPath &&
+    reportPath &&
+    pathKey(reportPath) === pathKey(snapshotPath) &&
+    sourceMatchesSnapshot(snapshotPath, snapshot)
+  ) {
+    publishLintDiagnostics(report);
+  } else {
+    clearSourceDiagnostics(targetPath);
+  }
+}
+
+function clearDiagnosticsForDocument(document) {
+  const uri = document && document.uri;
+  if (!uri || uri.scheme !== "file" || typeof uri.fsPath !== "string") {
+    return;
+  }
+  invalidateRunForPath(uri.fsPath);
+  clearSourceDiagnostics(uri.fsPath);
+}
+
+function pathInsideFolder(sourcePath, folder) {
+  const folderPath = folder && folder.uri && typeof folder.uri.fsPath === "string" ? folder.uri.fsPath : "";
+  if (!folderPath) {
+    return false;
+  }
+  const sourceKey = pathKey(sourcePath);
+  const folderKey = pathKey(folderPath);
+  if (sourceKey === folderKey) {
+    return true;
+  }
+  const prefix = folderKey.endsWith(path.sep) ? folderKey : `${folderKey}${path.sep}`;
+  return sourceKey.startsWith(prefix);
+}
+
+function cleanupWorkspaceDiagnostics() {
+  const folders = Array.isArray(vscode.workspace.workspaceFolders) ? vscode.workspace.workspaceFolders : [];
+  for (const entry of Array.from(sourceDiagnostics.values())) {
+    if (!folders.some((folder) => pathInsideFolder(entry.sourcePath, folder))) {
+      clearSourceDiagnostics(entry.sourcePath);
+    }
+  }
+  for (const run of activeRuns.values()) {
+    if (!folders.some((folder) => pathInsideFolder(run.sourcePath, folder))) {
+      run.interrupted = true;
+    }
+  }
 }
 
 function showReport(report, preview = null, previewError = null) {
@@ -221,36 +447,56 @@ async function refreshStalePreview(state, report, cause) {
   const mode = report.mode;
   const selections = reportSelections(report);
   let refreshed;
+  let snapshot = null;
+  let run = null;
   try {
     if (!(await ensureSelectedFilesSaved(mode, selections))) {
       return;
     }
+    // The refresh reads the saved files, so the snapshot is taken only after
+    // any unsaved editor changes have been saved.
+    snapshot = captureSourceSnapshot(selections.sourcePath);
+    run = beginRun(selections.sourcePath);
     refreshed = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `golt: refreshing ${mode} comparison` },
       () => runWorkflow({ mode, ...selections, cliDirectory: configuredCliDirectory() })
     );
   } catch (err) {
+    if (!run || isLiveRun(run)) {
+      clearSourceDiagnostics(selections.sourcePath);
+    }
+    endRun(run);
     vscode.window.showErrorMessage(
       `golt: the previous preview is stale and the ${mode} comparison could not be rerun: ${(err && err.message) || String(err)}`
     );
     return;
   }
-  showReport(refreshed);
+  if (run && !isCurrentRun(run)) {
+    endRun(run);
+    return;
+  }
   try {
+    showReport(refreshed);
+    publishRefreshedDiagnostics(refreshed, selections.sourcePath, snapshot, run);
     gateForAdoptableReport(refreshed);
     const preview = await buildCandidatePreview(refreshed);
+    if (run && !isCurrentRun(run)) {
+      return;
+    }
     showReport(refreshed, preview);
     const detail = cause && cause.message ? cause.message : "The source or fixtures changed since the preview.";
     vscode.window.showInformationMessage(
       `golt: ${detail} The ${mode} comparison and candidate preview were refreshed; review the new preview and confirm again to write a candidate.`
     );
   } catch (err) {
-    if (err && err.code === "duplicate-key") {
+    if (err && err.code === "duplicate-key" && (!run || isCurrentRun(run))) {
       showReport(refreshed, null, { code: err.code, message: err.message });
     }
     vscode.window.showErrorMessage(
       `golt: the previous preview is stale and the refreshed preview is not available: ${(err && err.message) || String(err)}`
     );
+  } finally {
+    endRun(run);
   }
 }
 
@@ -474,16 +720,33 @@ async function ensureSelectedFilesSaved(mode, selections) {
 }
 
 async function executeWorkflow(mode, selections) {
+  const sourcePath = selections && typeof selections.sourcePath === "string" ? selections.sourcePath : "";
+  let run = null;
   try {
     if (!(await ensureSelectedFilesSaved(mode, selections))) {
       return;
     }
+    const snapshot = captureSourceSnapshot(sourcePath);
+    run = beginRun(sourcePath);
     const report = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `golt: running ${mode}` },
       () => runWorkflow({ mode, ...selections, cliDirectory: configuredCliDirectory() })
     );
-    showReport(report);
+    // A run started earlier may finish after a newer run for the same source;
+    // the late report must not overwrite the newer Webview report or its
+    // diagnostics. A run interrupted by an edit, closing the document or
+    // removing its workspace folder still shows its report, while its
+    // diagnostics stay cleared.
+    if (!run || isCurrentRun(run)) {
+      showReport(report);
+      publishRefreshedDiagnostics(report, sourcePath, snapshot, run);
+    }
+    endRun(run);
   } catch (err) {
+    if (!run || isLiveRun(run)) {
+      clearSourceDiagnostics(sourcePath);
+    }
+    endRun(run);
     const action = await vscode.window.showErrorMessage(`golt: ${(err && err.message) || String(err)}`, "Open Settings");
     if (action === "Open Settings") {
       void vscode.commands.executeCommand("workbench.action.openSettings", "golt.cliDirectory");
@@ -701,18 +964,34 @@ async function saveWitnessFixtures(resource) {
 
 function activate(context) {
   extensionContext = context;
+  diagnosticCollection = vscode.languages.createDiagnosticCollection(DIAGNOSTIC_COLLECTION_NAME);
   context.subscriptions.push(
+    diagnosticCollection,
     vscode.commands.registerCommand("golt.reviewTransformation", (resource) => reviewTransformation(resource)),
     vscode.commands.registerCommand("golt.reviewTransformationWithOptions", (resource) => reviewTransformationWithOptions(resource)),
     vscode.commands.registerCommand("golt.optimizeSpec", (resource) => runCandidateCommand("optimize", resource)),
     vscode.commands.registerCommand("golt.optimizeSpecWithOptions", (resource) => runCandidateCommand("optimize", resource, true)),
     vscode.commands.registerCommand("golt.liftSpec", (resource) => runCandidateCommand("lift", resource)),
     vscode.commands.registerCommand("golt.liftSpecWithOptions", (resource) => runCandidateCommand("lift", resource, true)),
-    vscode.commands.registerCommand("golt.saveWitnessFixtures", (resource) => saveWitnessFixtures(resource))
+    vscode.commands.registerCommand("golt.saveWitnessFixtures", (resource) => saveWitnessFixtures(resource)),
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event && event.document) {
+        clearDiagnosticsForDocument(event.document);
+      }
+    }),
+    vscode.workspace.onDidCloseTextDocument((document) => clearDiagnosticsForDocument(document)),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => cleanupWorkspaceDiagnostics())
   );
 }
 
 function deactivate() {
+  clearAllDiagnostics();
+  activeRuns.clear();
+  if (diagnosticCollection) {
+    diagnosticCollection.dispose();
+  }
+  diagnosticCollection = null;
+  sourceDiagnostics.clear();
   extensionContext = null;
   reportPanel = null;
 }
